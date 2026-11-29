@@ -1058,19 +1058,22 @@ def cmd_completion(shell: str, install=None):
     that shell actually reads.
     """
     from pathlib import Path as _P
-    base = _P(__file__).parent / "completions"
+    import pkgutil
     files = {"fish": "gozar.fish", "bash": "gozar.bash", "zsh": "_gozar"}
     if shell not in files:
         print(f"  unknown shell {shell!r} — pick one of: "
               + ", ".join(files), file=sys.stderr)
         return 2
-    src = base / files[shell]
-    if not src.exists():                      # a source checkout without a build
+    # Package data, not a file path: the single-file gozar.pyz has no real
+    # directories inside it, so Path(__file__).parent/completions does not
+    # exist there. pkgutil.get_data reads from a wheel and a zipapp alike.
+    raw = pkgutil.get_data("gozar", f"completions/{files[shell]}")
+    if raw is None:                           # a source checkout without a build
         print("  completion files are missing from this install; "
               "run `python3 scripts/gen-completions.py` in a checkout",
               file=sys.stderr)
         return 3
-    body = src.read_text()
+    body = raw.decode("utf-8")
     # `--install` alone means "the right place"; `--install PATH` means that
     # exact file. (`""` is the const, so `if not install` would print instead.)
     if install is None:

@@ -62,12 +62,29 @@ def main() -> int:
         target.chmod(0o755)
 
     size = target.stat().st_size
+    # the completions are package data (pkgutil.get_data), so they must be IN
+    # the archive — a pyz whose `gozar completion` cannot find its own files is
+    # a broken build that only shows up on a user's machine
+    import zipfile
+    with zipfile.ZipFile(target) as z:
+        shipped = {n for n in z.namelist() if n.startswith("gozar/completions/")}
+    need = {"gozar/completions/gozar.fish", "gozar/completions/gozar.bash",
+            "gozar/completions/_gozar"}
+    if not need <= shipped:
+        print("  ERROR: completions missing from the archive: "
+              + ", ".join(sorted(need - shipped)))
+        return 1
     print(f"  built: {target}  ({size / 1024:.0f}KB)")
     print("  run  : ./dist/gozar.pyz --version")
     # smoke test it right away: a broken zipapp is worse than none
     r = subprocess.run([sys.executable, str(target), "--version"],
                        capture_output=True, text=True)
-    ok = r.returncode == 0
+    r2 = subprocess.run([sys.executable, str(target), "completion", "bash"],
+                        capture_output=True, text=True)
+    ok = r.returncode == 0 and r2.returncode == 0 and "complete -F" in r2.stdout
+    if not ok:
+        print("  ERROR: the pyz cannot hand out its completion file: "
+              + (r2.stdout + r2.stderr).strip()[:200])
     print(f"  check: {r.stdout.strip() or r.stderr.strip().splitlines()[0] if (r.stdout or r.stderr) else 'no output'}")
     return 0 if ok else 1
 

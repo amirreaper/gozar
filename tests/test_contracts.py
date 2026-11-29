@@ -1584,6 +1584,7 @@ def main() -> int:
     t_data_dir_is_one_place()
     t_help_screen_and_completion()
     t_data_dir_migration()
+    t_completion_survives_the_single_file_build()
     t_doctor_sample_is_cfg_aware()
     print("\n" + "=" * 70)
     print(f"  PASS: {len(PASSES)}   FAIL: {len(FAILS)}")
@@ -1691,6 +1692,34 @@ def t_help_screen_and_completion():
     check("bash completion offers flags with an empty word",
           probe.stdout.strip().isdigit() and int(probe.stdout.strip() or 0) > 5,
           probe.stdout.strip() + probe.stderr[-120:])
+
+
+def t_completion_survives_the_single_file_build():
+    """The zipapp has no directories: `Path(__file__).parent` does not work.
+
+    v2.1.6 shipped a gozar.pyz whose `gozar completion bash` said "files are
+    missing from this install" — the files were there, but read from a path that
+    cannot exist inside a zip. Package data + pkgutil is the contract.
+    """
+    import subprocess, sys, tempfile, zipapp, shutil
+    from pathlib import Path as P
+    src = ROOT / "gozar"
+    with tempfile.TemporaryDirectory() as td:
+        stage = P(td) / "app"
+        shutil.copytree(src, stage / "gozar",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        (stage / "__main__.py").write_text(
+            "import sys\nfrom gozar.cli import main\nsys.exit(main(sys.argv[1:]))\n")
+        pyz = P(td) / "gozar.pyz"
+        zipapp.create_archive(stage, pyz, interpreter="/usr/bin/env python3")
+        r = subprocess.run([sys.executable, str(pyz), "completion", "bash"],
+                           capture_output=True, text=True, timeout=180)
+        check("`completion` works from inside a zipapp",
+              r.returncode == 0 and "complete -F" in r.stdout,
+              (r.stdout + r.stderr)[-200:])
+    body = (ROOT / "gozar" / "cli.py").read_text()
+    check("completion reads package data, not a filesystem path",
+          "pkgutil.get_data" in body, "still using Path(__file__)")
 
 
 def t_data_dir_migration():
