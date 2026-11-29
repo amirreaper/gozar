@@ -14,12 +14,13 @@ _gozar() {
     'drop:Delete a node from state by id or index'
     'list:Show best and backup nodes'
     'status:Overall stats and active config'
-    'verify:Prove nodes REALLY tunnel (exit-IP proof, not just 2xx)'
+    'verify:Do the NODES really tunnel? (exit-IP proof)'
     'calibrate:Measure YOUR line and propose fast/keep ping ceilings and best/bak/gen counts instead of hard-coded guesses'
     'sources:Score the sources against ONE target and rank them by what they actually deliver'
     'config:See and change the settings that decide every run (grouped, with the source and reason of each value)'
-    'selfcheck:Did this install land intact? (launcher, interpreter, files)'
-    'doctor:Run diagnostics (binary, packages, sources, ping, sample test)'
+    'selfcheck:Is the INSTALL intact? (launcher, interpreter, files)'
+    'diag:All three diagnostics in order: install, machine, nodes'
+    'doctor:Is the MACHINE ready? (engine, packages, sources, sample)'
     'completion:Print or install shell completion (fish, bash, zsh)'
     'engine:Check or install the sing-box binary'
   )
@@ -40,18 +41,20 @@ _gozar() {
     args)
       case $words[1] in
         discover)
-          _arguments '--bak[Number of backup nodes]' \
+          _arguments '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
             '--bak-max[Latencies above this are not stored at all]' \
             '--baseline-ms[==SUPPRESS==]' \
             '--breaker[accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)]' \
             '--cdn[test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive national internet phases]' \
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
-            '--count[Number of good nodes for best]' \
+            '--connected-n[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' \
+            '--count[How many FAST nodes you want (same as -nf). This is the speed question: give me N quick ones.]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
             '--fast-factor[==SUPPRESS==]' \
             '--fast-max[Max latency for fast tier (default 500)]' \
+            '--fast-n[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
             '--help[show this help message and exit]' \
             '--import[local file with raw node links (mixed lines or base64 sub content); parsed+deduped links are tested FIRST, before known nodes and tiers (repeatable)]' \
             '--latency-basis[latency ranking basis: echo (default) or target (download time of the target site — closest to real UX)]' \
@@ -81,19 +84,21 @@ _gozar() {
             '--verify-ssl[Enforce strict TLS verification]' \
             '--version[Show app name and version]' ;;
         check)
-          _arguments '--bak[Number of backup nodes]' \
+          _arguments '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
             '--bak-max[Latencies above this are not stored at all]' \
             '--baseline-ms[==SUPPRESS==]' \
             '--breaker[accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)]' \
             '--cdn[test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive national internet phases]' \
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
-            '--count[Number of good nodes for best]' \
+            '--connected-n[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' \
+            '--count[How many FAST nodes you want (same as -nf). This is the speed question: give me N quick ones.]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
             '--drop-dead[immediately delete nodes failing THIS check (skip prune_failures wait)]' \
             '--fast-factor[==SUPPRESS==]' \
             '--fast-max[Max latency for fast tier (default 500)]' \
+            '--fast-n[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
             '--help[show this help message and exit]' \
             '--import[local file with raw node links (mixed lines or base64 sub content); parsed+deduped links are tested FIRST, before known nodes and tiers (repeatable)]' \
             '--latency-basis[latency ranking basis: echo (default) or target (download time of the target site — closest to real UX)]' \
@@ -124,7 +129,7 @@ _gozar() {
             '--verify-ssl[Enforce strict TLS verification]' \
             '--version[Show app name and version]' ;;
         loop)
-          _arguments '--bak[Number of backup nodes]' \
+          _arguments '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
             '--bak-max[Latencies above this are not stored at all]' \
             '--baseline-ms[==SUPPRESS==]' \
             '--breaker[accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)]' \
@@ -132,12 +137,14 @@ _gozar() {
             '--check-interval[Seconds between checks (default 1800)]' \
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
-            '--count[Number of good nodes for best]' \
+            '--connected-n[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' \
+            '--count[How many FAST nodes you want (same as -nf). This is the speed question: give me N quick ones.]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--discover-interval[Min seconds between forced discovers]' \
             '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
             '--fast-factor[==SUPPRESS==]' \
             '--fast-max[Max latency for fast tier (default 500)]' \
+            '--fast-n[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
             '--help[show this help message and exit]' \
             '--import[local file with raw node links (mixed lines or base64 sub content); parsed+deduped links are tested FIRST, before known nodes and tiers (repeatable)]' \
             '--latency-basis[latency ranking basis: echo (default) or target (download time of the target site — closest to real UX)]' \
@@ -180,18 +187,20 @@ _gozar() {
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
         run)
-          _arguments '--bak[Number of backup nodes]' \
+          _arguments '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
             '--bak-max[Latencies above this are not stored at all]' \
             '--baseline-ms[==SUPPRESS==]' \
             '--breaker[accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)]' \
             '--cdn[test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive national internet phases]' \
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
-            '--count[Number of good nodes for best]' \
+            '--connected-n[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' \
+            '--count[How many FAST nodes you want (same as -nf). This is the speed question: give me N quick ones.]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
             '--fast-factor[==SUPPRESS==]' \
             '--fast-max[Max latency for fast tier (default 500)]' \
+            '--fast-n[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
             '--force[Force a fresh discover even if best is full]' \
             '--help[show this help message and exit]' \
             '--import[local file with raw node links (mixed lines or base64 sub content); parsed+deduped links are tested FIRST, before known nodes and tiers (repeatable)]' \
@@ -242,8 +251,10 @@ _gozar() {
             '--version[Show app name and version]' ;;
         list)
           _arguments '--config[Config file path (default: config.json)]' \
+            '--connected-n[how many CONNECTED rows to show in total (best+bak); the extra ones are the slower/unproven-but-working nodes]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--drop[row number(s) to delete from the pool]' \
+            '--fast-n[how many FAST rows to show (default: config fast_n / best_n)]' \
             '--help[show this help message and exit]' \
             '--pin[row number(s) to pin into the golden pool ⭐]' \
             '--quiet[Warnings and results only (less log noise)]' \
@@ -279,21 +290,24 @@ _gozar() {
             '--version[Show app name and version]' \
             '--write[write the recommended numbers into config.json]' ;;
         sources)
-          _arguments '--bak[Number of backup nodes]' \
+          _arguments '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
             '--bak-max[Latencies above this are not stored at all]' \
             '--baseline-ms[==SUPPRESS==]' \
             '--breaker[accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)]' \
             '--cdn[test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive national internet phases]' \
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
-            '--count[Number of good nodes for best]' \
+            '--connected-n[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' \
+            '--count[How many FAST nodes you want (same as -nf). This is the speed question: give me N quick ones.]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
             '--fast-factor[==SUPPRESS==]' \
             '--fast-max[Max latency for fast tier (default 500)]' \
+            '--fast-n[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
             '--help[show this help message and exit]' \
             '--import[local file with raw node links (mixed lines or base64 sub content); parsed+deduped links are tested FIRST, before known nodes and tiers (repeatable)]' \
             '--latency-basis[latency ranking basis: echo (default) or target (download time of the target site — closest to real UX)]' \
+            '--list[print the source inventory (tier, provenance, last measured yield) and exit — no network, no engine]' \
             '--list-mode[target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first]' \
             '--max-per-proto[Max initial samples per protocol (0 = unlimited)]' \
             '--max-per-subnet[Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)]' \
@@ -340,6 +354,14 @@ _gozar() {
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--fix[print the exact repair commands for what was found]' \
             '--help[show this help message and exit]' \
+            '--quiet[Warnings and results only (less log noise)]' \
+            '--verbose[Verbose logging]' \
+            '--version[Show app name and version]' ;;
+        diag)
+          _arguments '--config[Config file path (default: config.json)]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
+            '--help[show this help message and exit]' \
+            '--quick[same run; says so out loud instead of pretending to be a different mode]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;

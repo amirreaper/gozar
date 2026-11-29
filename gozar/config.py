@@ -113,8 +113,16 @@ DEFAULTS = {
     "tier_skip_alive": 60,
 
     # storage caps
+    # -n is kept as the general knob, but the two questions are different:
+    # fast_n  = how many FAST nodes you want        (-nf)
+    # conn_n  = how many CONNECTED-and-working      (-nt), may sit below fast_n
+    # On a heavily filtered line extra fast nodes can be impossible to find;
+    # on a site-specific target extra connected nodes can be the only thing
+    # that exists. One number could not express both.
     "best_n": 50,
     "bak_n": 100,
+    "fast_n": None,      # None = follow best_n
+    "conn_n": None,      # None = fast_n + bak_n
     "gen_n": 100,
     "max_per_proto": 0,
     "max_per_endpoint": 3,

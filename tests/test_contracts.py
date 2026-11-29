@@ -1021,12 +1021,13 @@ def t_wireguard_and_tier_sampling():
     check("the measured new sources are registered",
           any("coldwater-10" in u for u in S.ALL_TIER_SOURCES)
           and any("mrdevmohamed" in u for u in S.ALL_TIER_SOURCES))
-    # Delta-Kronecker batch_013 was ONE endpoint 10,000 times, but batches are
-    # disjoint slices: batch_003/014 measured 7,689 / 4,111 NEW connections, so
-    # the repo is in — the pathological file is not.
-    check("the one-endpoint file was not added, a productive batch was",
-          not any("batch_013" in u for u in S.ALL_TIER_SOURCES)
-          and any("batch_014" in u for u in S.ALL_TIER_SOURCES))
+    # Delta-Kronecker batch_013 was ONE endpoint 10,000 times, and the two files
+    # we did carry (batch_003/014) started returning HTTP 404 on 2026-11-14, so
+    # none of them may be in the tiers. What must stay true is the rule that put
+    # the repo in and then took it out: a file is carried for what it delivers,
+    # and a URL that cannot be fetched is not a source.
+    check("the one-endpoint file was not added, and the 404 batches were retired",
+          not any("Delta-Kronecker" in u for u in S.ALL_TIER_SOURCES))
     check("the 42-endpoint file was not added",
           not any("TheCrowCreature" in u for u in S.ALL_TIER_SOURCES))
     check("the wireguard bundle is registered per protocol",
@@ -1585,6 +1586,9 @@ def main() -> int:
     t_help_screen_and_completion()
     t_data_dir_migration()
     t_completion_survives_the_single_file_build()
+    t_fast_vs_connected_counts()
+    t_diag_ties_the_three_questions()
+    t_sources_inventory_and_dead_urls()
     t_doctor_sample_is_cfg_aware()
     print("\n" + "=" * 70)
     print(f"  PASS: {len(PASSES)}   FAIL: {len(FAILS)}")
@@ -1771,6 +1775,91 @@ def t_doctor_sample_is_cfg_aware():
     check("doctor does not treat a failed sample as a failed install",
           "_usable_count" in inspect.getsource(doctor),
           "no usable-count check: an empty sample would still read as a defect")
+
+
+def t_fast_vs_connected_counts():
+    """`-nf` and `-nt` are two questions, and the pool must honour both.
+
+    -n was one number doing two jobs: "how many fast nodes" and "how many
+    connected nodes". On a filtered line the second can be impossible and on a
+    hard target the first can be — the user asked for the split by name
+    (2026-11-14), because a site-specific target sometimes has very few working
+    nodes and he wanted the rest of the list filled with slower ones.
+    """
+    from gozar.core_output import pool_sizes, pool_tiers
+
+    # default: behaves exactly like the old single number
+    b, k, _g = pool_sizes({"best_n": 30, "bak_n": 60})
+    check("-n alone still means 30 best / 60 bak", (b, k) == (30, 60), f"{b},{k}")
+    # fast_n decides best; conn_n decides best+bak
+    b, k, _g = pool_sizes({"fast_n": 10, "conn_n": 40, "bak_n": 60})
+    check("-nf 10 -nt 40 -> best 10, bak 30", (b, k) == (10, 30), f"{b},{k}")
+    b, k, _g = pool_sizes({"fast_n": 10, "conn_n": 5})
+    check("-nt below -nf never produces a negative bak", k == 0, f"{b},{k}")
+
+    # -nt alone: the question is "how many connected", so target-proof is not a gate
+    bt, kt, req = pool_tiers({"targets": ["https://e.com/"], "conn_n": 40})
+    check("-nt without -nf asks for CONNECTED nodes, not proven ones",
+          req is False and bt == "any", f"{bt},{req}")
+    check("-nt with -nf still takes the fast tier for best",
+          pool_tiers({"targets": ["https://e.com/"], "fast_n": 5,
+                      "conn_n": 40})[0] == "fast")
+    # -nf alone keeps the strict, classic behaviour
+    bt, kt, req = pool_tiers({"targets": ["https://e.com/"], "fast_n": 10})
+    check("-nf without -nt keeps target-OK as a requirement", req is True, str(req))
+
+    # end to end through the store: a target-failed node can fill -nt but not -nf
+    from gozar import core_store as store
+    st = {
+        "a": {"type": "vless", "server": "1.1.1.1", "port": 443, "successes": 3,
+              "tier": "fast", "latency": 200, "target_ok": 1, "alive_now": True},
+        "b": {"type": "vless", "server": "2.2.2.2", "port": 443, "successes": 3,
+              "tier": "general", "latency": 300, "target_ok": 0, "alive_now": True},
+    }
+    strict = store.best(st, 5, require_target=True, tiers="fast")
+    loose = store.best(st, 5, require_target=False, tiers="any")
+    check("strict best sees only the target-OK node", len(strict) == 1, str(len(strict)))
+    check("connected best can also see the unproven one", len(loose) == 2, str(len(loose)))
+
+
+def t_diag_ties_the_three_questions():
+    """selfcheck / doctor / verify are three questions, not three duplicates."""
+    import subprocess, sys
+    from gozar.cli import _DIAGNOSTICS, help_text, build_parser
+    names = [n for n, _, _ in _DIAGNOSTICS]
+    check("the three diagnostics are named once, in one list",
+          names == ["selfcheck", "doctor", "verify"], str(names))
+    for n, q, _d in _DIAGNOSTICS:
+        check(f"`{n}` states the question it answers", q.endswith("?"), q)
+    h = help_text(build_parser(), color=False)
+    check("the top-level help tells them apart",
+          all(n in h for n in names) and "INSTALL intact" in h
+          and "MACHINE ready" in h and "NODES really tunnel" in h)
+    a = next(x for x in build_parser()._actions if hasattr(x, "choices") and x.dest == "cmd")
+    check("`diag` exists as the one command that runs all three", "diag" in a.choices)
+    r = subprocess.run([sys.executable, "-m", "gozar", "diag", "-h"],
+                       capture_output=True, text=True, timeout=120, cwd=str(ROOT))
+    check("`gozar diag -h` explains the difference", "INSTALL" in r.stdout, r.stdout[:200])
+
+
+def t_sources_inventory_and_dead_urls():
+    """A source that 404s is not a source; the inventory must be offline-able."""
+    import subprocess, sys
+    from gozar import core_sources as S
+    check("every tier still has sources",
+          all(len(v) >= 5 for v in S.TIERS.values()),
+          str({k: len(v) for k, v in S.TIERS.items()}))
+    check("tiers are ordered measured -> tested -> bulk",
+          list(S.TIERS) == ["measured", "tested", "bulk"], str(list(S.TIERS)))
+    # measured must not be the biggest tier: it runs first, so it must be cheap
+    sizes = {k: len(v) for k, v in S.TIERS.items()}
+    check("the first tier is not the largest one", sizes["measured"] <= sizes["tested"],
+          str(sizes))
+    r = subprocess.run([sys.executable, "-m", "gozar.cli", "sources", "--list"],
+                       capture_output=True, text=True, timeout=120, cwd=str(ROOT))
+    check("`sources --list` works offline and names the tiers",
+          r.returncode == 0 and "measured" in r.stdout and "bulk" in r.stdout,
+          (r.stdout + r.stderr)[-200:])
 
 
 if __name__ == "__main__":

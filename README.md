@@ -9,6 +9,17 @@ Built for weak / censored lines: cheap TCP probes before every
 expensive sing-box test, per-tier cascade (stop early when enough), adaptive
 latency thresholds derived from *your* baseline ping.
 
+**How it was built:** entirely by *vibe coding* with an AI agent — the whole
+repository, tests included, was written in conversation, then measured against
+the real world (that is where every number in this README comes from). The code
+is short, heavily commented, and every non-obvious decision records the failure
+that taught it.
+
+**Where your nodes live** is a real setting, not a hidden default:
+`~/.local/share/gozar` unless you say otherwise — `$GOZAR_DATA_DIR`,
+`gozar config --set data_dir=PATH`, or `gozar -o DIR`. See
+[Where the pool lives](#where-the-pool-lives).
+
 > Older HTTP/SOCKS4/SOCKS5 "proxy list" generation was removed in fd99e6f →
 > a62cfed (see git history).
 
@@ -233,6 +244,46 @@ pass (latency + real fetch + CF/poson detection). Config file equivalent:
 "targets": ["https://example.com/", "https://www.gstatic.com/generate_204"]
 ```
 
+## Sources: what we carry and why
+
+```bash
+gozar sources --list             # the inventory, offline: tier, provenance, last yield
+gozar sources -t https://example.com/   # measure every source against YOUR target (~7 min)
+```
+
+Three tiers, fetched in this order: **measured** (the maintainer proves each
+link before publishing) → **tested** (community lists with real test results) →
+**bulk** (everything else). Re-measured 2026-11-14 over 264 samples:
+
+| tier | parsed | reached target | yield per 1000 parsed |
+|---|---|---|---|
+| measured | 9,283 | 40 | **4.31** |
+| tested | 25,863 | 42 | 1.62 |
+| bulk | 16,119 | 10 | 0.62 |
+
+The order is about how much the source proves about itself, not which target
+scored best on one day — a target measurement is a measurement of the target
+too. Two dead sources (HTTP 404) were retired in the same sweep.
+
+### Your own links: three ways in
+
+```bash
+# 1. one-off file or link, tested FIRST, before any tier is fetched
+gozar discover -i ~/my-nodes.txt -t https://example.com/
+gozar discover -i "vless://..." -i "ss://..."
+
+# 2. keep it in the config, applied to every run
+gozar config --set custom_configs="$HOME/my-nodes.txt"
+gozar config --set import_files="$HOME/more-links.txt"
+
+# 3. a URL of your own (any http(s) subscription, base64 or raw)
+gozar config --set custom_configs="https://example.com/my-sub"
+```
+
+Accepted input: raw `vless/vmess/trojan/ss/hysteria2/tuic/wireguard://` lines,
+base64 subscription content, or a mixed file — every line is parsed, deduped by
+endpoint, and tested before anything from the public tiers. `-i` is repeatable.
+
 ## How it decides (6 stages)
 
 1. **fetch** — tier-by-tier (trusted → good → medium), stops early once enough
@@ -306,6 +357,28 @@ Every node you can actually use lands in exactly one of three lists, written to
 So a day when your target is unreachable everywhere does not leave you with zero
 nodes: `gen.txt` still has working exits.
 
+### How many do you want — and how many *kinds*
+
+`-n` answers one question ("how many fast nodes"). The two questions it was
+doing at once are now separate, because they have different answers on a
+filtered line:
+
+| flag | question | what it fills |
+|---|---|---|
+| `-nf N` (or `-n N`) | how many nodes are **connected AND quick** | `best` |
+| `-nt N` | how many nodes are **merely connected and working** | `best` + `bak` |
+
+```bash
+gozar discover -nf 20 -nt 60 -t https://example.com/
+#   20 quick ones in best, and 40 more connected ones in bak
+gozar list -nf 5 -nt 40        # same question, against the pool you already have
+```
+
+`-nt` is the answer to "this site only has a handful of working nodes": it lets
+slower — and, when the target itself is walled, even target-unproven — nodes
+fill the rest of the list instead of leaving it half empty. Without `-nt`,
+nothing changes: `-n 30` still means "30 best, and target-OK is required".
+
 ```bash
 gozar connect                 # best (auto-falls back to bak, then gen)
 gozar connect --from bak      # explicit
@@ -313,6 +386,19 @@ gozar connect --from gen      # general/Telegram pool
 gozar list                    # all three lists
 gozar pick                    # f cycles: usable / fast / backup / general / slow / dead
 ```
+
+## Three diagnostics, three different questions
+
+| command | question | cost |
+|---|---|---|
+| `gozar selfcheck` | is the **install** intact? (which interpreter, two launchers on PATH, files) | instant, offline |
+| `gozar doctor` | is the **machine** ready? (sing-box, packages, ulimits, pool, own IP, targets, one sample) | ~30 s |
+| `gozar verify` | do the **nodes** really tunnel? (per-node exit-IP + page proof, leak detection) | ~1 s per node |
+
+`gozar diag` runs the three in that order (cheap → expensive) and says which
+one found a problem. They are not three versions of the same thing: a broken
+install makes `doctor` meaningless, and a failed sample in `doctor` says nothing
+about the nodes you already stored.
 
 ## Tunnel proof — a 2xx is not evidence
 
@@ -392,7 +478,7 @@ Every change, bug and the reason behind each decision lives in `CHANGELOG.md`; i
 
 ## Tests
 
-The contract suite lives in `tests/test_contracts.py` (219 checks, no
+The contract suite lives in `tests/test_contracts.py` (424 checks, no
 network needed) and pins the decisions that are easy to undo by accident:
 what "usable" means, the three pools, the shell-target verdict, Ctrl+C bounds.
 

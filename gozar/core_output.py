@@ -84,6 +84,46 @@ def write_target_list(out_dir: Path, ok_recs) -> int:
     return len(lines)
 
 
+def pool_sizes(cfg: dict) -> tuple[int, int, int]:
+    """(best, bak, gen) from the config, with the fast/connected split applied.
+
+    `-n 50` means "50 fast". A filtered line often cannot produce 50 fast nodes
+    but can produce 50 *connected* ones, and a hard target the other way round.
+    So: fast_n decides `best`, conn_n decides `best + bak`, and bak gets the
+    difference. Both default to the old single number, so existing configs
+    behave exactly as before.
+    """
+    cfg = cfg or {}
+    n_fast = int(cfg.get("fast_n") or cfg.get("best_n") or 50)
+    n_conn = int(cfg.get("conn_n") or 0) or (n_fast + int(cfg.get("bak_n") or 100))
+    n_bak = max(0, n_conn - n_fast)
+    n_gen = int(cfg.get("gen_n") or 100)
+    return n_fast, n_bak, n_gen
+
+
+def pool_tiers(cfg: dict) -> tuple[str, str, bool]:
+    """(best tiers, bak tiers, require_target) — what `-nf`/`-nt` asked for.
+
+    - Default (no -nt): classic. best = fast tier, bak = fast+backup, and
+      target-OK is REQUIRED whenever targets are configured.
+    - `-nt N` (connected count): the question is "how many simply WORK here".
+      Requiring target-proof would answer a different question, so best/bak may
+      fall back to connected-but-unproven nodes (they are still ranked after the
+      proven ones — see core_live.split_lists). This is what a site-specific
+      target needs: very few nodes pass it, but plenty still tunnel.
+    - `-nf N` (fast count) keeps best on the fast tier: speed is the point.
+    """
+    cfg = cfg or {}
+    require_target = bool(cfg.get("targets")) and \
+        (cfg.get("list_mode", "target") == "target")
+    if cfg.get("conn_n"):
+        best_t = "fast" if cfg.get("fast_n") else "any"
+        return best_t, "any", False
+    if not require_target:
+        return "any", "any", False
+    return "fast", "passing", True
+
+
 def refresh_pool(out_dir: Path, state: dict, cfg: dict | None = None) -> int:
     """Rewrite best/bak/gen/ok from state. Use after a deletion.
 
@@ -94,11 +134,7 @@ def refresh_pool(out_dir: Path, state: dict, cfg: dict | None = None) -> int:
     pool files mean.
     """
     cfg = cfg or {}
-    n_best = int(cfg.get("best_n") or 50)
-    n_bak = int(cfg.get("bak_n") or 100)
-    n_gen = int(cfg.get("gen_n") or 100)
-    require_target = bool(cfg.get("targets")) and \
-        (cfg.get("list_mode", "target") == "target")
+    n_best, n_bak, n_gen = pool_sizes(cfg)
     meta = {}
     meta_p = out_dir / "meta.json"
     if meta_p.exists():
@@ -107,8 +143,13 @@ def refresh_pool(out_dir: Path, state: dict, cfg: dict | None = None) -> int:
             meta = _json.loads(meta_p.read_text(encoding="utf-8"))
         except Exception:                                # noqa: BLE001
             meta = {}
+    best_t, bak_t, require_target = pool_tiers(cfg)
+    # -nt means "I want N connected ones, target-proof is a ranking not a gate"
+    require_target = require_target and not cfg.get("conn_n")
+    # default keeps target-OK first; with -nt the lists may be topped up from
+    # the connected-but-unproven pool (see core_live.split_lists)
     res = write_files(out_dir, state, n_best, n_bak, require_target, meta,
-                      n_gen=n_gen)
+                      n_gen=n_gen, best_tiers=best_t, bak_tiers=bak_t)
     # ok.txt is the strict subset: nodes that passed every target
     try:
         ok = [r for r in state.values() if store.target_now(r)]
@@ -126,11 +167,18 @@ def write_records(out_dir: Path, best_recs, bak_recs, state: dict, meta: dict,
 
 
 def write_files(out_dir: Path, state: dict, n_best: int, n_bak: int,
-                require_target: bool, meta: dict, n_gen: int = 100):
-    """Select best/bak/gen from state and write."""
-    best_recs = store.best(state, n_best, require_target=require_target)
+                require_target: bool, meta: dict, n_gen: int = 100,
+                best_tiers: str = "fast", bak_tiers: str = "passing"):
+    """Select best/bak/gen from state and write.
+
+    `best_tiers` / `bak_tiers` are the store's tier scopes ("fast", "passing",
+    "any") — see pool_tiers(). Defaults reproduce the classic behaviour.
+    """
+    best_recs = store.best(state, n_best, require_target=require_target,
+                           tiers=best_tiers)
     best_ids = {store.ident(r) for r in best_recs}
-    bak_recs = store.backup(state, n_bak, require_target=require_target, exclude=best_ids)
+    bak_recs = store.backup(state, n_bak, require_target=require_target,
+                            exclude=best_ids, tiers=bak_tiers)
     used_ids = best_ids | {store.ident(r) for r in bak_recs}
     gen_recs = store.general(state, n_gen, exclude=used_ids)
     return _write(out_dir, best_recs, bak_recs, state, meta, gen_recs=gen_recs)

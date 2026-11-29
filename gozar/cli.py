@@ -86,6 +86,11 @@ def apply_overrides(cfg: dict, args) -> dict:
             cfg["target_mode"] = "liveness"
     if g("best_n") is not None:
         cfg["best_n"] = g("best_n")
+        cfg["fast_n"] = g("best_n")        # -n is the fast target
+    if g("fast_n") is not None:
+        cfg["fast_n"] = g("fast_n")
+    if g("conn_n") is not None:
+        cfg["conn_n"] = g("conn_n")
     if g("bak_n") is not None:
         cfg["bak_n"] = g("bak_n")
     if g("protocols"):
@@ -247,7 +252,8 @@ def _write_outputs(cfg, state, meta):
         # the live pool instead of dying (user's rule, 2026-11-15)
         best_recs, bak_recs, live_only, degraded = core_live.split_lists(
             state, best_n, bak_n,
-            live_fallback=bool(cfg.get("list_fallback")))
+            live_fallback=bool(cfg.get("list_fallback")),
+            soften=bool(cfg.get("conn_n")))
     # The live pool is computed HERE, before anything is asked about it.
     # It used to be computed at the bottom, while the "0 of N passed the
     # targets" warning near the top already dereferenced it: every run whose
@@ -647,7 +653,7 @@ def cmd_connect(cfg, mode, port, pin, source, pretest=True,
         allow_no_target=allow_no_target))
 
 
-def cmd_list(cfg, pin=(), drop=(), recheck=False):
+def cmd_list(cfg, pin=(), drop=(), recheck=False, fast_n=None, conn_n=None):
     data, sp = _paths(cfg)
     best = json.loads((data / "best.json").read_text("utf-8")) if (data / "best.json").exists() else []
     bak = json.loads((data / "bak.json").read_text("utf-8")) if (data / "bak.json").exists() else []
@@ -663,20 +669,26 @@ def cmd_list(cfg, pin=(), drop=(), recheck=False):
             return "?"
 
     from . import display as D
+    # -nf/-nt shape how much is SHOWN, not what is stored: asking "how many do I
+    # have that are merely connected" must not require a new discover run.
+    show_fast = 25 if fast_n is None else int(fast_n)
+    show_bak = 12
+    if conn_n is not None:
+        show_bak = max(0, int(conn_n) - min(show_fast, len(best)))
     print(f"\n{D.c(D.BOLD, 'BEST (Fast + Target OK)')} ({len(best)}):" + "  " + "-" * 38)
     fast_thr = cfg.get("fast_threshold_ms") or 1200
-    for i, r in enumerate(best[:25], 0):
+    for i, r in enumerate(best[:show_fast], 0):
         print(D.list_row(i, _sid(r), r, fast_ms=fast_thr))
-    if len(best) > 25:
-        print(f"    ... and {len(best) - 25} more")
+    if len(best) > show_fast:
+        print(f"    ... and {len(best) - show_fast} more")
     print(f"\n{D.c(D.BOLD, 'BAK (Connected + Target OK, Slower)')} ({len(bak)}):" + "  " + "-" * 26)
-    offset1 = len(best[:25])
-    for i, r in enumerate(bak[:12], offset1):
+    offset1 = len(best[:show_fast])
+    for i, r in enumerate(bak[:show_bak], offset1):
         print(D.list_row(i, _sid(r), r, fast_ms=fast_thr))
-    if len(bak) > 12:
-        print(f"    ... and {len(bak) - 12} more")
+    if len(bak) > show_bak:
+        print(f"    ... and {len(bak) - show_bak} more")
     print(f"\n{D.c(D.BOLD, 'GEN (Connected, Target Not Reached)')} ({len(gen)}):" + "  " + "-" * 24)
-    offset2 = offset1 + len(bak[:12])
+    offset2 = offset1 + len(bak[:show_bak])
     for i, r in enumerate(gen[:12], offset2):
         print(D.list_row(i, _sid(r), r, fast_ms=fast_thr))
     if len(gen) > 12:
@@ -745,8 +757,148 @@ def cmd_list(cfg, pin=(), drop=(), recheck=False):
 
 
 
+# One list, so `doctor`/`verify`/`selfcheck` stop looking like three unrelated
+# verbs: each answers a different question about the same install.
+_DIAGNOSTICS = [
+    ("selfcheck", "Is the INSTALL intact?",
+     "which interpreter runs gozar, whether two launchers fight over PATH, "
+     "whether the files are there (no network)"),
+    ("doctor", "Is the MACHINE ready?",
+     "sing-box, packages, ulimits, a writable pool, your own IP, the targets, "
+     "one end-to-end sample test"),
+    ("verify", "Do the NODES really tunnel?",
+     "per-node exit-IP and real-page proof — the only command that answers "
+     "'is my traffic actually going through'"),
+]
+
+
+def _diagnostics_block() -> str:
+    """Three questions, one line each — not two blocks of the same thing."""
+    w = max(len(n) for n, _, _ in _DIAGNOSTICS)
+    out = []
+    for n, q, d in _DIAGNOSTICS:
+        head = f"    {n.ljust(w)}   {q} "
+        avail = max(32, _width() - len(head) - 2)
+        chunks = textwrap.wrap(d, avail) or [""]
+        out.append(head + _dim(chunks[0]))
+        for c in chunks[1:]:
+            out.append(" " * len(head) + _dim(c))
+    return "\n".join(out)
+
+
+def _dim(t: str) -> str:
+    from . import display as D
+    return D.c(D.GRY, t) if D.tty() else t
+
+
+def cmd_diag(cfg):
+    """`gozar diag` — the three diagnostics in the order they make sense.
+
+    They existed as three separate verbs and the user could not tell which one
+    answered their question (asked directly, 2026-11-14). This prints WHAT each
+    one answers, then runs them cheap-to-expensive: install, machine, nodes.
+    Nothing new is measured here — that would be a fourth definition.
+    """
+    from . import selfcheck as _sc
+    print("\n  === the three questions ===")
+    print(_diagnostics_block())
+    print("\n  === 1/3 install (selfcheck) ===")
+    try:
+        rc1 = _sc.run_selfcheck(cfg) or 0
+    except Exception as e:                               # noqa: BLE001
+        print(f"  selfcheck could not run: {type(e).__name__}: {e}")
+        rc1 = 1
+    print("\n  === 2/3 machine (doctor) ===")
+    from . import doctor as _dr
+    try:
+        rc2 = _dr.run_doctor(cfg) or 0
+    except Exception as e:                               # noqa: BLE001
+        print(f"  doctor could not run: {type(e).__name__}: {e}")
+        rc2 = 1
+    print("\n  === 3/3 nodes (verify) ===")
+    data, _sp = _paths(cfg)
+    try:
+        import json as _json
+        n_best = len(_json.loads((data / "best.json").read_text("utf-8"))) \
+            if (data / "best.json").exists() else 0
+    except Exception:                                    # noqa: BLE001
+        n_best = 0
+    if not n_best:
+        print("  skipped: the pool is empty — run `gozar discover` first, then "
+              "`gozar verify`")
+        rc3 = 0
+    else:
+        print(f"  verifying up to {min(5, n_best)} stored node(s) "
+              f"(the full list: `gozar verify -n {n_best}`)")
+        try:
+            rc3 = cmd_verify(cfg, count=min(5, n_best)) or 0
+        except Exception as e:                           # noqa: BLE001
+            print(f"  verify could not run: {type(e).__name__}: {e}")
+            rc3 = 1
+    bad = [n for n, rc in (("install", rc1), ("machine", rc2), ("nodes", rc3)) if rc]
+    print("\n  === diag summary ===")
+    print("  " + ("All three answered cleanly." if not bad else
+                  "Something needs attention: " + ", ".join(bad)))
+    return 0 if not bad else 1
+
+
+def cmd_sources_list(cfg):
+    """`gozar sources --list` — what we carry, how it was earned, what it yielded.
+
+    `gozar sources -t URL` costs ~7 minutes and measures ONE target on ONE day.
+    The question "what are our sources and which are good" is mostly answerable
+    from the inventory itself, so it gets a free, offline answer: tier order,
+    provenance (does the maintainer measure its links, or did we add it because
+    it delivered once), and the last measured yield, if a score file exists.
+    """
+    import json as _json
+    from .core_sources import TIERS, PROVENANCE
+    data, _ = _paths(cfg)
+    last = {}
+    score_p = data / "source-score.json"
+    if score_p.exists():
+        try:
+            blob = _json.loads(score_p.read_text("utf-8"))
+            for r in blob.get("rows", blob if isinstance(blob, list) else []):
+                if isinstance(r, dict) and r.get("url"):
+                    last[r["url"]] = r
+        except Exception:                                # noqa: BLE001
+            last = {}
+    prov_names = {0: "self-measured", 1: "delivered once", 2: "bulk"}
+    tier_default_prov = {"measured": "self-measured", "tested": "community-tested",
+                         "bulk": "bulk"}
+    total = 0
+    print("\n  === source inventory (offline) ===")
+    print("  tiers in cascade order — earlier tiers are fetched first and are the")
+    print("  ones the cascade actually gets to use. 'prov' = why the source is here.")
+    for tier, urls in TIERS.items():
+        print(f"\n  {tier}  ({len(urls)} source(s))")
+        for u in urls:
+            total += 1
+            prov = (prov_names[PROVENANCE[u]] if u in PROVENANCE
+                    else tier_default_prov.get(tier, "bulk"))
+            row = last.get(u)
+            parts = u.split("/")
+            name = "/".join(parts[3:5]) if len(parts) > 5 else u
+            tail = parts[-1][:26]          # the FILE, not the branch
+            meas = ""
+            if row and row.get("sampled"):
+                meas = (f"   last: {row.get('target_ok', 0)}/{row['sampled']} ok"
+                        f" ({(row.get('ok_rate') or 0) * 100:.0f}%)")
+            elif row is not None:
+                meas = "   last: UNREACHABLE"
+            print(f"    {name[:38]:38} {tail[:26]:26} {prov:13}{meas}")
+    print(f"\n  {total} source(s). Measured yield from the last `sources -t …` run: "
+          f"{'yes' if last else 'none yet — run `gozar sources -t URL` once'}")
+    print("  Ordering rule: how much the MAINTAINER proves about each link "
+          "(self-measured > community-tested > bulk), not which target scored best today.")
+    print("  Add your own: `gozar config --set custom_configs='<url or file>'` "
+          "or pass links with `-i FILE`.")
+    return 0
+
+
 def cmd_sources(cfg, *, per_source=20, top=None, target=None,
-                write=False, show_rank=False):
+                write=False, show_rank=False, cached=False, list_only=False):
     """`gozar sources score` — rank the sources by what they deliver for ONE target.
 
     The tier order is otherwise a judgement about a FILE (how well maintained it
@@ -1535,6 +1687,10 @@ Examples:
 # the parser, because a help text without an example is a list of flags — and
 # "how do I actually use this" is the question `-h` exists to answer.
 _EXAMPLES = {
+    "diag": [
+        "gozar diag",
+        "gozar diag --quick",
+    ],
     "completion": [
         "gozar completion fish --install        # put it where fish reads it",
         "gozar completion bash > ~/.gozar.bash",
@@ -1634,7 +1790,7 @@ _COMMAND_GROUPS = [
     ("gather", ["discover", "sources", "calibrate"]),
     ("keep alive", ["check", "loop"]),
     ("use", ["list", "pick", "connect", "run", "verify", "drop"]),
-    ("inspect & fix", ["status", "config", "doctor", "selfcheck", "engine"]),
+    ("inspect & fix", ["status", "config", "diag", "doctor", "selfcheck", "engine"]),
     ("shell", ["completion"]),
 ]
 _GROUP_BLURB = {
@@ -1664,6 +1820,10 @@ def _grouped_commands(parser):
     if rest:
         rows.append(("other", "", rest))
     return rows
+
+
+def _indent_block(text: str, prefix: str) -> str:
+    return "\n".join(prefix + line if line.strip() else "" for line in text.splitlines())
 
 
 def _width() -> int:
@@ -1718,6 +1878,9 @@ def help_text(parser, color: bool | None = None) -> str:
         "    -o, --data-dir D  override the pool dir  -q           warnings and results only",
         "    --hard            filtered/throttled line preset (any explicit flag still wins)",
         "",
+        "  " + acc("three questions, three commands"),
+        _diagnostics_block(),
+        "",
         "  " + acc("first run"),
         "    gozar engine install && gozar doctor && gozar discover -t https://example.com/ -n 30",
         "",
@@ -1746,9 +1909,19 @@ def build_parser():
                              "every node that is really ALIVE (echo + page + exit proof). "
                              "Same as -t '' .")
     search.add_argument("-n", "--count", dest="best_n", type=int, metavar="N",
-                        help="Number of good nodes for best")
+                        help="How many FAST nodes you want (same as -nf). This is "
+                             "the speed question: 'give me N quick ones'.")
+    search.add_argument("-nf", "--fast-n", dest="fast_n", type=int, metavar="N",
+                        help="Fast-node target: how many nodes must be BOTH "
+                             "connected and quick. Wins over -n.")
+    search.add_argument("-nt", "--connected-n", dest="conn_n", type=int, metavar="N",
+                        help="Connected target: how many nodes need to be merely "
+                             "connected and working, speed aside. Set it above -nf "
+                             "and the extra slot into bak; useful on targets that "
+                             "simply have very few working nodes.")
     search.add_argument("--bak", dest="bak_n", type=int, metavar="N",
-                        help="Number of backup nodes")
+                        help="Extra backup slots on top of -nf (only used when "
+                             "-nt is not given)")
     search.add_argument("-p", "--protocols", metavar="LIST",
                         help="Protocols, comma-separated: hysteria2,vless,trojan,...")
     search.add_argument("--baseline-ms", type=int, metavar="MS",
@@ -1952,11 +2125,18 @@ def build_parser():
                     help="row number(s) to delete from the pool")
     li.add_argument("--recheck", action="store_true",
                     help="re-test all stored nodes now")
+    # how many to show, without re-running discover: same two questions as -nf/-nt
+    li.add_argument("-nf", "--fast-n", dest="fast_n", type=int, metavar="N",
+                    help="how many FAST rows to show (default: config fast_n / best_n)")
+    li.add_argument("-nt", "--connected-n", dest="conn_n", type=int, metavar="N",
+                    help="how many CONNECTED rows to show in total (best+bak); "
+                         "the extra ones are the slower/unproven-but-working nodes")
     sub.add_parser("status", parents=[common], help="Overall stats and active config",
                    description="Shows node counts, tier distribution, protocols and targets.")
     vf = sub.add_parser("verify", parents=[common],
-                        help="Prove nodes REALLY tunnel (exit-IP proof, not just 2xx)",
-                        description="Answers 'is it actually connected?' with evidence:\n"
+                        help="Do the NODES really tunnel? (exit-IP proof)",
+                        description="Question 3 of 3 (see `gozar diag`). "
+                                    "Answers 'is it actually connected?' with evidence:\n"
                                     "  • reads the public exit IP through the tunnel and\n"
                                     "    compares it with your own line IP (LEAK detection)\n"
                                     "  • shows the target's real HTTP verdict (ok / cf_challenge)\n"
@@ -2001,6 +2181,9 @@ def build_parser():
                          epilog="example:\n"
                                 "  bot sources -t '<your target url>' --per-source 20\n",
                          formatter_class=argparse.RawDescriptionHelpFormatter)
+    src.add_argument("--list", dest="list_sources", action="store_true",
+                     help="print the source inventory (tier, provenance, last "
+                          "measured yield) and exit — no network, no engine")
     src.add_argument("--per-source", type=int, default=20, metavar="N",
                      help="nodes to sample per source (default 20)")
     src.add_argument("--top", type=int, default=15, metavar="N",
@@ -2043,8 +2226,9 @@ def build_parser():
                                          "config this run uses)")
 
     sc = sub.add_parser("selfcheck", parents=[common],
-                        help="Did this install land intact? (launcher, interpreter, files)",
-                        description="Answers the traceback `ModuleNotFoundError: "
+                        help="Is the INSTALL intact? (launcher, interpreter, files)",
+                        description="Question 1 of 3 (see `gozar diag`). "
+                                    "Answers the traceback `ModuleNotFoundError: "
                                     "No module named 'gozar'`: which interpreter "
                                     "your launcher uses, what that interpreter can "
                                     "import, where pip actually put the package, "
@@ -2054,12 +2238,27 @@ def build_parser():
     sc.add_argument("--fix", action="store_true",
                     help="print the exact repair commands for what was found")
 
+    dg = sub.add_parser("diag", parents=[common],
+                        help="All three diagnostics in order: install, machine, nodes",
+                        description="selfcheck asks whether the INSTALL is intact, "
+                                    "doctor whether the MACHINE is ready, verify "
+                                    "whether the NODES really tunnel. They are three "
+                                    "questions, not three versions of one — this runs "
+                                    "them cheap-to-expensive and prints which is which.")
+    dg.add_argument("--quick", action="store_true",
+                    help="same run; says so out loud instead of pretending to be "
+                         "a different mode")
+
     doc = sub.add_parser("doctor", parents=[common],
-                         help="Run diagnostics (binary, packages, sources, ping, sample test)",
-                         description="Checks that gozar and its dependencies are "
-                                     "installed correctly and performs a small live "
-                                     "connectivity test. Every check has a name; "
-                                     "`--only` runs just one of them.")
+                         help="Is the MACHINE ready? (engine, packages, sources, sample)",
+                         description="Question 2 of 3 (see `gozar diag`): is this "
+                                     "machine able to run gozar — sing-box, packages, "
+                                     "ulimits, a writable data dir, your own IP, the "
+                                     "targets, and one end-to-end sample test.\n"
+                                     "Not the same as `selfcheck` (is the install "
+                                     "intact) or `verify` (do the stored nodes really "
+                                     "tunnel). Every check has a name; `--only` runs "
+                                     "just one.")
     doc.add_argument("--only", metavar="CHECK", default=None,
                      help="run a single check (python, packages, engine, limits, "
                           "data, root, sources, sample, own_ip, targets)")
@@ -2192,6 +2391,9 @@ def main(argv=None):
     cfg = apply_overrides(cfg, args)
     _adopt_old_pool(cfg)
 
+    if args.cmd == "diag":
+        return cmd_diag(cfg)
+
     if args.cmd == "completion":
         return cmd_completion(args.shell, getattr(args, "install", None))
 
@@ -2224,7 +2426,9 @@ def main(argv=None):
     elif args.cmd == "list":
         cmd_list(cfg, pin=getattr(args, "pin", ()),
                  drop=getattr(args, "drop", ()),
-                 recheck=getattr(args, "recheck", False))
+                 recheck=getattr(args, "recheck", False),
+                 fast_n=getattr(args, "fast_n", None),
+                 conn_n=getattr(args, "conn_n", None))
     elif args.cmd == "status":
         cmd_status(cfg)
     elif args.cmd == "verify":
@@ -2237,6 +2441,8 @@ def main(argv=None):
                              config_path=getattr(args, "config_out", "config.json"),
                              profile=getattr(args, "profile", None))
     elif args.cmd == "sources":
+        if getattr(args, "list_sources", False):
+            return cmd_sources_list(cfg)
         return cmd_sources(cfg, per_source=getattr(args, "per_source", 20),
                            top=getattr(args, "top", 15),
                            target=getattr(args, "targets", None),

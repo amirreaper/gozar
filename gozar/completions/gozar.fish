@@ -2,7 +2,7 @@
 # Do not edit by hand: python3 scripts/gen-completions.py rewrites it,
 # and tests/test_contracts.py fails when it is out of date.
 
-set -l gozar_cmds discover check loop connect run pick drop list status verify calibrate sources config selfcheck doctor completion engine
+set -l gozar_cmds discover check loop connect run pick drop list status verify calibrate sources config selfcheck diag doctor completion engine
 complete -c gozar -f
 
 # subcommands
@@ -15,12 +15,13 @@ complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a pick -d "I
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a drop -d "Delete a node from state by id or index"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a list -d "Show best and backup nodes"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a status -d "Overall stats and active config"
-complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a verify -d "Prove nodes REALLY tunnel (exit-IP proof, not just 2xx)"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a verify -d "Do the NODES really tunnel? (exit-IP proof)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a calibrate -d "Measure YOUR line and propose fast/keep ping ceilings and best/bak/gen counts instead of hard-coded guesses"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a sources -d "Score the sources against ONE target and rank them by what they actually deliver"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a config -d "See and change the settings that decide every run (grouped, with the source and reason of each value)"
-complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a selfcheck -d "Did this install land intact? (launcher, interpreter, files)"
-complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a doctor -d "Run diagnostics (binary, packages, sources, ping, sample test)"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a selfcheck -d "Is the INSTALL intact? (launcher, interpreter, files)"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a diag -d "All three diagnostics in order: install, machine, nodes"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a doctor -d "Is the MACHINE ready? (engine, packages, sources, sample)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a completion -d "Print or install shell completion (fish, bash, zsh)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a engine -d "Check or install the sing-box binary"
 
@@ -32,8 +33,10 @@ complete -c gozar -n "__fish_seen_subcommand_from discover" -l version -d "Show 
 complete -c gozar -n "__fish_seen_subcommand_from discover" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
-complete -c gozar -n "__fish_seen_subcommand_from discover" -s n -l count -r -d "Number of good nodes for best"
-complete -c gozar -n "__fish_seen_subcommand_from discover" -l bak -r -d "Number of backup nodes"
+complete -c gozar -n "__fish_seen_subcommand_from discover" -s n -l count -r -d "How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'."
+complete -c gozar -n "__fish_seen_subcommand_from discover" -l fast-n -r -d "Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n."
+complete -c gozar -n "__fish_seen_subcommand_from discover" -l connected-n -r -d "Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes."
+complete -c gozar -n "__fish_seen_subcommand_from discover" -l bak -r -d "Extra backup slots on top of -nf (only used when -nt is not given)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -s p -l protocols -r -d "Protocols, comma-separated: hysteria2,vless,trojan,..."
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l baseline-ms -r -d "==SUPPRESS=="
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l fast-factor -r -d "==SUPPRESS=="
@@ -73,8 +76,10 @@ complete -c gozar -n "__fish_seen_subcommand_from check" -l version -d "Show app
 complete -c gozar -n "__fish_seen_subcommand_from check" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from check" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
 complete -c gozar -n "__fish_seen_subcommand_from check" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
-complete -c gozar -n "__fish_seen_subcommand_from check" -s n -l count -r -d "Number of good nodes for best"
-complete -c gozar -n "__fish_seen_subcommand_from check" -l bak -r -d "Number of backup nodes"
+complete -c gozar -n "__fish_seen_subcommand_from check" -s n -l count -r -d "How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'."
+complete -c gozar -n "__fish_seen_subcommand_from check" -l fast-n -r -d "Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n."
+complete -c gozar -n "__fish_seen_subcommand_from check" -l connected-n -r -d "Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes."
+complete -c gozar -n "__fish_seen_subcommand_from check" -l bak -r -d "Extra backup slots on top of -nf (only used when -nt is not given)"
 complete -c gozar -n "__fish_seen_subcommand_from check" -s p -l protocols -r -d "Protocols, comma-separated: hysteria2,vless,trojan,..."
 complete -c gozar -n "__fish_seen_subcommand_from check" -l baseline-ms -r -d "==SUPPRESS=="
 complete -c gozar -n "__fish_seen_subcommand_from check" -l fast-factor -r -d "==SUPPRESS=="
@@ -116,8 +121,10 @@ complete -c gozar -n "__fish_seen_subcommand_from loop" -l version -d "Show app 
 complete -c gozar -n "__fish_seen_subcommand_from loop" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from loop" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
 complete -c gozar -n "__fish_seen_subcommand_from loop" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
-complete -c gozar -n "__fish_seen_subcommand_from loop" -s n -l count -r -d "Number of good nodes for best"
-complete -c gozar -n "__fish_seen_subcommand_from loop" -l bak -r -d "Number of backup nodes"
+complete -c gozar -n "__fish_seen_subcommand_from loop" -s n -l count -r -d "How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'."
+complete -c gozar -n "__fish_seen_subcommand_from loop" -l fast-n -r -d "Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n."
+complete -c gozar -n "__fish_seen_subcommand_from loop" -l connected-n -r -d "Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes."
+complete -c gozar -n "__fish_seen_subcommand_from loop" -l bak -r -d "Extra backup slots on top of -nf (only used when -nt is not given)"
 complete -c gozar -n "__fish_seen_subcommand_from loop" -s p -l protocols -r -d "Protocols, comma-separated: hysteria2,vless,trojan,..."
 complete -c gozar -n "__fish_seen_subcommand_from loop" -l baseline-ms -r -d "==SUPPRESS=="
 complete -c gozar -n "__fish_seen_subcommand_from loop" -l fast-factor -r -d "==SUPPRESS=="
@@ -172,8 +179,10 @@ complete -c gozar -n "__fish_seen_subcommand_from run" -l version -d "Show app n
 complete -c gozar -n "__fish_seen_subcommand_from run" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from run" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
 complete -c gozar -n "__fish_seen_subcommand_from run" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
-complete -c gozar -n "__fish_seen_subcommand_from run" -s n -l count -r -d "Number of good nodes for best"
-complete -c gozar -n "__fish_seen_subcommand_from run" -l bak -r -d "Number of backup nodes"
+complete -c gozar -n "__fish_seen_subcommand_from run" -s n -l count -r -d "How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'."
+complete -c gozar -n "__fish_seen_subcommand_from run" -l fast-n -r -d "Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n."
+complete -c gozar -n "__fish_seen_subcommand_from run" -l connected-n -r -d "Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes."
+complete -c gozar -n "__fish_seen_subcommand_from run" -l bak -r -d "Extra backup slots on top of -nf (only used when -nt is not given)"
 complete -c gozar -n "__fish_seen_subcommand_from run" -s p -l protocols -r -d "Protocols, comma-separated: hysteria2,vless,trojan,..."
 complete -c gozar -n "__fish_seen_subcommand_from run" -l baseline-ms -r -d "==SUPPRESS=="
 complete -c gozar -n "__fish_seen_subcommand_from run" -l fast-factor -r -d "==SUPPRESS=="
@@ -234,6 +243,8 @@ complete -c gozar -n "__fish_seen_subcommand_from list" -s o -l data-dir -r -F -
 complete -c gozar -n "__fish_seen_subcommand_from list" -l pin -r -d "row number(s) to pin into the golden pool ⭐"
 complete -c gozar -n "__fish_seen_subcommand_from list" -l drop -r -d "row number(s) to delete from the pool"
 complete -c gozar -n "__fish_seen_subcommand_from list" -l recheck -d "re-test all stored nodes now"
+complete -c gozar -n "__fish_seen_subcommand_from list" -l fast-n -r -d "how many FAST rows to show (default: config fast_n / best_n)"
+complete -c gozar -n "__fish_seen_subcommand_from list" -l connected-n -r -d "how many CONNECTED rows to show in total (best+bak); the extra ones are the slower/unproven-but-working nodes"
 
 # status
 complete -c gozar -n "__fish_seen_subcommand_from status" -s c -l config -r -F -d "Config file path (default: config.json)"
@@ -271,8 +282,10 @@ complete -c gozar -n "__fish_seen_subcommand_from sources" -l version -d "Show a
 complete -c gozar -n "__fish_seen_subcommand_from sources" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from sources" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
-complete -c gozar -n "__fish_seen_subcommand_from sources" -s n -l count -r -d "Number of good nodes for best"
-complete -c gozar -n "__fish_seen_subcommand_from sources" -l bak -r -d "Number of backup nodes"
+complete -c gozar -n "__fish_seen_subcommand_from sources" -s n -l count -r -d "How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'."
+complete -c gozar -n "__fish_seen_subcommand_from sources" -l fast-n -r -d "Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n."
+complete -c gozar -n "__fish_seen_subcommand_from sources" -l connected-n -r -d "Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes."
+complete -c gozar -n "__fish_seen_subcommand_from sources" -l bak -r -d "Extra backup slots on top of -nf (only used when -nt is not given)"
 complete -c gozar -n "__fish_seen_subcommand_from sources" -s p -l protocols -r -d "Protocols, comma-separated: hysteria2,vless,trojan,..."
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l baseline-ms -r -d "==SUPPRESS=="
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l fast-factor -r -d "==SUPPRESS=="
@@ -303,6 +316,7 @@ complete -c gozar -n "__fish_seen_subcommand_from sources" -s i -l import -r -d 
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l open-sni -d "keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list)"
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l safe-ports -d "keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)"
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l domestic -d "use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown"
+complete -c gozar -n "__fish_seen_subcommand_from sources" -l list -d "print the source inventory (tier, provenance, last measured yield) and exit — no network, no engine"
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l per-source -r -d "nodes to sample per source (default 20)"
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l top -r -d "how many ranked sources to print (default 15)"
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l propose -d "also print the proposed tier order"
@@ -327,6 +341,14 @@ complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -s q -l quiet -d "W
 complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -l version -d "Show app name and version"
 complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -l fix -d "print the exact repair commands for what was found"
+
+# diag
+complete -c gozar -n "__fish_seen_subcommand_from diag" -s c -l config -r -F -d "Config file path (default: config.json)"
+complete -c gozar -n "__fish_seen_subcommand_from diag" -s v -l verbose -d "Verbose logging"
+complete -c gozar -n "__fish_seen_subcommand_from diag" -s q -l quiet -d "Warnings and results only (less log noise)"
+complete -c gozar -n "__fish_seen_subcommand_from diag" -l version -d "Show app name and version"
+complete -c gozar -n "__fish_seen_subcommand_from diag" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
+complete -c gozar -n "__fish_seen_subcommand_from diag" -l quick -d "same run; says so out loud instead of pretending to be a different mode"
 
 # doctor
 complete -c gozar -n "__fish_seen_subcommand_from doctor" -s c -l config -r -F -d "Config file path (default: config.json)"

@@ -293,7 +293,15 @@ def tier_counts(state: dict) -> dict:
     return dict(c)
 
 
+# Tiers in the order they matter. `fast` and `backup` are both "connected AND
+# target-OK" — they differ only in latency. `general` is connected but never
+# passed the target. Anything else is not usable.
+PASSING_TIERS = ("fast", "backup")
+ANY_TIER = ("fast", "backup", "general")
+
+
 def _select(state, tier, n, require_target, allow_recent_fails=2):
+    """Select from ONE tier; "passing" = fast+backup, "any" = + general."""
     items = []
     for r in state.values():
         if r.get("successes", 0) < 1:
@@ -304,26 +312,42 @@ def _select(state, tier, n, require_target, allow_recent_fails=2):
             continue
         if require_target and not target_now(r):
             continue
-        if r.get("tier") != tier:
+        if tier == "any":
+            if r.get("tier") not in ANY_TIER:
+                continue
+        elif tier == "passing":
+            if r.get("tier") not in PASSING_TIERS:
+                continue
+        elif r.get("tier") != tier:
             continue
         items.append(r)
     items.sort(key=lambda r: (r.get("score", 0), -(r.get("avg_latency") or r.get("latency") or 9999)), reverse=True)
     return items[:n]
 
 
-def best(state, n, require_target=True):
-    """Category 1: Fast nodes (with target OK when require_target=True)."""
-    return _select(state, "fast", n, require_target)
+def best(state, n, require_target=True, tiers="fast"):
+    """Category 1 — "best": the fastest connected nodes.
+
+    `tiers` decides which pool it draws from:
+      "fast"    (default) fast tier only — classic behaviour
+      "passing" fast + backup: anything connected and target-OK, best first
+      "any"     fast + backup + general: connected at all
+    `require_target=False` is what "target_ok=0 no longer means excluded" needs:
+    a node that connected but never passed the target still beats no node.
+    """
+    return _select(state, tiers, n, require_target)
 
 
-def backup(state, n, require_target=True, exclude=None):
-    """Category 2: Connected target-OK nodes that are slightly slower (or overflow from fast)."""
+def backup(state, n, require_target=True, exclude=None, tiers="passing"):
+    """Category 2 — "bak": connected nodes beyond the best ones.
+
+    `tiers` same meanings as best(); default keeps the old fast+backup union.
+    """
     exclude = exclude or set()
     out = []
-    # Include overflow from 'fast' that didn't fit in best_n, plus 'backup'
     candidates = (
-        _select(state, "fast", n + len(exclude), require_target)
-        + _select(state, "backup", n + len(exclude), require_target)
+        _select(state, "passing" if tiers != "fast" else "fast",
+                n + len(exclude), require_target)
     )
     if require_target:
         candidates = [r for r in candidates if target_now(r)]

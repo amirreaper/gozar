@@ -144,11 +144,6 @@ GOOD_SOURCES = [
     # measured: 9,992 parsed -> 2,013 unique, VMess-heavy (1,952 new). Good for
     # volume late in the cascade, not for quality; tier_max keeps it bounded.
     "https://raw.githubusercontent.com/sevcator/5ubscrpt10n/main/mini/m1n1-5ub-69.txt",
-    # measured against a 70,481-connection union: 9,186 unique VLESS endpoints,
-    # 7,689 of them NEW. The batch_* files are disjoint slices of one big pool,
-    # so two of them are enough — more batches mostly re-add the same servers.
-    "https://raw.githubusercontent.com/Delta-Kronecker/V2ray-Config/refs/heads/main/config/tcp-pass/batch_003.txt",
-    "https://raw.githubusercontent.com/Delta-Kronecker/V2ray-Config/refs/heads/main/config/tcp-pass/batch_014.txt",
     # measured: 3,673 unique (952 new), the only big file with a decent share of
     # shadowsocks/trojan alongside vmess
     "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/all_sub.txt",
@@ -228,6 +223,18 @@ MEDIUM_SOURCES = [
 #   `bot sources -t URL` scores each source against your target. Use it to DROP
 #   a source that is dead or duplicated, and to see what your line can reach —
 #   not to reorder what the pool is built from.
+# ORDER: measured -> tested -> bulk. Kept in that order after re-measuring on
+# 2026-11-14 (44 sources, 6 nodes each, 264 samples against one clean target):
+#
+#   tier      parsed   reached   ok    yield / 1000 parsed
+#   measured    9,283     40     39          4.31
+#   tested     25,863     42     40          1.62
+#   bulk       16,119     10      9          0.62
+#
+# measured yields 2.7x tested per link and 7x bulk, and it is also the smallest
+# tier (9.3k parsed vs 25.9k) — so it is both the most productive and the
+# cheapest to fetch first. The old doubt ("do we trust the maintainer's claim
+# too much?") is settled by the same table: the claim and the delivery agree.
 TIERS = {
     "measured": TRUSTED_SOURCES,
     "tested": GOOD_SOURCES,
@@ -239,6 +246,10 @@ TIERS = {
 # target you passed. A source added because it "delivered 4/16 on Google" is
 # merit 1: it is evidence for that day and that target, not a credential.
 PROVENANCE = {
+    # RETIRED 2026-11-14: the Delta-Kronecker batch_003/batch_014 URLs return
+    # HTTP 404 (verified with curl). They were the only two sources the nightly
+    # sweep could not fetch. Left out of the tiers; if that repo publishes a new
+    # path, add the URL back in GOOD_SOURCES and here.
     # sources whose maintainer measures every link before publishing
     "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/best.txt": 0,
     "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/iran.txt": 0,

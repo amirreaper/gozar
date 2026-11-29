@@ -111,7 +111,7 @@ def live_recs(state: dict, n: int = 200, exclude=None,
 
 
 def split_lists(state: dict, n_best: int, n_bak: int, exclude=None,
-                live_fallback: bool = False):
+                live_fallback: bool = False, soften: bool = False):
     """(best, bak, live_only) under the rule the user asked for by name:
 
         a node that misses a target does NOT belong in the list, but it must
@@ -132,7 +132,21 @@ def split_lists(state: dict, n_best: int, n_bak: int, exclude=None,
     ok = [r for r in live if store.target_now(r)]
     rest = [r for r in live if not store.target_now(r)]
     best = ok[:n_best]
-    bak = ok[n_best:n_best + n_bak]
+    bak = ok[n_best:n_best + n_best + n_bak]
+    if soften:
+        # `-nt` was asked for: the user said how many CONNECTED nodes they need.
+        # A node that connected but missed the target still belongs in the list
+        # (ranked after the target-OK ones, marked unproven) — otherwise a target
+        # with very few working nodes leaves the list empty while usable nodes
+        # sit right there. This is the "-nt 40 on a hard site" case.
+        short_best = max(0, n_best - len(best))
+        short_bak = max(0, n_bak - len(bak))
+        if short_best:
+            best += rest[:short_best]
+            rest = rest[short_best:]
+        if short_bak:
+            bak += rest[:short_bak]
+            rest = rest[short_bak:]
     degraded = False
     if not best and not bak and live and live_fallback:
         best, bak = live[:n_best], live[n_best:n_best + n_bak]
