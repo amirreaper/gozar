@@ -343,8 +343,14 @@ def _sort_and_interleave(cfgs: list[dict], protocols: list[str],
     return out
 
 
-async def _fetch_sources(session, urls, protocols):
-    """Fetch one list of URLs (bounded concurrency=6), parse, return {ident: cfg}."""
+async def _fetch_sources(session, urls, protocols, on_source=None):
+    """Fetch one list of URLs (bounded concurrency=6), parse, return {ident: cfg}.
+
+    `on_source(url, parsed, reachable)` lets the caller show per-source detail
+    WITHOUT a fetch-per-source pass: everything is still fetched together (that
+    is why a tier takes seconds, not minutes), and the reporting happens as the
+    parse of each file finishes.
+    """
     found = {}
     sem = asyncio.Semaphore(6)
     ordered_urls = rank_sources(urls, data_dir_hint[0])
@@ -375,6 +381,17 @@ async def _fetch_sources(session, urls, protocols):
                 found[k] = cfg
                 per_proto[cfg["type"]] += 1
         url_stats[u] = {"reachable": True, "parsed": parsed_here}
+        if on_source:
+            try:
+                on_source(u, parsed_here, True)
+            except Exception:                            # noqa: BLE001
+                pass
+    for u, st in url_stats.items():
+        if not st.get("reachable") and on_source:
+            try:
+                on_source(u, 0, False)
+            except Exception:                            # noqa: BLE001
+                pass
     update_source_stats(data_dir_hint[0], url_stats)
     return found, dict(per_proto)
 
@@ -382,7 +399,8 @@ async def _fetch_sources(session, urls, protocols):
 async def gather_configs_cascade(protocols, max_per_proto=0, on_progress=None,
                                  stop_event: asyncio.Event | None = None,
                                  domestic=None, domestic_only: bool = False,
-                                 tier_max: int = 0):
+                                 tier_max: int = 0, on_source=None,
+                                 on_tier=None):
     """Fetch tiers one by one. Yields batches of new configs per tier.
 
     Caller decides whether to continue after testing each batch. Domestic
@@ -414,14 +432,24 @@ async def gather_configs_cascade(protocols, max_per_proto=0, on_progress=None,
                 for wu in PROTOCOL_SOURCES.get("wireguard", []):
                     if wu not in eff_urls:
                         eff_urls.append(wu)
-            log.info("Fetching tier '%s' (%d sources)...", tier_name, len(eff_urls))
-            batch, per_proto = await _fetch_sources(s, eff_urls, protocols)
+            if on_tier:
+                try:
+                    on_tier(tier_name, len(eff_urls))
+                except Exception:                        # noqa: BLE001
+                    pass
+            else:
+                log.info("Fetching tier '%s' (%d sources)...", tier_name, len(eff_urls))
+            batch, per_proto = await _fetch_sources(
+                s, eff_urls, protocols,
+                on_source=(lambda u, parsed, ok, _t=tier_name:
+                           on_source(_t, u, parsed, ok)) if on_source else None)
             new = {k: v for k, v in batch.items() if k not in seen}
             _pool(tier_name, fetched=len(batch), parsed=len(new))
             for k, v in new.items():
                 seen[k] = v
-            log.info("  tier '%s': %d new configs (%s)",
-                     tier_name, len(new), per_proto)
+            if not on_tier:
+                log.info("  tier '%s': %d new configs (%s)",
+                         tier_name, len(new), per_proto)
             if on_progress:
                 on_progress(tier_name, len(new), len(seen))
             if tier_max and len(new) > tier_max:
@@ -969,6 +997,18 @@ def _collect_run_rows(results, run_rows):
     return run_rows
 
 
+def _make_view(cfg, tier_names=()) -> display.RunView:
+    return display.RunView(
+        targets=cfg.get("targets") or [],
+        fast_goal=cfg.get("fast_n") or cfg.get("best_n") or 50,
+        # "connected" = everything that works: fast_n + bak_n, or -nt if given
+        conn_goal=int(cfg.get("conn_n") or 0)
+                  or ((cfg.get("fast_n") or cfg.get("best_n") or 50)
+                      + int(cfg.get("bak_n") or 0)),
+        engine=cfg.get("_engine_label", ""),
+        tier_order=tier_names)
+
+
 async def discover(cfg, state, state_path: Path):
     """Tiered cascade discover. Tests each tier's new configs before fetching
     the next tier. Stops early when best_n fast nodes found. Persists every
@@ -985,7 +1025,37 @@ async def discover(cfg, state, state_path: Path):
         bi = await measure_baseline(cfg["baseline_hosts"])
         baseline = bi["baseline_ms"]
     fast_thr = compute_fast_threshold(baseline, cfg)
-    log.info("%s", describe_baseline(baseline, cfg))
+    cfg["_fast_thr"] = fast_thr
+
+    # One startup block instead of five log lines spread over the first seconds:
+    # what engine, which targets, which goals, which tiers, and what "fast" means
+    # on THIS line. The old opening said "Your ping: 0ms" (true but useless) and
+    # then went quiet about the actual plan.
+    cfg["_view"] = cfg.get("_view") or _make_view(cfg, list(__import__(
+        "gozar.core_sources", fromlist=["TIERS"]).TIERS))
+    _goal_fast = cfg.get("fast_n") or cfg.get("best_n") or 50
+    cfg["_plan"] = {
+        "line": f"{baseline:.0f} ms baseline → fast ≤ {fast_thr:.0f} ms, "
+                f"keep ≤ {cfg.get('backup_max_ms', 4000):.0f} ms",
+        "goals": "  ".join([f"fast {_goal_fast}"]
+                          + ([f"connected {cfg['conn_n']}"] if cfg.get("conn_n")
+                             else [])),
+        "targets": ", ".join(t.replace("https://", "").replace("http://", "")
+                             .rstrip("/") for t in (cfg.get("targets") or [])[:3])
+                   or "none — liveness only",
+        "sources": "44 across measured → tested → bulk",
+        "engine": cfg.get("_engine_label") or "sing-box",
+    }
+    if sys.stderr.isatty():
+        cfg["_view"].paint(force=True)
+    else:
+        tgt_s = ", ".join(t.replace("https://", "").rstrip("/") for t in (cfg.get("targets") or [])[:2]) or "none"
+        log.info("plan: fast≤%.0fms keep≤%.0fms | goals %s | target %s | %d sources",
+                 fast_thr, cfg.get("backup_max_ms", 4000),
+                 (f"fast {cfg.get('fast_n') or cfg.get('best_n') or 50}"
+                  + (f" connected {cfg['conn_n']}" if cfg.get("conn_n") else "")),
+                 tgt_s, sum(len(v) for v in __import__(
+                     "gozar.core_sources", fromlist=["TIERS"]).TIERS.values()))
     cfg["_fast_thr"] = fast_thr
     await prepare_exit_proof(cfg)
 
@@ -997,7 +1067,7 @@ async def discover(cfg, state, state_path: Path):
             if c and c["type"] in cfg["protocols"]:
                 known.append(c)
 
-    best_n = cfg.get("best_n", 50)
+    best_n = cfg.get("fast_n") or cfg.get("best_n", 50)
     stop_event = asyncio.Event()
     RUN_TASK[0] = asyncio.current_task()
     _install_sigint(stop_event,
@@ -1009,9 +1079,43 @@ async def discover(cfg, state, state_path: Path):
     fast_total = 0  # cumulative fast count across all batches
     tier_stats = {}
     last_save_ts = [time.monotonic()]
+    view = cfg.get("_view") or _make_view(cfg)
+    cfg["_view"] = view
+    plan = cfg.get("_plan") or {}
+    view.plan = plan
+    phase = ["measured"]
+    # Normal log lines must not land on top of the live panel: the guard erases,
+    # writes, redraws. Only on a TTY — a pipe has no panel to protect.
+    if sys.stderr.isatty():
+        view.install_log_guard()
+
+    def _progress(tag, n):
+        """Live, cumulative progress. Never prints a number that starts at 0."""
+        def cb(d, t, a, tok, bf, cf):  # noqa: F811
+            view._tag = tag
+            if sys.stderr.isatty():
+                view.phase = f"{tag.strip()[:20]} {d}/{t}"
+                view.paint()
+            else:
+                # piped: one compact line per % step, so a log stays greppable
+                step = max(5, t // 10)
+                if d % step == 0 or d == t:
+                    print(display.compact_progress(
+                        tag, d, t, a, cf, best_n, time.monotonic() - view.t0,
+                        tok=tok, run=view.totals()), flush=True)
+        return cb
 
     def _on_live_result(c: dict, r: dict):
         nonlocal total_alive, total_target_ok, total_tested
+        if r.get("alive") and r.get("latency"):
+            view.spark.append(r["latency"])
+        try:
+            view.on_result(None,
+                           bool(r.get("alive")), bool(r.get("target_ok")),
+                           bool(r.get("alive") and r.get("target_ok")
+                                and (r.get("latency") or 1e9) <= fast_thr))
+        except Exception:                                # noqa: BLE001
+            pass
         a, tk = _update_state(state, [(c, r)], fast_thr, cfg["backup_max_ms"],
                               cfg.get("latency_basis", "echo"))
         total_tested += 1
@@ -1044,9 +1148,11 @@ async def discover(cfg, state, state_path: Path):
                         stop_event=stop_event)
             ucfgs = _condition_filter(user_cfgs, cfg)
             ucfgs.sort(key=lambda c: c.get("_probe_ms") or 9999)
+            view.begin_batch("user", len(ucfgs))
+            view.row("user")["parsed"] = len(user_cfgs)
             results, nfast = await test_cfgs(
                 ucfgs, cfg, start_fast=0,
-                on_progress=ui_progress("[user] ", best_n),
+                on_progress=_progress("[user] ", best_n),
                 stop_event=stop_event, on_result=_on_live_result)
             for uc, ur in results:
                 if ur.get("alive"):
@@ -1076,9 +1182,11 @@ async def discover(cfg, state, state_path: Path):
             kcfgs = _condition_filter(kcfgs, cfg)
             kcfgs = _sort_and_interleave(kcfgs, cfg["protocols"],
                                          load_open_sni(resolve_data_dir(cfg)))
+            view.begin_batch("known", len(kcfgs))
+            view.row("known")["parsed"] = len(known)
             results, nfast = await test_cfgs(
                 kcfgs, cfg, start_fast=fast_total, early_stop_fast=best_n,
-                on_progress=ui_progress("[known] ", best_n),
+                on_progress=_progress("[known] ", best_n),
                 stop_event=stop_event, on_result=_on_live_result)
             a = sum(1 for _, r in results if r.get("alive"))
             t = sum(1 for _, r in results if r.get("alive") and r.get("target_ok"))
@@ -1090,11 +1198,25 @@ async def discover(cfg, state, state_path: Path):
         if fast_total >= best_n:
             log.info("Reached %d fast target-OK nodes from user/known pool. Skipping cascade.", best_n)
         elif not stop_event.is_set():
+            def _on_tier(name, n_sources):
+                phase[0] = name
+                view.set_sources(name, [None] * n_sources)
+                view.note_line(f"fetching {n_sources} source(s) from tier '{name}' "
+                               f"— parsed links appear below as each file lands")
+
+            def _on_source(tier, url, parsed, reachable):
+                parts = url.split("/")
+                view.source_done(tier, url, parsed, parsed, reachable)
+                if sys.stderr.isatty():
+                    view.paint()
+                log.debug("source %s %s parsed=%d", tier, parts[-1], parsed)
+
             async for tier_name, new_cfgs in gather_configs_cascade(
                     cfg["protocols"], cfg.get("max_per_proto", 0), stop_event=stop_event,
                     domestic=cfg.get("domestic_sources"),
                     domestic_only=cfg.get("domestic_only", False),
-                    tier_max=cfg.get("tier_max", 0)):
+                    tier_max=cfg.get("tier_max", 0),
+                    on_source=_on_source, on_tier=_on_tier):
                 if not new_cfgs:
                     continue
                 if stop_event.is_set() or fast_total >= best_n:
@@ -1122,9 +1244,13 @@ async def discover(cfg, state, state_path: Path):
                 log.info("Tier '%s': %d reachable, testing (fast total=%d/%d)...",
                          tier_name, len(cfgs), fast_total, best_n)
                 t0 = time.time()
+                # the batch owns its row: created here, filled by every result,
+                # finalised by end_batch. Without this the results landed in the
+                # row of whatever batch ran before.
+                view.begin_batch(tier_name, len(cfgs))
                 results, nfast = await test_cfgs(
                     cfgs, cfg, start_fast=fast_total, early_stop_fast=best_n,
-                    on_progress=ui_progress(f"[{tier_name}] ", best_n),
+                    on_progress=_progress(f"[{tier_name}] ", best_n),
                     stop_event=stop_event, on_result=_on_live_result)
                 a = sum(1 for _, r in results if r.get("alive"))
                 tk = sum(1 for _, r in results if r.get("alive") and r.get("target_ok"))
@@ -1133,23 +1259,24 @@ async def discover(cfg, state, state_path: Path):
                                          "target_ok": tk, "fast_total": fast_total,
                                          "fetched": len(new_cfgs),
                                          "reachable": len(cfgs)}
-                if sys.stderr.isatty() or sys.stdout.isatty():
-                    card_rows = [
-                        ("fetched",   str(len(new_cfgs))),
-                        ("reachable", str(len(cfgs))),
-                        ("tested",    str(len(results))),
-                        ("alive",     f"{a}   fast {fast_total}/{best_n}"
-                                      f"   target-ok {tk}   no-target {a - tk}"),
-                    ]
-                    top = next((r for c, r in results if r.get("alive")), None)
-                    if top:
-                        card_rows.append(
-                            ("top", f"{(top.get('latency') or 0):.0f}ms"
-                                    f"  target {'ok' if top.get('target_ok') else '-'}"))
-                    print(display.card(card_rows))
+                view.end_batch(tier_name, time.time() - t0,
+                               parsed=len(new_cfgs), sampled=len(deduped_cfgs),
+                               reachable=len(cfgs), tested=len(results),
+                               alive=a, tok=tk)
+                top = next((r for _, r in results if r.get("alive")), None)
+                if top and not sys.stderr.isatty():
+                    view.note_line(f"tier {tier_name}: best node "
+                                   f"{(top.get('latency') or 0):.0f}ms "
+                                   f"target {'ok' if top.get('target_ok') else 'no'}")
                 _flush_state_and_outputs(cfg, state, state_path, baseline, fast_thr)
-                log.info("Tier '%s' done in %.1fs: alive=%d target_ok=%d no_target=%d | total fast=%d/%d",
-                         tier_name, time.time() - t0, a, tk, a - tk, fast_total, best_n)
+                if sys.stderr.isatty():
+                    view.paint(force=True)
+                else:
+                    t = view.totals()
+                    log.info("tier '%s' done in %.1fs | this tier: alive=%d t-ok=%d | "
+                             "RUN TOTAL: alive=%d t-ok=%d fast=%d/%d tested=%d",
+                             tier_name, time.time() - t0, a, tk,
+                             t["alive"], t["tok"], t["fast"], best_n, t["tested"])
 
                 if fast_total >= best_n:
                     log.info("Reached %d/%d fast %s nodes. Stopping cascade.",
@@ -1160,6 +1287,7 @@ async def discover(cfg, state, state_path: Path):
     except (KeyboardInterrupt, asyncio.CancelledError):
         INTERRUPTED = True
     finally:
+        view.remove_log_guard()
         if stop_event.is_set():
             INTERRUPTED = True
         _flush_state_and_outputs(cfg, state, state_path, baseline, fast_thr)
@@ -1170,6 +1298,18 @@ async def discover(cfg, state, state_path: Path):
                         max(0, total_alive - total_target_ok),
                         state_path.parent)
 
+    try:
+        view.erase()                     # the panel becomes one final block
+        if sys.stderr.isatty():
+            sys.stderr.write(display.RunView.finish(view) + "\n")
+            sys.stderr.flush()
+        else:
+            t = view.totals()
+            log.info("run total: alive=%d target-ok=%d fast=%d/%d tested=%d "
+                     "across %d phase(s)", t["alive"], t["tok"], t["fast"],
+                     best_n, t["tested"], len(view.tier_rows))
+    except Exception:                                    # noqa: BLE001
+        pass
     run_rows.sort(key=lambda r: (not r.get("target_ok"),
                                  r.get("latency") or 99999))
     if LEAK_STATS["leak"]:

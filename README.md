@@ -387,6 +387,47 @@ gozar list                    # all three lists
 gozar pick                    # f cycles: usable / fast / backup / general / slow / dead
 ```
 
+## What `discover` shows you
+
+One live panel, from the first second to the last, and **every number only ever
+grows** (each phase used to render itself, so tier 1 could report 3 target-OK
+nodes and tier 2 immediately print alive=0 — the nodes were never lost, only
+the display):
+
+```
+  gozar discover · fast 12/40 · connected 18/80 · 17:24:55 · 0m41s · example.com
+       line  0 ms baseline → fast ≤ 1200 ms, keep ≤ 4000 ms
+      goals  fast 40  connected 80
+   sources  44 across measured → tested → bulk
+  sources ████████████░░░░ 12/15  9.0k links · Au1rxx/free-vpn-subscriptions 1 dead
+  fetching measured    ████░░░░░░░░  fast 12/40  alive 18  target-ok 17  tested 140 ▁▁▂▃▅
+  batch ███████░░░░░░░░░ 140/1450 · 6.2/s · eta 3m31s
+
+  tier         parsed  sampled  tested  alive  t-ok  fast  delivery       time
+  known            62       62      40     18    17    12  ███████░  42%  0m21s
+  measured       6535     1450     140     18    17    12  ████░░░░  38% ›
+```
+
+* **sources** answers "how many are left and which one am I on" in one line —
+  not one line per source, and not a silent wait.
+* **delivery** is the per-tier yield as a bar, so a tier that returns 0 while
+  another returns 60% is visible without arithmetic.
+* **▁▂▃▅** is the latency shape of what has been found so far.
+* Piped output (`| tee`, CI, `nohup`) gets one compact line per 10% instead —
+  no cursor escapes in a log file.
+
+At the end the panel becomes a single `done` block, and the found nodes are
+grouped the way the pool is: **fast · best**, **slower · bak**, **connected ·
+no target** — capped, with the full lists one `gozar list` away.
+
+## Every flag, in one place
+
+`gozar <cmd> -h` is the source of truth for one command; **`docs/FLAGS-FA.md`**
+is the generated reference for all of them (every command, every flag, Persian
+one-liners). It is produced from the parser by `scripts/gen-flag-reference.py`,
+and a contract fails if it is out of date — that is the only way a reference
+stays true.
+
 ## Three diagnostics, three different questions
 
 | command | question | cost |

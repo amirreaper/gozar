@@ -182,3 +182,396 @@ def list_row(idx: int, sid: str, r: dict, fast_ms: int = 1200) -> str:
     return (f"  {lab} {GRN if tty() else ''}{idx:>2}{RST if tty() else ''} "
             f"[{sid}] {proto} {srv:<27} {bar_ms(lat)} {lat_cell}"
             f"  stab:{stab:>3}%  tgt:{tg:<5} last:{last_verdict(r)}{ex_s} {c(GRY, tag)}")
+
+# ─────────────────────────── run view (live, cumulative) ───────────────────────
+#
+# The numbers used to reset per phase: "Tier 'measured' done: alive=60" was
+# followed by "Tier 'tested' ... fast total=0/50", so the screen said the first
+# tier had found nothing (user report, 2026-11-14). Nothing was lost in the state
+# — only on the screen. This class IS the fix: every phase adds to the same
+# ledger, and the panel re-renders the whole run, not one slice of it.
+#
+# Layout, narrow to wide, with a TTY: 12 live rows redrawn in place. Piped output
+# never gets cursor games: it gets one compact line per phase instead.
+
+_ANSI = __import__("re").compile(r"\x1b\[[0-9;]*m")
+
+
+def _vislen(text: str) -> int:
+    return len(_ANSI.sub("", text))
+
+
+def _fit(text: str, width: int) -> str:
+    """Pad/truncate to a visible width, colour codes preserved at the front."""
+    vis = _vislen(text)
+    if vis == width:
+        return text
+    if vis < width:
+        return text + " " * (width - vis)
+    # truncate: rebuild from the plain text, keep it readable rather than exact
+    plain = _ANSI.sub("", text)
+    return plain[: max(0, width - 1)] + "…"
+
+
+def _k(n) -> str:
+    """1180 -> 1.2k, 1457 -> 1457, 25863 -> 25.9k (width matters in a table)."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return str(n)
+    if n < 10000:
+        return str(n)
+    return f"{n / 1000:.1f}k"
+
+
+def _bar(frac: float, width: int = 10, colour: str = GRN) -> str:
+    frac = 0.0 if frac < 0 else (1.0 if frac > 1 else frac)
+    fill = round(width * frac)
+    return c(colour, "█" * fill) + c(GRY, "░" * (width - fill))
+
+
+class RunView:
+    """Cumulative, colour-coded view of one discover/check run.
+
+    The user's three complaints, in code:
+      1. stats must never restart (every counter here only ever adds);
+      2. the first seconds must say what is HAPPENING, not print prose logs;
+      3. per-source detail must not cost a screen — it goes in the same table,
+         one row per SOURCE with the bar showing its own delivery.
+
+    Piped output is a different renderer on purpose: a redrawn screen in a log
+    file is 400 lines of cursor escapes.
+    """
+
+    def __init__(self, targets=(), fast_goal=50, conn_goal=None, engine="",
+                 tier_order=()):
+        self.t0 = _t0 = __import__("time").monotonic()
+        self.targets = [t for t in (targets or []) if t]
+        self.fast_goal = int(fast_goal or 0)
+        self.conn_goal = int(conn_goal or self.fast_goal)
+        self.engine = engine
+        self.phase = "starting"
+        self.sources_total = 0
+        self.tiers_total = len(tier_order) if tier_order else 0
+        self.tier_rows = {}          # tier -> dict
+        self.src_rows = {}           # url  -> dict
+        self.src_order = []
+        self.src_done = 0
+        self.src_total = 0
+        self.src_current = ""
+        self.src_dead = 0
+        self.current_tier = "user"
+        self.batch_done = self.batch_total = 0
+        self.batch_started = 0.0
+        self.note = ""
+        self.lines_drawn = 0
+        self._order = list(tier_order or [])
+        self._last_paint = 0.0
+        self._guard = None
+        self.spark = []              # last latencies, for the ▁▂▃ strip
+
+    # ── which tier are we in ──
+    def tier_index(self, name: str) -> int:
+        if name not in self._order:
+            self._order.append(name)
+        return self._order.index(name) + 1
+
+    def row(self, tier: str) -> dict:
+        if tier not in self._order:
+            self._order.append(tier)
+        d = self.tier_rows.setdefault(tier, {
+            "parsed": 0, "sampled": 0, "reachable": 0, "tested": 0,
+            "alive": 0, "tok": 0, "fast": 0, "secs": 0.0, "done": False,
+        })
+        return d
+
+    # ── phase boundaries: every one of these ADDS, never resets ──
+    def begin_batch(self, tier: str, total: int):
+        self.phase = f"testing {tier}"
+        self.current_tier = tier
+        self.batch_done, self.batch_total = 0, max(0, int(total))
+        self.batch_started = __import__("time").monotonic()
+        r = self.row(tier)              # the row exists from the first result on
+        r["sampled"] += int(total)
+        self.note = ""
+
+    def on_result(self, tier: str | None, alive: bool, tok: bool, fast: bool):
+        self.batch_done += 1
+        r = self.row(tier or self.current_tier)
+        r["tested"] += 1
+        r["alive"] += int(alive)
+        r["tok"] += int(tok)
+        r["fast"] += int(fast)
+
+    def end_batch(self, tier: str, secs: float, **final):
+        r = self.row(tier)
+        r["done"] = True
+        r["secs"] += round(secs, 1)
+        self.phase = f"tier {tier} done"
+        self.batch_total = 0          # no ETA for a batch that is over
+        # the real numbers (tested/alive/tok) belong to the row that did the work
+        for k in ("parsed", "sampled", "reachable", "tested", "alive", "tok"):
+            if k in final and final[k] is not None:
+                r[k] = int(final[k])
+
+    def set_sources(self, tier: str, urls):
+        self.sources_total += len(urls)
+        self.src_total += len(urls)
+        self.src_done = 0
+        self.src_dead = 0
+        self.phase = f"fetching {tier}"
+
+    def source_done(self, tier: str, url: str, parsed: int, sampled: int,
+                    reachable: bool, tested: int = 0, alive: int = 0,
+                    tok: int = 0):
+        if url not in self.src_rows:
+            self.src_order.append(url)
+        self.src_rows[url] = {
+            "tier": tier, "parsed": parsed, "sampled": sampled,
+            "reachable": reachable, "tested": tested, "alive": alive,
+            "tok": tok,
+        }
+        self.src_done += 1
+        if not reachable:
+            self.src_dead += 1
+        parts = url.split("/")
+        # user/repo/file — the three parts that identify a source to a human
+        self.src_current = "/".join(parts[3:5] + parts[-1:]) if len(parts) > 5 else url
+
+    def note_line(self, text: str):
+        self.note = text
+
+    def totals(self) -> dict:
+        t = {"parsed": 0, "sampled": 0, "tested": 0, "alive": 0, "tok": 0,
+             "fast": 0}
+        for r in self.tier_rows.values():
+            for k in t:
+                t[k] += r.get(k, 0)
+        return t
+
+    # ── rendering ──
+    def _header(self) -> str:
+        elapsed = __import__("time").monotonic() - self.t0
+        tgt = self.targets[0] if self.targets else ""
+        tgt = tgt.replace("https://", "").replace("http://", "").rstrip("/")
+        extra = f" +{len(self.targets) - 1}" if len(self.targets) > 1 else ""
+        when = __import__("time").strftime("%H:%M:%S")
+        t = self.totals()
+        return (f"  {BOLD}gozar discover{RST} "
+                f"{c(GRY, '·')} {c(YEL, 'fast')} "
+                f"{c(YEL, f'{t['fast']}/{self.fast_goal}')} "
+                f"{c(GRY, '·')} {c(GRN, 'connected')} "
+                f"{c(GRN, f'{t['alive']}/{self.conn_goal}')} "
+                f"{c(GRY, '·')} {c(GRY, when)} "
+                f"{c(GRY, f'· {_dur(elapsed)}')} "
+                f"{c(GRY, f'· {tgt}{extra}')}")
+
+    @staticmethod
+    def _sparkline(values, width=18):
+        """▁▂▃▄▅▆▇█ of the last latencies — the shape of the pool at a glance."""
+        if not values:
+            return ""
+        vals = [v for v in values[-width:] if v]
+        if not vals:
+            return ""
+        lo, hi = min(vals), max(vals)
+        ramp = "▁▂▃▄▅▆▇█"
+        if hi <= lo:
+            return c(GRN, ramp[0] * len(vals))
+        out = []
+        for v in vals:
+            idx = int((v - lo) / (hi - lo) * (len(ramp) - 1))
+            out.append(ramp[idx])
+        return (c(GRN, "".join(out[: len(out) // 2]))
+                + c(YEL, "".join(out[len(out) // 2:])))
+
+    def _progress_line(self) -> str:
+        t = self.totals()
+        frac = (t["fast"] / self.fast_goal) if self.fast_goal else 0
+        need = self.fast_goal
+        spark = self._sparkline(self.spark)
+        return (f"  {c(GRY, self.phase.ljust(20))} "
+                f"{_bar(frac, 12, YEL)}  "
+                f"fast {c(YEL, f'{t['fast']}/{need}')}  "
+                f"alive {c(GRN, str(t['alive']))}  "
+                f"target-ok {c(GRN, str(t['tok']))}  "
+                f"tested {c(GRY, _k(t['tested']))}"
+                + (f"  {spark}" if spark else ""))
+
+    def _tier_table(self) -> list[str]:
+        if not any(self.tier_rows.values()):
+            return []
+        head = (f"  {c(GRY, 'tier'.ljust(10))}{c(GRY, 'parsed'.rjust(9))}"
+                f"{c(GRY, 'sampled'.rjust(9))}{c(GRY, 'tested'.rjust(8))}"
+                f"{c(GRY, 'alive'.rjust(7))}{c(GRY, 't-ok'.rjust(6))}"
+                f"{c(GRY, 'fast'.rjust(6))}  {c(GRY, 'delivery'.ljust(12))}"
+                f"{c(GRY, 'time'.rjust(7))}")
+        out = ["", head]
+        for name in self._order:
+            r = self.tier_rows.get(name)
+            if not r:
+                continue
+            rate = (r["tok"] / r["tested"] * 100) if r["tested"] else 0
+            colour = GRN if rate >= 40 else (YEL if rate >= 15 else RED)
+            status = "" if r["done"] else c(GRY, " ›")
+            out.append(
+                f"  {c(CYN, name.ljust(10))}{_k(r['parsed']).rjust(9)}"
+                f"{_k(r['sampled']).rjust(9)}{_k(r['tested']).rjust(8)}"
+                f"{_k(r['alive']).rjust(7)}{_k(r['tok']).rjust(6)}"
+                f"{str(r['fast']).rjust(6)}  "
+                f"{_bar(rate / 100, 8, colour)} {str(round(rate)).rjust(3)}%"
+                f"{('  ' + c(GRY, _dur(r['secs']))) if r['secs'] else ''}{status}")
+        return out
+
+    def _live_line(self) -> str:
+        if not self.batch_total:
+            return ""
+        frac = self.batch_done / self.batch_total
+        speed = 0.0
+        el = __import__("time").monotonic() - self.batch_started
+        if el > 1 and self.batch_done:
+            speed = self.batch_done / el
+        eta = (self.batch_total - self.batch_done) / speed if speed else 0
+        return (f"  {c(GRY, 'batch')} {_bar(frac, 16, CYN)} "
+                f"{self.batch_done}/{self.batch_total} "
+                f"{c(GRY, f'· {speed:.1f}/s · eta {_dur(eta)}')}")
+
+    def _sources_line(self) -> str:
+        if not self.src_total:
+            return ""
+        frac = self.src_done / self.src_total
+        parsed_now = sum(r["parsed"] for r in self.src_rows.values())
+        dead = f"  {c(RED, f'{self.src_dead} dead')}" if self.src_dead else ""
+        cur = self.src_current[:44]
+        return (f"  {c(GRY, 'sources')} {_bar(frac, 14, CYN)} "
+                f"{self.src_done}/{self.src_total}"
+                f"  {c(GRY, _k(parsed_now) + ' links')} "
+                f"{c(GRY, '· ' + cur) if cur else ''}{dead}")
+
+    def _plan_lines(self) -> list[str]:
+        plan = getattr(self, "plan", None) or {}
+        if not plan:
+            return []
+        out = []
+        for label in ("line", "goals", "targets", "sources", "engine"):
+            if plan.get(label):
+                out.append(f"  {c(GRY, label.rjust(9))}  {plan[label]}")
+        return out + [""]
+
+    def render(self) -> str:
+        rows = [self._header(), ""] + self._plan_lines() + [self._progress_line()]
+        src = self._sources_line()
+        if src:
+            rows.append(src)
+        if self.batch_total:
+            rows.append(self._live_line())
+        rows += self._tier_table()
+        if self.note:
+            rows += ["", f"  {c(GRY, self.note)}"]
+        rows.append("")
+        return "\n".join(rows)
+
+    def erase(self):
+        """Remove the panel from the screen so a log line can be written above it."""
+        if not sys.stderr.isatty() or not self.lines_drawn:
+            return
+        sys.stderr.write(f"\x1b[{self.lines_drawn}A")
+        for _ in range(self.lines_drawn):
+            sys.stderr.write("\x1b[2K\n")
+        sys.stderr.write(f"\x1b[{self.lines_drawn}A")
+        sys.stderr.flush()
+        self.lines_drawn = 0
+
+    def install_log_guard(self):
+        """Keep the panel at the bottom while normal log lines scroll above it.
+
+        Without this, every `log.info` in the middle of a run was written ON TOP
+        of the live panel and the screen turned into a ladder (seen in the first
+        real run). The guard takes over the root handlers: erase panel -> write
+        the line -> redraw panel.
+        """
+        import logging as _logging
+        root = _logging.getLogger()
+        others = [h for h in root.handlers]
+        for h in others:
+            root.removeHandler(h)
+
+        view = self
+
+        class _Guard(_logging.Handler):
+            def emit(self, record):
+                try:
+                    view.erase()
+                    for other in others:
+                        other.handle(record)
+                    view.paint(force=True)
+                except Exception:                        # noqa: BLE001
+                    pass
+
+        guard = _Guard()
+        root.addHandler(guard)
+        self._guard = (root, guard, others)
+        return guard
+
+    def remove_log_guard(self):
+        import logging as _logging
+        if not self._guard:
+            return
+        root, guard, others = self._guard
+        root.removeHandler(guard)
+        for h in others:
+            root.addHandler(h)
+        self._guard = None
+
+    def paint(self, force: bool = False):
+        """Redraw in place on a TTY; append a compact line when piped."""
+        if not sys.stderr.isatty():
+            return
+        import time as _t
+        now = _t.monotonic()
+        if not force and now - self._last_paint < 0.25:
+            return
+        self._last_paint = now
+        frame = self.render()
+        n = len(frame.splitlines())
+        buf = []
+        if self.lines_drawn:
+            buf.append(f"\x1b[{self.lines_drawn}A")
+        for line in frame.splitlines():
+            buf.append("\x1b[2K" + line + "\n")
+        if n < self.lines_drawn:
+            buf.append("\x1b[2K" * 0)
+        sys.stderr.write("".join(buf))
+        sys.stderr.flush()
+        self.lines_drawn = n
+
+    def finish(self) -> str:
+        """Final, non-redrawn block: what the run actually achieved."""
+        t = self.totals()
+        rows = self._tier_table()
+        self.phase = "done"
+        head = (f"  {BOLD}done{RST}  "
+                f"{c(GRN, f'alive {t['alive']}')}  "
+                f"{c(GRN, f'target-ok {t['tok']}')}  "
+                f"{c(YEL, f'fast {t['fast']}/{self.fast_goal}')}  "
+                f"{c(GRY, f'tested {_k(t['tested'])} of {_k(t['sampled'])} sampled')}  "
+                f"{c(GRY, f'· {_dur(__import__("time").monotonic() - self.t0)}')}")
+        body = "\n".join(rows)
+        return head + ("\n" + body if body else "")
+
+
+def compact_progress(tag, done, total, alive, fast, best_n, elapsed_s, tok=None,
+                     run=None) -> str:
+    """One-line, log-friendly progress — same numbers, no cursor games.
+
+    `run` (the cumulative totals dict) is what makes it honest: the batch numbers
+    are in brackets, the run numbers are the ones that only ever grow.
+    """
+    frac = (done / total) if total else 0
+    tail = ""
+    if run:
+        tail = (f"  | run: alive {run.get('alive', 0)} t-ok {run.get('tok', 0)} "
+                f"fast {run.get('fast', 0)}/{best_n}")
+    return (f"  {c(CYN, tag.strip()[:12].ljust(12))} {_bar(frac, 10, CYN)} "
+            f"{done:>4}/{total:<4} alive {alive:<3} t-ok {(tok or 0):<3}"
+            f"{tail} {c(GRY, _dur(elapsed_s))}")

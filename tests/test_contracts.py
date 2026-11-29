@@ -1589,6 +1589,9 @@ def main() -> int:
     t_fast_vs_connected_counts()
     t_diag_ties_the_three_questions()
     t_sources_inventory_and_dead_urls()
+    t_run_stats_never_reset()
+    t_docs_document_the_flags()
+    t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
     print("\n" + "=" * 70)
     print(f"  PASS: {len(PASSES)}   FAIL: {len(FAILS)}")
@@ -1860,6 +1863,123 @@ def t_sources_inventory_and_dead_urls():
     check("`sources --list` works offline and names the tiers",
           r.returncode == 0 and "measured" in r.stdout and "bulk" in r.stdout,
           (r.stdout + r.stderr)[-200:])
+
+
+def t_run_stats_never_reset():
+    """The screen must show ONE growing run, not one block per phase.
+
+    Reported 2026-11-14: tier 1 reported three target-OK nodes, then the next
+    tier's block printed "alive=0", because each phase rendered only itself. The
+    nodes were never lost — the display said they were. Every counter in RunView
+    therefore only ever ADDS, and the numbers cross phase boundaries.
+    """
+    from gozar.display import RunView, compact_progress
+
+    rv = RunView(targets=["https://example.com/"], fast_goal=10,
+                 conn_goal=20, tier_order=["measured", "tested"])
+    rv.row("measured")["parsed"] = 500
+    rv.begin_batch("measured", 100)
+    for i in range(100):
+        rv.on_result("measured", alive=i % 2 == 0, tok=i % 4 == 0, fast=i % 4 == 0)
+    rv.end_batch("measured", 12.0)
+    after_first = dict(rv.totals())
+    check("after phase 1 the run has numbers", after_first["tested"] == 100,
+          str(after_first))
+    check("phase 1 counted its target-OK nodes", after_first["tok"] > 0,
+          str(after_first))
+
+    # phase 2: start a new batch — totals must NOT go back to zero
+    rv.begin_batch("tested", 10)
+    for i in range(10):
+        rv.on_result("tested", alive=False, tok=False, fast=False)
+    phase2 = rv.totals()
+    check("a new phase does not reset what the run already found",
+          phase2["tested"] == 110 and phase2["tok"] == after_first["tok"],
+          f"{after_first} -> {phase2}")
+    check("the panel shows the tier table once phase 1 is done",
+          "measured" in rv.render() and "delivery" in rv.render())
+
+    # piped mode carries the run totals too, not just the batch
+    line = compact_progress("[tier] ", 5, 10, 2, 4, 10, 3.0, tok=2,
+                            run=phase2)
+    check("the compact line shows run totals as well as the batch",
+          "run:" in line and "t-ok" in line, line)
+
+    # the finished block must render (it raised KeyError once — the summary is
+    # the one thing a user always sees, so it gets its own check)
+    try:
+        done = rv.finish()
+        ok = "done" in done and "delivery" in done
+        err = ""
+    except Exception as e:                               # noqa: BLE001
+        ok, err = False, f"{type(e).__name__}: {e}"
+    check("the finished panel renders a summary", ok, err)
+
+    # a fresh view starts at zero (the ONLY place a zero is honest)
+    check("a new run starts empty", not any(RunView(fast_goal=1).totals().values()))
+
+
+def t_docs_document_the_flags():
+    """Flags that exist in the parser must exist in the docs, or nobody finds them.
+
+    Reported 2026-11-14: `-nf`/`-nt` shipped and the docs still described only
+    `-n` — the flags were "added but not reflected in the docs". This checks the
+    README (both languages) and the changelog for every flag we advertise, and
+    that the shipped completion files know the flags too.
+    """
+    from gozar.cli import build_parser
+    import argparse
+    p = build_parser()
+    sub = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
+    discover = sub.choices["discover"]
+    flags = {o for a in discover._actions for o in a.option_strings}
+    for f in ("-nf", "--fast-n", "-nt", "--connected-n", "-i", "--import"):
+        check(f"`discover {f}` exists in the parser", f in flags)
+
+    en = (ROOT / "README.md").read_text()
+    fa = (ROOT / "README-FA.md").read_text()
+    ch = (ROOT / "CHANGELOG.md").read_text()
+    for name, text in (("README.md", en), ("README-FA.md", fa), ("CHANGELOG.md", ch)):
+        for flag in ("-nf", "-nt"):
+            check(f"{name} documents {flag}", flag in text)
+
+    # the generated completions must complete the new flags on the right command
+    fish = (ROOT / "completions" / "gozar.fish").read_text()
+    for flag in ("fast-n", "connected-n"):
+        check(f"fish completes `--{flag}`", f"-l {flag}" in fish)
+        check(f"fish completes `--{flag}` for discover only",
+              any(f"-l {flag}" in ln and "discover" in ln
+                  for ln in fish.splitlines()), flag)
+    bash = (ROOT / "completions" / "gozar.bash").read_text()
+    zsh = (ROOT / "completions" / "_gozar").read_text()
+    for flag in ("fast-n", "connected-n"):
+        check(f"bash lists `--{flag}`", f"--{flag}" in bash)
+        check(f"zsh lists `--{flag}`", f"--{flag}" in zsh)
+
+    # short forms too: -nf and -nt are what a human types
+    # fish spells a multi-character single-dash flag as `-o nf`
+    check("fish completes the old-style short -nf", "-o nf " in fish)
+    check("fish completes the old-style short -nt", "-o nt " in fish)
+    check("the source inventory is documented",
+          "sources --list" in en and "sources --list" in fa)
+
+
+def t_flag_reference_is_generated():
+    """docs/FLAGS-FA.md is derived from the parser, so it cannot drift."""
+    import subprocess, sys
+    gen = ROOT / "scripts" / "gen-flag-reference.py"
+    check("the flag-reference generator exists", gen.exists())
+    r = subprocess.run([sys.executable, str(gen), "--check"], capture_output=True,
+                       text=True, timeout=120, cwd=ROOT)
+    check("docs/FLAGS-FA.md matches the parser", r.returncode == 0,
+          (r.stdout + r.stderr)[-200:])
+    doc = (ROOT / "docs" / "FLAGS-FA.md").read_text()
+    for flag in ("-nf, --fast-n", "-nt, --connected-n", "-i, --import"):
+        check(f"the reference documents `{flag}`", flag in doc)
+    # both READMEs must POINT at it, or nobody finds it
+    for name in ("README.md", "README-FA.md"):
+        check(f"{name} links the flag reference",
+              "FLAGS-FA.md" in (ROOT / name).read_text())
 
 
 if __name__ == "__main__":

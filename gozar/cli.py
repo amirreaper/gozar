@@ -312,28 +312,53 @@ def _write_outputs(cfg, state, meta):
 # ─────────────────────────── commands ───────────────────────────
 
 def _print_run_table(summary):
-    # full table of THIS run — one row per alive node, not just the fast counter
+    """What this run found, as three tidy groups instead of one long column.
+
+    The list was a flat 60-row dump sorted by latency, so "which ones can I
+    actually use" meant re-deriving best/bak/gen by eye. It is now grouped the
+    same way the pool files are, capped, and it ends with a one-line summary of
+    where the numbers came from.
+    """
     rows = (summary or {}).get("run_nodes") or []
     if not rows:
         return
     from . import display as D
-    print(f"\n-- alive nodes of this run: {len(rows)} --")
-    for i, r in enumerate(rows, 1):
-        lat = r.get("latency")
-        lat_s = f"{lat:.0f}ms" if lat else "—"
-        pr_s = f"{r['probe_ms']:.0f}" if r.get("probe_ms") is not None else "—"
-        tgt = ("ok" if r.get("target_ok")
-               else ("live" if r.get("target_ok") is None else "FAIL"))
-        srv = f"{str(r['server'])}:{r['server_port']}"
-        # show the glyph the node actually deserves: in liveness-only mode a
-        # healthy node is ★/●, not the "no-target" diamond.
-        row_view = {**r, "target_ok_now": (None if r.get("target_ok") is None
-                                           else bool(r.get("target_ok")))}
-        print(f"  {D.node_mark(row_view)} {D.c(D.BLU, str(r['type']).ljust(9))}"
-              f" {srv:<28} {D.bar_ms(lat)} {lat_s:>7}  probe:{pr_s:>4}"
-              f"  tgt:{tgt}")
-    print("  marks: ★=fast ●=backup ◆=alive-but-no-target ☓=dead"
-          "   | tgt:ok=passed  FAIL=did not pass  live=no target configured")
+    fast_thr = summary.get("fast_threshold_ms") or 1200
+    groups = [
+        ("fast  · best", [r for r in rows if r.get("target_ok")
+                          and (r.get("latency") or 1e9) <= fast_thr], "★"),
+        ("slower · bak", [r for r in rows if r.get("target_ok")
+                          and (r.get("latency") or 1e9) > fast_thr], "●"),
+        ("connected · no target", [r for r in rows if not r.get("target_ok")], "◆"),
+    ]
+    total = len(rows)
+    print(f"\n  {D.c(D.BOLD, 'alive in this run')} "
+          f"{D.c(D.GRY, f'· {total} node(s) · fast ≤ {fast_thr:.0f} ms')}")
+    shown = 0
+    for title, items, mark in groups:
+        if not items:
+            continue
+        items.sort(key=lambda r: r.get("latency") or 1e9)
+        print(f"\n  {D.c(D.CYN, title)} {D.c(D.GRY, f'({len(items)})')}")
+        cap = 12 if shown < 24 else 4          # first groups get the room
+        for r in items[:cap]:
+            lat = r.get("latency")
+            lat_s = f"{lat:.0f}ms" if lat else "—"
+            srv = f"{str(r['server'])}:{r['server_port']}"
+            # the glyph must agree with the GROUP: a fast-but-target-failed node
+            # is ◆ here, never ★ (the run table said both, which is worse than
+            # saying neither)
+            mark = "◆" if not r.get("target_ok") else (
+                "★" if (r.get("latency") or 1e9) <= fast_thr else "●")
+            print(f"    {D.c(D.GRY if not r.get('target_ok') else '', mark)} "
+                  f"{D.c(D.BLU, str(r['type']).ljust(10))} {srv:<30}"
+                  f" {D.bar_ms(lat)} {lat_s:>7}")
+            shown += 1
+        if len(items) > cap:
+            print(D.c(D.GRY, f"    … and {len(items) - cap} more "
+                             f"(see `gozar list`)"))
+    print(D.c(D.GRY, "\n  ★ fast  ● slower-but-working  ◆ connected, target not reached"
+                     "   · full lists: gozar list"))
 
 
 def load_or_reset_state(cfg, state_path):
@@ -398,7 +423,7 @@ def cmd_discover(cfg):
     used = {store.ident(r) for r in best} | {store.ident(r) for r in bak}
     gen = store.general(state, cfg.get("gen_n", 100), exclude=used)
     n_ok = sum(1 for r in best + bak if store.target_now(r))
-    log.info("Done: best=%d  bak=%d  live=%d  target-OK=%d  (dir: %s)",
+    log.info("pool now: best=%d  bak=%d  live=%d  (target-OK %d)  ·  dir: %s",
              len(best), len(bak), len(gen), n_ok, data)
     if n_ok and n_ok < len(best) + len(bak):
         log.info("%d of %d listed nodes passed every target; the rest are alive and "

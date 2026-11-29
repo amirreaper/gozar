@@ -82,7 +82,9 @@ _gozar() {
             '--timeout[Echo timeout]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
-            '--version[Show app name and version]' ;;
+            '--version[Show app name and version]' \
+            '-nf[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
+            '-nt[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' ;;
         check)
           _arguments '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
             '--bak-max[Latencies above this are not stored at all]' \
@@ -127,7 +129,9 @@ _gozar() {
             '--timeout[Echo timeout]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
-            '--version[Show app name and version]' ;;
+            '--version[Show app name and version]' \
+            '-nf[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
+            '-nt[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' ;;
         loop)
           _arguments '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
             '--bak-max[Latencies above this are not stored at all]' \
@@ -172,7 +176,9 @@ _gozar() {
             '--timeout[Echo timeout]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
-            '--version[Show app name and version]' ;;
+            '--version[Show app name and version]' \
+            '-nf[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
+            '-nt[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' ;;
         connect)
           _arguments '--allow-no-target[allow falling back to the gen pool (alive nodes that did NOT pass the targets) when no target-ok node exists]' \
             '--config[Config file path (default: config.json)]' \
@@ -231,7 +237,9 @@ _gozar() {
             '--timeout[Echo timeout]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
-            '--version[Show app name and version]' ;;
+            '--version[Show app name and version]' \
+            '-nf[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
+            '-nt[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' ;;
         pick)
           _arguments '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
@@ -260,7 +268,9 @@ _gozar() {
             '--quiet[Warnings and results only (less log noise)]' \
             '--recheck[re-test all stored nodes now]' \
             '--verbose[Verbose logging]' \
-            '--version[Show app name and version]' ;;
+            '--version[Show app name and version]' \
+            '-nf[how many FAST rows to show (default: config fast_n / best_n)]' \
+            '-nt[how many CONNECTED rows to show in total (best+bak); the extra ones are the slower/unproven-but-working nodes]' ;;
         status)
           _arguments '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
@@ -335,7 +345,9 @@ _gozar() {
             '--top[how many ranked sources to print (default 15)]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
-            '--version[Show app name and version]' ;;
+            '--version[Show app name and version]' \
+            '-nf[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
+            '-nt[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' ;;
         config)
           _arguments '--config[Config file path (default: config.json)]' \
             '--config-out[file to read/write (default: the -c config this run uses)]' \

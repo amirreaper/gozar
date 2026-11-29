@@ -14,41 +14,41 @@ _gozar() {
     cmd="${COMP_WORDS[1]}"
     case "$cmd" in
         discover)
-            COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --concurrency --config --connected-n --count --data-dir --domestic --fast-factor --fast-max --fast-n --help --import --latency-basis --list-mode --max-per-proto --max-per-subnet --min-speed --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --probe --probe-concurrency --protocols --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --verbose --verify-ssl --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --concurrency --config --connected-n --count --data-dir --domestic --fast-factor --fast-max --fast-n --help --import --latency-basis --list-mode --max-per-proto --max-per-subnet --min-speed --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --probe --probe-concurrency --protocols --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --verbose --verify-ssl --version -c -h -i -n -nf -nt -o -p -q -t -v" -- "$cur") ) ;;
         check)
-            COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --concurrency --config --connected-n --count --data-dir --domestic --drop-dead --fast-factor --fast-max --fast-n --help --import --latency-basis --list-mode --max-per-proto --max-per-subnet --min-speed --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --probe --probe-concurrency --protocols --prune-failures --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --verbose --verify-ssl --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --concurrency --config --connected-n --count --data-dir --domestic --drop-dead --fast-factor --fast-max --fast-n --help --import --latency-basis --list-mode --max-per-proto --max-per-subnet --min-speed --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --probe --probe-concurrency --protocols --prune-failures --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --verbose --verify-ssl --version -c -h -i -n -nf -nt -o -p -q -t -v" -- "$cur") ) ;;
         loop)
-            COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --check-interval --concurrency --config --connected-n --count --data-dir --discover-interval --domestic --fast-factor --fast-max --fast-n --help --import --latency-basis --list-mode --max-per-proto --max-per-subnet --min-speed --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --probe --probe-concurrency --protocols --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --verbose --verify-ssl --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --check-interval --concurrency --config --connected-n --count --data-dir --discover-interval --domestic --fast-factor --fast-max --fast-n --help --import --latency-basis --list-mode --max-per-proto --max-per-subnet --min-speed --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --probe --probe-concurrency --protocols --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --verbose --verify-ssl --version -c -h -i -n -nf -nt -o -p -q -t -v" -- "$cur") ) ;;
         connect)
-            COMPREPLY=( $(compgen -W "--allow-no-target --config --data-dir --from --help --mode --no-pretest --pin --port --quiet --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--allow-no-target --config --data-dir --from --help --mode --no-pretest --pin --port --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         run)
-            COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --concurrency --config --connected-n --count --data-dir --domestic --fast-factor --fast-max --fast-n --force --help --import --latency-basis --list-mode --max-per-proto --max-per-subnet --min-speed --mode --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --port --probe --probe-concurrency --protocols --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --verbose --verify-ssl --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --concurrency --config --connected-n --count --data-dir --domestic --fast-factor --fast-max --fast-n --force --help --import --latency-basis --list-mode --max-per-proto --max-per-subnet --min-speed --mode --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --port --probe --probe-concurrency --protocols --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --verbose --verify-ssl --version -c -h -i -n -nf -nt -o -p -q -t -v" -- "$cur") ) ;;
         pick)
-            COMPREPLY=( $(compgen -W "--config --data-dir --from --help --mode --port --quiet --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --data-dir --from --help --mode --port --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         drop)
-            COMPREPLY=( $(compgen -W "--config --data-dir --help --quiet --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --data-dir --help --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         list)
-            COMPREPLY=( $(compgen -W "--config --connected-n --data-dir --drop --fast-n --help --pin --quiet --recheck --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --connected-n --data-dir --drop --fast-n --help --pin --quiet --recheck --verbose --version -c -h -nf -nt -o -q -v" -- "$cur") ) ;;
         status)
-            COMPREPLY=( $(compgen -W "--config --data-dir --help --quiet --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --data-dir --help --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         verify)
-            COMPREPLY=( $(compgen -W "--config --count --data-dir --from --help --port --quiet --target --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --count --data-dir --from --help --port --quiet --target --verbose --version -c -h -n -o -q -t -v" -- "$cur") ) ;;
         calibrate)
-            COMPREPLY=( $(compgen -W "--config --config-out --data-dir --help --profile --quiet --verbose --version --write" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --config-out --data-dir --help --profile --quiet --verbose --version --write -c -h -o -q -v" -- "$cur") ) ;;
         sources)
-            COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --concurrency --config --connected-n --count --data-dir --domestic --fast-factor --fast-max --fast-n --help --import --latency-basis --list --list-mode --max-per-proto --max-per-subnet --min-speed --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --per-source --probe --probe-concurrency --propose --protocols --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --top --verbose --verify-ssl --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --concurrency --config --connected-n --count --data-dir --domestic --fast-factor --fast-max --fast-n --help --import --latency-basis --list --list-mode --max-per-proto --max-per-subnet --min-speed --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --per-source --probe --probe-concurrency --propose --protocols --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --top --verbose --verify-ssl --version -c -h -i -n -nf -nt -o -p -q -t -v" -- "$cur") ) ;;
         config)
-            COMPREPLY=( $(compgen -W "--config --config-out --data-dir --doctor --get --help --quiet --set --show --unset --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --config-out --data-dir --doctor --get --help --quiet --set --show --unset --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         selfcheck)
-            COMPREPLY=( $(compgen -W "--config --data-dir --fix --help --quiet --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --data-dir --fix --help --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         diag)
-            COMPREPLY=( $(compgen -W "--config --data-dir --help --quick --quiet --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --data-dir --help --quick --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         doctor)
-            COMPREPLY=( $(compgen -W "--config --data-dir --help --list-checks --only --quiet --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --data-dir --help --list-checks --only --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         completion)
-            COMPREPLY=( $(compgen -W "--config --data-dir --help --install --quiet --verbose --version" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --data-dir --help --install --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         engine)
-            COMPREPLY=( $(compgen -W "--config --data-dir --help --quiet --reinstall --to --verbose --version --yes" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--config --data-dir --help --quiet --reinstall --to --verbose --version --yes -c -h -o -q -v" -- "$cur") ) ;;
         *)
             COMPREPLY=( $(compgen -W "$cmds" -- "$cur") ) ;;
     esac

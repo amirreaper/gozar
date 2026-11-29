@@ -22,6 +22,22 @@ def _desc(action) -> str:
     return (action.help or "").strip().replace('"', "'").replace("--", "")
 
 
+def _option_forms(action) -> tuple[list[str], list[str], list[str]]:
+    """(long, one-letter short, old-style multi-char short).
+
+    `-nf`/`-nt` are multi-character single-dash flags. The first generator only
+    looked at `--long` and at shorts of length 2, so those two never reached a
+    single shell (found 2026-11-14). fish spells them `-o nf`, the other two
+    take them verbatim.
+    """
+    longs = [o for o in action.option_strings if o.startswith("--")]
+    shorts = [o for o in action.option_strings
+              if o.startswith("-") and not o.startswith("--") and len(o) == 2]
+    olds = [o for o in action.option_strings
+            if o.startswith("-") and not o.startswith("--") and len(o) > 2]
+    return longs, shorts, olds
+
+
 def _takes_value(action) -> bool:
     if isinstance(action, (argparse._StoreTrueAction, argparse._StoreFalseAction,
                            argparse._CountAction, argparse._HelpAction,
@@ -68,14 +84,17 @@ def build() -> str:
         for a in sp._actions:
             if a.dest == "help" or isinstance(a, argparse._HelpAction):
                 continue
-            longs = [o for o in a.option_strings if o.startswith("--")]
-            if not longs:
+
+            longs, shorts, olds = _option_forms(a)
+            if not longs and not shorts and not olds:
                 continue
-            shorts = [o for o in a.option_strings if len(o) == 2]
             bits = [f'complete -c gozar -n "{cond}"']
             if shorts:
                 bits.append(f"-s {shorts[0][1:]}")
-            bits.append(f"-l {longs[0][2:]}")
+            for old in olds:
+                bits.append(f"-o {old[1:]}")
+            if longs:
+                bits.append(f"-l {longs[0][2:]}")
             if _takes_value(a):
                 bits.append("-r")
                 ch = getattr(a, "choices", None)
@@ -167,7 +186,7 @@ def build_bash() -> str:
            '    case "$cmd" in']
     for name, sp in choices.items():
         flags = sorted({o for a in sp._actions for o in a.option_strings
-                        if o.startswith("--")})
+                        if o.startswith("-")})
         words = " ".join(flags)
         out.append(f"        {name})")
         out.append(f'            COMPREPLY=( $(compgen -W "{words}" -- "$cur") ) ;;')
@@ -221,7 +240,9 @@ def build_zsh() -> str:
             "      case $words[1] in"]
     for name, sp in choices.items():
         flags = sorted({o for a in sp._actions for o in a.option_strings
-                        if o.startswith("--")})
+                        if o.startswith("--") and "=" not in o})
+        flags += sorted({o for a in sp._actions for o in a.option_strings
+                         if o.startswith("-") and not o.startswith("--") and len(o) > 2})
         out.append(f"        {name})")
         specs = []
         for f in flags:
