@@ -19,6 +19,8 @@ skips them and says why instead of producing a misleading verdict.
 """
 from __future__ import annotations
 
+from .config import resolve_data_dir
+
 import json
 import os
 import sys
@@ -129,7 +131,7 @@ def limits_check(cfg: dict):
 
 @check("data", "data directory")
 def data_check(cfg: dict):
-    data_dir = Path(cfg.get("data_dir") or "data")
+    data_dir = Path(resolve_data_dir(cfg))
     try:
         data_dir.mkdir(parents=True, exist_ok=True)
         probe = data_dir / ".write_test"
@@ -137,7 +139,7 @@ def data_check(cfg: dict):
         probe.unlink()
     except Exception as e:                               # noqa: BLE001
         return fail(f"Cannot write to {data_dir}: {e}")
-    return ok(f"data dir writable: {data_dir}")
+    return ok(f"data dir: {data_dir}")
 
 
 @check("root", "privileges")
@@ -180,7 +182,7 @@ def last_run_report(cfg: dict) -> None:
     shows where the candidates died, and whether one reason explains everything
     (a line problem) or the failures are spread out (a pool problem).
     """
-    data = Path(cfg.get("data_dir") or "data")
+    data = Path(resolve_data_dir(cfg))
     meta_p = data / "meta.json"
     state_p = data / "state.json"
     state = {}

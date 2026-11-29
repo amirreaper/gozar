@@ -125,17 +125,31 @@ Since v2.1.2 the installed `gozar` command is a real script instead of a
 setuptools stub, so a broken import prints those four causes and the exact
 interpreter to reinstall with, then exits 2.
 
+### Where the pool lives
+
+`state.json`, `best/bak/gen` and `meta.json` live in **one** place, not in
+whatever directory you happened to run from:
+
+```
+$GOZAR_DATA_DIR  >  data_dir in config.json  >  ~/.local/share/gozar   (XDG respected)
+```
+
+```bash
+gozar status                          # prints the dir and where that choice came from
+gozar config --set data_dir=~/my-pool # change it; an existing pool is copied over
+gozar -o /tmp/pool discover           # one run only
+```
+
+Upgrading from 2.1.5 or older? The first run copies an existing `./data` pool
+into the new location and says so (a copy — the old directory is left alone).
+
 ### Completions
 
 ```bash
-# fish
-cp completions/gozar.fish ~/.config/fish/completions/
-
-# bash
-source completions/gozar.bash        # or: cp to /etc/bash_completion.d/
-
-# zsh
-cp completions/_gozar ~/.zfunc/_gozar && fpath+=(~/.zfunc) && compinit
+gozar completion fish --install     # ~/.config/fish/completions/gozar.fish
+gozar completion bash --install     # ~/.local/share/bash-completion/completions/
+gozar completion zsh  --install     # ~/.zfunc/_gozar (+ one line in .zshrc)
+gozar completion bash               # or just print it and redirect it yourself
 ```
 
 They are generated from `argparse`, not written by hand:

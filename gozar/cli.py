@@ -1,5 +1,7 @@
 """gozar CLI — find, test and connect through public proxy nodes."""
 from __future__ import annotations
+
+import textwrap
 import argparse
 import asyncio
 import json
@@ -12,7 +14,7 @@ from pathlib import Path
 from . import core_connect, core_output, core_store as store
 from . import core_test as ct
 from . import doctor
-from .config import load_config, apply_preset, HARD_MODE
+from .config import load_config, apply_preset, HARD_MODE, resolve_data_dir
 
 log = logging.getLogger("bot")
 
@@ -180,7 +182,16 @@ def cfg_for_test(cfg: dict) -> dict:
 # ─────────────────────────── paths & output ───────────────────────────
 
 def _paths(cfg):
-    data = Path(cfg.get("data_dir", "data"))
+    """The one place a command learns where the pool lives.
+
+    Before this, "data_dir" was a literal "data" — the pool followed you into
+    whatever directory you ran gozar from, and `gozar discover` in /work wrote
+    there while `gozar list` in ~ read somewhere else. Now the answer comes from
+    config.resolve_data_dir(): $GOZAR_DATA_DIR -> cfg["data_dir"] -> the
+    per-user data dir.
+    """
+    from .config import resolve_data_dir
+    data = Path(resolve_data_dir(cfg)).expanduser()
     data.mkdir(parents=True, exist_ok=True)
     return data, data / "state.json"
 
@@ -876,11 +887,44 @@ def cmd_config(cfg, *, show=False, get_key=None, set_kv=None, unset_key=None,
     from . import config as C
     if not config_path:
         config_path = DEFAULT_CONFIG
+    # Changing data_dir is a MOVE, not a preference: the old pool would be
+    # silently abandoned and the next `list` would show an empty one. Copy it
+    # across (never delete — the old dir may be a checkout about to be removed).
+    _mv = None
+    for _item in (set_kv or []):
+        if str(_item).strip().startswith("data_dir="):
+            _mv = str(_item).split("=", 1)[1].strip()
     # Re-resolve from ONE path: the table, --get, --set and --unset must all
     # talk about the same file, or --set writes to A while --get reads B and the
     # user is told the change never happened.
     cfg = load_bot_config(config_path)
     file_cfg = C.read_config_file(config_path)
+
+    if _mv:
+        _old = Path(C.resolve_data_dir(cfg)).expanduser()
+        _newp = Path(C.resolve_data_dir({"data_dir": _mv})).expanduser()
+        print(f"  pool: {_old}\n     -> {_newp}")
+        if (_old / "state.json").exists() and _old != _newp:
+            import sys as _sys
+            ans = "y"
+            if _sys.stdin.isatty():
+                try:
+                    ans = input("  copy the existing pool there? [Y/n] ").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    ans = "n"
+            else:
+                print("  non-interactive: copying the existing pool "
+                      "(the old one stays where it is)")
+            if ans in ("", "y", "yes"):
+                import shutil as _sh
+                _newp.mkdir(parents=True, exist_ok=True)
+                n = 0
+                for f in list(_old.glob("*.json")) + list(_old.glob("*.txt")):
+                    _sh.copy2(f, _newp / f.name)
+                    n += 1
+                print(f"  copied {n} file(s) to {_newp}")
+            else:
+                print("  left it alone — the new location starts empty")
 
     def _emit(key):
         val = cfg.get(key)
@@ -1002,9 +1046,56 @@ def _config_problems(cfg, file_cfg) -> list[str]:
     if isinstance(tm, int) and 0 < tm < 300:
         out.append(f"tier_max={tm} tests only a slice of each tier - on a line "
                    "that can afford more, set it to 0")
-    if (cfg.get("data_dir") or "data") == "data":
-        pass  # normal; nothing to say
     return out
+
+
+def cmd_completion(shell: str, install=None):
+    """`gozar completion` — hand the shell its own completion file.
+
+    The files are generated from argparse and shipped inside the package, so
+    this works from an installed gozar in any directory: print to stdout
+    (>> to wherever you keep completions), or --install to put it in the place
+    that shell actually reads.
+    """
+    from pathlib import Path as _P
+    base = _P(__file__).parent / "completions"
+    files = {"fish": "gozar.fish", "bash": "gozar.bash", "zsh": "_gozar"}
+    if shell not in files:
+        print(f"  unknown shell {shell!r} — pick one of: "
+              + ", ".join(files), file=sys.stderr)
+        return 2
+    src = base / files[shell]
+    if not src.exists():                      # a source checkout without a build
+        print("  completion files are missing from this install; "
+              "run `python3 scripts/gen-completions.py` in a checkout",
+              file=sys.stderr)
+        return 3
+    body = src.read_text()
+    # `--install` alone means "the right place"; `--install PATH` means that
+    # exact file. (`""` is the const, so `if not install` would print instead.)
+    if install is None:
+        sys.stdout.write(body)
+        return 0
+    home = _P.home()
+    dest = _P(install).expanduser() if install else {
+        "fish": home / ".config" / "fish" / "completions" / "gozar.fish",
+        "bash": home / ".local" / "share" / "bash-completion" / "completions" / "gozar",
+        "zsh": home / ".zfunc" / "_gozar",
+    }[shell]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(body)
+    print(f"  installed: {dest}")
+    if install:                                # an explicit path: no advice
+        return 0
+    if shell == "bash":
+        print("  bash reads that path when bash-completion is loaded "
+              "(`source /usr/share/bash-completion/bash_completion`, or just "
+              "open a new shell)")
+    elif shell == "zsh":
+        print("  add once to ~/.zshrc:  fpath+=(~/.zfunc); autoload -Uz compinit; compinit")
+    else:
+        print("  fish picks it up automatically (new shell)")
+    return 0
 
 
 def cmd_status(cfg):
@@ -1030,6 +1121,7 @@ def cmd_status(cfg):
             ("freshness", f"last check {D.age_str(last_chk)} ago"
                           + (f" · died={meta.get('died','—')} revived={meta.get('revived','—')}"
                              if meta.get("died") is not None else "")),
+            ("pool dir", str(data)),
             ("targets", (", ".join(cfg.get("targets", []))[:50] or "—")),
             ("last run", f"{meta.get('mode','—')} ({meta.get('ts','—')})"
                          f"  alive={meta.get('alive','—')} tested={meta.get('tested','—')}"),
@@ -1039,6 +1131,11 @@ def cmd_status(cfg):
             print(" " * 2 + D.c(D.GRY, prot))
         return
     counts = store.tier_counts(state)
+    _from_cfg = (cfg.get("data_dir") not in (None, "", "auto"))
+    _src = ("$GOZAR_DATA_DIR" if os.environ.get("GOZAR_DATA_DIR")
+            else ("config.json" if _from_cfg else "default"))
+    print(f"  Pool dir: {data}  (from {_src}; "
+          f"`gozar config --set data_dir=PATH` to change)")
     print(f"  Total nodes seen: {len(state)}")
     print(f"  Usable: {counts.get('usable',0)}  | fast={counts.get('fast',0)} "
           f"bak={counts.get('backup',0)} gen={counts.get('general',0)} "
@@ -1435,6 +1532,11 @@ Examples:
 # the parser, because a help text without an example is a list of flags — and
 # "how do I actually use this" is the question `-h` exists to answer.
 _EXAMPLES = {
+    "completion": [
+        "gozar completion fish --install        # put it where fish reads it",
+        "gozar completion bash > ~/.gozar.bash",
+        "gozar completion zsh                    # print it, redirect it yourself",
+    ],
     "discover": [
         "gozar discover -t https://example.com/ -n 20",
         "gozar discover -n 30 --cdn            # Cloudflare-fronted only",
@@ -1520,6 +1622,104 @@ def _with_examples(sub, name: str):
     if "examples:" not in base:
         sub.description = (base.rstrip() + block).strip()
     return sub
+
+
+# Commands, grouped the way you actually reach for them: get nodes, keep them
+# healthy, use them. The plain `-h` listed 15 verbs alphabetically, which is a
+# dictionary, not a help screen.
+_COMMAND_GROUPS = [
+    ("gather", ["discover", "sources", "calibrate"]),
+    ("keep alive", ["check", "loop"]),
+    ("use", ["list", "pick", "connect", "run", "verify", "drop"]),
+    ("inspect & fix", ["status", "config", "doctor", "selfcheck", "engine"]),
+    ("shell", ["completion"]),
+]
+_GROUP_BLURB = {
+    "gather": "fill the pool from public sources",
+    "keep alive": "re-test what you have, on a schedule",
+    "use": "read, pick, connect",
+    "inspect & fix": "what is going on, and where the pool lives",
+    "shell": "tab-completion for your shell",
+}
+
+
+def _grouped_commands(parser):
+    """The command list, grouped, with a real description per command."""
+    ga = parser._subparsers._group_actions[0]              # noqa: SLF001
+    # one short line per command: the `help=` given to add_parser, not the
+    # multi-sentence description (that belongs in `gozar <cmd> -h`)
+    by_name = {a.dest: (a.help or "") for a in ga._choices_actions}  # noqa: SLF001
+    for name, sp in ga.choices.items():                   # noqa: SLF001
+        if not by_name.get(name) and sp.description:
+            by_name[name] = sp.description.strip().splitlines()[0]
+    rows = []
+    for group, names in _COMMAND_GROUPS:
+        rows.append((group, _GROUP_BLURB[group], [
+            (n, by_name.get(n, "")) for n in names if n in by_name]))
+    listed = {n for _, _, items in rows for n, _ in items}
+    rest = [(n, d) for n, d in by_name.items() if n not in listed]
+    if rest:
+        rows.append(("other", "", rest))
+    return rows
+
+
+def _width() -> int:
+    import shutil
+    try:
+        return max(60, min(140, shutil.get_terminal_size((96, 24)).columns))
+    except Exception:                                     # noqa: BLE001
+        return 96
+
+
+def help_text(parser, color: bool | None = None) -> str:
+    """A help screen that is worth reading: grouped, aligned, and coloured."""
+    from . import display as D
+    if color is None:
+        color = D.tty()
+    b = (lambda t: D.c(D.BLD, t)) if color else (lambda t: t)
+    dim = (lambda t: D.c(D.GRY, t)) if color else (lambda t: t)
+    acc = (lambda t: D.c(D.CYN, t)) if color else (lambda t: t)
+
+    w = max((len(n) for _, _, items in _grouped_commands(parser) for n, _ in items),
+            default=10)
+    out = [
+        "",
+        "  " + b("gozar") + dim("  —  gather, test and keep public nodes; survive "
+                                "filtering and shutdowns"),
+        "",
+        "  " + b("usage") + "  gozar <command> [options]   "
+        + dim("·  gozar <command> -h for that command's own flags"),
+        "",
+    ]
+    for group, blurb, items in _grouped_commands(parser):
+        head = group + (dim("  — " + blurb) if blurb else "")
+        out.append("  " + acc(head))
+        for name, desc in items:
+            # wrap long lines under the description column instead of letting
+            # the terminal fold them back to column 0
+            _head = f"    {name.ljust(w)}   "
+            _avail = max(28, _width() - len(_head) - 1)
+            for i, chunk in enumerate(textwrap.wrap(desc, _avail) or [""]):
+                out.append((_head if i == 0 else " " * len(_head)) + chunk)
+        out.append("")
+    out += [
+        "  " + acc("where things live"),
+        "    pool      " + dim("~/.local/share/gozar") +
+        "  " + dim("($GOZAR_DATA_DIR, or `gozar config --set data_dir=PATH`)"),
+        "    config    " + dim("~/.config/gozar/config.json") + "  " + dim("(`gozar config`)"),
+        "    engine    " + dim("sing-box, in the pool dir  (`gozar engine install`)"),
+        "",
+        "  " + acc("global options"),
+        "    -h, --help        this screen            --version    name and version",
+        "    -c, --config P    config file path       -v           verbose logging",
+        "    -o, --data-dir D  override the pool dir  -q           warnings and results only",
+        "    --hard            filtered/throttled line preset (any explicit flag still wins)",
+        "",
+        "  " + acc("first run"),
+        "    gozar engine install && gozar doctor && gozar discover -t https://example.com/ -n 30",
+        "",
+    ]
+    return "\n".join(out)
 
 
 def build_parser():
@@ -1623,7 +1823,7 @@ def build_parser():
                              "(download time of the target site — closest to real UX)")
     common.add_argument("-o", "--data-dir", metavar="DIR",
                         default=argparse.SUPPRESS,
-                        help="Output and state dir")
+                        help="Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)")
     search.add_argument("--cdn", dest="cdn_only", action="store_true",
                         default=argparse.SUPPRESS,
                         help="test ONLY Cloudflare-fronted nodes (CF ranges) — "
@@ -1863,6 +2063,19 @@ def build_parser():
     doc.add_argument("--list-checks", dest="list_checks", action="store_true",
                      help="print the check names and exit")
 
+    cmp_p = sub.add_parser(
+        "completion", parents=[common],
+        help="Print or install shell completion (fish, bash, zsh)",
+        description="Completion is generated from this parser, so it always "
+                    "knows every command and flag. Print it to stdout, or let "
+                    "gozar put it where your shell reads it.")
+    cmp_p.add_argument("shell", nargs="?", default="fish",
+                       choices=["fish", "bash", "zsh"],
+                       help="which shell (default: fish)")
+    cmp_p.add_argument("--install", nargs="?", const="", default=None,
+                       metavar="PATH", help="write it to your shell's completion "
+                                            "dir (or to PATH) instead of stdout")
+
     eng = sub.add_parser("engine", parents=[common],
                          help="Check or install the sing-box binary",
                          description="Where the testing engine comes from, and how to "
@@ -1882,10 +2095,49 @@ def build_parser():
         # description into one paragraph and the examples become unreadable
         _sp.formatter_class = argparse.RawDescriptionHelpFormatter
         _with_examples(_sp, _name)
+
+    # The top-level -h is ours, not argparse's: grouped, aligned, and it says
+    # where the pool and the config actually live. `gozar <cmd> -h` stays
+    # argparse's own screen (with its Flags table and examples).
+    _orig_h = p.format_help
+    p.format_help = lambda: help_text(p)  # noqa: ARG005
+    p._orig_format_help = _orig_h          # noqa: SLF001
     return p
 
 
 # ─────────────────────────── main ───────────────────────────
+
+def _adopt_old_pool(cfg):
+    """Migrate a pre-2.1.6 "./data" pool into the new per-user location, once.
+
+    The old default was the current directory, so anyone who ran gozar from a
+    checkout has a pool in ./data. Changing the default without this would make
+    their nodes disappear. One-time, copy (never move — the old dir may be a
+    checkout that is about to be deleted), and never over an existing pool.
+    """
+    from .config import resolve_data_dir
+    try:
+        data = Path(resolve_data_dir(cfg)).expanduser()
+        if cfg.get("data_dir") not in (None, "", "auto"):
+            return
+        if (data / "state.json").exists():
+            return
+        old = Path.cwd() / "data"
+        if not (old / "state.json").exists():
+            return
+        import shutil as _sh
+        data.mkdir(parents=True, exist_ok=True)
+        kept = 0
+        for f in list(old.glob("*.json")) + list(old.glob("*.txt")):
+            _sh.copy2(f, data / f.name)
+            kept += 1
+        print(f"  Moved your pool from {old}\n"
+              f"            to {data}  ({kept} file(s), copied, old copy left alone)\n"
+              f"  Pool location is now one place for every directory. "
+              f"Override with GOZAR_DATA_DIR or `gozar config --set data_dir=PATH`.")
+    except Exception:
+        pass  # a migration must never be able to break a run
+
 
 def main(argv=None):
     import sys as _s
@@ -1935,6 +2187,10 @@ def main(argv=None):
         _cfg_path = _user_cfg if _user_cfg.exists() else Path(DEFAULT_CONFIG)
     cfg = load_bot_config(str(_cfg_path))
     cfg = apply_overrides(cfg, args)
+    _adopt_old_pool(cfg)
+
+    if args.cmd == "completion":
+        return cmd_completion(args.shell, getattr(args, "install", None))
 
     if args.cmd == "discover":
         cmd_discover(cfg)

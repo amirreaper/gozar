@@ -16,6 +16,8 @@ works over ssh without a terminal and inside scripts.
 """
 from __future__ import annotations
 
+from .config import resolve_data_dir
+
 import asyncio
 import logging
 import sys
@@ -534,7 +536,7 @@ async def _own_ip_for_verify(cfg: dict) -> tuple[str | None, str | None]:
 def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
              start_from: str = "all") -> int:
     from . import core_connect, core_store as store
-    data = Path(cfg.get("data_dir", "data"))
+    data = Path(resolve_data_dir(cfg))
     sp = data / "state.json"
     state = store.load(sp)
     # Load every non-dead node (golden/ fast/ backup/ gen) — the VIEW decides
@@ -622,7 +624,7 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
 def cmd_drop(cfg, short_id: str) -> int:
     """Delete a node by its short id (first chars of ident) or by list index."""
     from . import core_store as store
-    data = Path(cfg.get("data_dir", "data"))
+    data = Path(resolve_data_dir(cfg))
     sp = data / "state.json"
     state = store.load(sp)
     if not state:

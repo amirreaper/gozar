@@ -2,7 +2,7 @@
 # Do not edit by hand: python3 scripts/gen-completions.py rewrites it,
 # and tests/test_contracts.py fails when it is out of date.
 
-set -l gozar_cmds discover check loop connect run pick drop list status verify calibrate sources config selfcheck doctor engine
+set -l gozar_cmds discover check loop connect run pick drop list status verify calibrate sources config selfcheck doctor completion engine
 complete -c gozar -f
 
 # subcommands
@@ -21,6 +21,7 @@ complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a sources -d
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a config -d "See and change the settings that decide every run (grouped, with the source and reason of each value)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a selfcheck -d "Did this install land intact? (launcher, interpreter, files)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a doctor -d "Run diagnostics (binary, packages, sources, ping, sample test)"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a completion -d "Print or install shell completion (fish, bash, zsh)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a engine -d "Check or install the sing-box binary"
 
 # discover
@@ -28,7 +29,7 @@ complete -c gozar -n "__fish_seen_subcommand_from discover" -s c -l config -r -F
 complete -c gozar -n "__fish_seen_subcommand_from discover" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from discover" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from discover" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
 complete -c gozar -n "__fish_seen_subcommand_from discover" -s n -l count -r -d "Number of good nodes for best"
@@ -69,7 +70,7 @@ complete -c gozar -n "__fish_seen_subcommand_from check" -s c -l config -r -F -d
 complete -c gozar -n "__fish_seen_subcommand_from check" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from check" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from check" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from check" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from check" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
 complete -c gozar -n "__fish_seen_subcommand_from check" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
 complete -c gozar -n "__fish_seen_subcommand_from check" -s n -l count -r -d "Number of good nodes for best"
@@ -112,7 +113,7 @@ complete -c gozar -n "__fish_seen_subcommand_from loop" -s c -l config -r -F -d 
 complete -c gozar -n "__fish_seen_subcommand_from loop" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from loop" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from loop" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from loop" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from loop" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from loop" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
 complete -c gozar -n "__fish_seen_subcommand_from loop" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
 complete -c gozar -n "__fish_seen_subcommand_from loop" -s n -l count -r -d "Number of good nodes for best"
@@ -155,7 +156,7 @@ complete -c gozar -n "__fish_seen_subcommand_from connect" -s c -l config -r -F 
 complete -c gozar -n "__fish_seen_subcommand_from connect" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from connect" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from connect" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from connect" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l no-pretest -d "skip the connect pre-test (connect may then pick a dead node)"
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l mode -r -a "proxy tun" -d "Connection mode (default from config: proxy)"
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l port -r -d "Local mixed proxy port"
@@ -168,7 +169,7 @@ complete -c gozar -n "__fish_seen_subcommand_from run" -s c -l config -r -F -d "
 complete -c gozar -n "__fish_seen_subcommand_from run" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from run" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from run" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from run" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from run" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from run" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
 complete -c gozar -n "__fish_seen_subcommand_from run" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
 complete -c gozar -n "__fish_seen_subcommand_from run" -s n -l count -r -d "Number of good nodes for best"
@@ -212,7 +213,7 @@ complete -c gozar -n "__fish_seen_subcommand_from pick" -s c -l config -r -F -d 
 complete -c gozar -n "__fish_seen_subcommand_from pick" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from pick" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from pick" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from pick" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from pick" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from pick" -l mode -r -a "proxy tun"
 complete -c gozar -n "__fish_seen_subcommand_from pick" -l port -r
 complete -c gozar -n "__fish_seen_subcommand_from pick" -l from -r -a "best bak gen all" -d "which pool to show first: best (target-ok, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool."
@@ -222,14 +223,14 @@ complete -c gozar -n "__fish_seen_subcommand_from drop" -s c -l config -r -F -d 
 complete -c gozar -n "__fish_seen_subcommand_from drop" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from drop" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from drop" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from drop" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from drop" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 
 # list
 complete -c gozar -n "__fish_seen_subcommand_from list" -s c -l config -r -F -d "Config file path (default: config.json)"
 complete -c gozar -n "__fish_seen_subcommand_from list" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from list" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from list" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from list" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from list" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from list" -l pin -r -d "row number(s) to pin into the golden pool ⭐"
 complete -c gozar -n "__fish_seen_subcommand_from list" -l drop -r -d "row number(s) to delete from the pool"
 complete -c gozar -n "__fish_seen_subcommand_from list" -l recheck -d "re-test all stored nodes now"
@@ -239,14 +240,14 @@ complete -c gozar -n "__fish_seen_subcommand_from status" -s c -l config -r -F -
 complete -c gozar -n "__fish_seen_subcommand_from status" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from status" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from status" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from status" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from status" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 
 # verify
 complete -c gozar -n "__fish_seen_subcommand_from verify" -s c -l config -r -F -d "Config file path (default: config.json)"
 complete -c gozar -n "__fish_seen_subcommand_from verify" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from verify" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from verify" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from verify" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from verify" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from verify" -l port -r -d "verify a live local proxy port instead of stored nodes"
 complete -c gozar -n "__fish_seen_subcommand_from verify" -l from -r -a "best bak gen all" -d "which stored list to verify (default: best)"
 complete -c gozar -n "__fish_seen_subcommand_from verify" -s n -l count -r -d "how many stored nodes to verify (default: 10)"
@@ -257,7 +258,7 @@ complete -c gozar -n "__fish_seen_subcommand_from calibrate" -s c -l config -r -
 complete -c gozar -n "__fish_seen_subcommand_from calibrate" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from calibrate" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from calibrate" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from calibrate" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from calibrate" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from calibrate" -l write -d "write the recommended numbers into config.json"
 complete -c gozar -n "__fish_seen_subcommand_from calibrate" -l profile -r -a "conservative standard fast" -d "conservative = keep more nodes (fewer dead ends), fast = fewer but quicker nodes (default: standard = use the measured numbers as-is)"
 complete -c gozar -n "__fish_seen_subcommand_from calibrate" -l config-out -r -F -d "file to update with write (default config.json)"
@@ -267,7 +268,7 @@ complete -c gozar -n "__fish_seen_subcommand_from sources" -s c -l config -r -F 
 complete -c gozar -n "__fish_seen_subcommand_from sources" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from sources" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from sources" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from sources" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from sources" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
 complete -c gozar -n "__fish_seen_subcommand_from sources" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
 complete -c gozar -n "__fish_seen_subcommand_from sources" -s n -l count -r -d "Number of good nodes for best"
@@ -311,7 +312,7 @@ complete -c gozar -n "__fish_seen_subcommand_from config" -s c -l config -r -F -
 complete -c gozar -n "__fish_seen_subcommand_from config" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from config" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from config" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from config" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from config" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from config" -l show -d "print the table (default)"
 complete -c gozar -n "__fish_seen_subcommand_from config" -l get -r -d "print one effective value, nothing else"
 complete -c gozar -n "__fish_seen_subcommand_from config" -l set -r -d "set one key in config.json (repeatable); lists accept comma or space separated values"
@@ -324,7 +325,7 @@ complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -s c -l config -r -
 complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from selfcheck" -l fix -d "print the exact repair commands for what was found"
 
 # doctor
@@ -332,9 +333,18 @@ complete -c gozar -n "__fish_seen_subcommand_from doctor" -s c -l config -r -F -
 complete -c gozar -n "__fish_seen_subcommand_from doctor" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from doctor" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from doctor" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from doctor" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from doctor" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from doctor" -l only -r -d "run a single check (python, packages, engine, limits, data, root, sources, sample, own_ip, targets)"
 complete -c gozar -n "__fish_seen_subcommand_from doctor" -l list-checks -d "print the check names and exit"
+
+# completion
+complete -c gozar -n "__fish_seen_subcommand_from completion" -a "fish bash zsh" -d "which shell (default: fish)"
+complete -c gozar -n "__fish_seen_subcommand_from completion" -s c -l config -r -F -d "Config file path (default: config.json)"
+complete -c gozar -n "__fish_seen_subcommand_from completion" -s v -l verbose -d "Verbose logging"
+complete -c gozar -n "__fish_seen_subcommand_from completion" -s q -l quiet -d "Warnings and results only (less log noise)"
+complete -c gozar -n "__fish_seen_subcommand_from completion" -l version -d "Show app name and version"
+complete -c gozar -n "__fish_seen_subcommand_from completion" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
+complete -c gozar -n "__fish_seen_subcommand_from completion" -l install -r -d "write it to your shell's completion dir (or to PATH) instead of stdout"
 
 # engine
 complete -c gozar -n "__fish_seen_subcommand_from engine" -a "status install" -d "status (default) or install"
@@ -342,7 +352,7 @@ complete -c gozar -n "__fish_seen_subcommand_from engine" -s c -l config -r -F -
 complete -c gozar -n "__fish_seen_subcommand_from engine" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from engine" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "__fish_seen_subcommand_from engine" -l version -d "Show app name and version"
-complete -c gozar -n "__fish_seen_subcommand_from engine" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "__fish_seen_subcommand_from engine" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from engine" -l to -r -F -d "install into DIR instead of the default data dir"
 complete -c gozar -n "__fish_seen_subcommand_from engine" -l yes -d "do not ask before downloading"
 complete -c gozar -n "__fish_seen_subcommand_from engine" -l reinstall -d "replace an engine that is already present"
@@ -352,5 +362,5 @@ complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -s c -l confi
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -s q -l quiet -d "Warnings and results only (less log noise)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -l version -d "Show app name and version"
-complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -s o -l data-dir -r -F -d "Output and state dir"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -l hard -d "hard mode preset: the line is filtered/throttled. Full TCP pre-filter, smaller batches, longer timeouts, keeps going past dead spells, wider 'keep' ceiling. Any explicit flag or config value still overrides it."

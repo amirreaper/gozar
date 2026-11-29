@@ -1,5 +1,64 @@
 # تغییرات — gozar (سابقاً rahyab)
 
+## v2.1.6 — ۲۰۲۶-۱۱-۱۴ · محل استخر، help تازه، و completion سه‌پوسته‌ای
+
+### ۱) نودها یک‌جا ذخیره می‌شوند، و جایش قابل تغییر است
+
+پیش‌فرض قبلی رشتهٔ `"data"` بود، یعنی **نسبت به پوشهٔ جاری**. نتیجه‌اش این بود
+که `discover` در `/work` استخر را همان‌جا می‌نوشت و `list` در `~` یک استخر خالی
+می‌دید؛ بدتر، `doctor` و `core_test` و `ui_pick` هر کدام مسیر را جدا حساب
+می‌کردند. حالا یک تابع، یک جواب:
+
+| اولویت | منبع |
+|---|---|
+| ۱ | `$GOZAR_DATA_DIR` |
+| ۲ | `data_dir` در config.json (`gozar config --set data_dir=~/pool`) |
+| ۳ | `auto` → `$XDG_DATA_HOME/gozar` یا `~/.local/share/gozar` |
+
+```bash
+gozar status        # خط «Pool dir: … (from default|config.json|$GOZAR_DATA_DIR)»
+gozar config --set data_dir=~/my-pool   # استخر موجود هم کپی می‌شود، نه رها
+```
+
+`-o/--data-dir` هم مثل قبل کار می‌کند. **مهاجرت:** اگر از نسخهٔ قبل یک پوشهٔ
+`./data` دارید، اولین اجرا آن را به مسیر تازه **کپی** می‌کند و خودش خبر می‌دهد
+(کپی، نه move؛ پوشهٔ قدیمی دست‌نخورده می‌ماند).
+
+### ۲) `gozar doctor` دیگر باگ خودش را به‌عنوان مشکل شبکه گزارش نمی‌کند
+
+`_sample_test` تابع `test_config` را با یک آرگومان صدا می‌زد، در حالی که
+امضای واقعی `(cfg, echo_url, target_url, …)` است. نتیجه: روی هر نصب تازه
+`TypeError: missing 2 required positional arguments` — یک خودآزمای خراب، بدتر از
+نداشتن خودآزما. همچنین «۵ لینک تصادفی جواب نداد» دیگر вердикт نیست: اگر استخر
+موجود نود قابل استفاده داشته باشد، فقط یک تذکر است. خط تکراری منابع هم یکی شد.
+
+### ۳) `-h` یک صفحهٔ راهنما شد، نه فهرست الفبایی
+
+دستورها گروه‌بندی شده‌اند (gather / keep alive / use / inspect & fix / shell)،
+ستون‌ها هم‌تراز و رنگ‌دار روی ترمینال، و پایین صفحه می‌گوید **استخر، config و
+موتور کجا زندگی می‌کنند** به‌همراه ترتیب اولین اجرا. هر زیردستور `-h` مستقل خودش
+(با examples) سر جایش است.
+
+### ۴) completion برای fish، bash و zsh — و یک دستور برای نصبش
+
+```bash
+gozar completion fish --install     # همان‌جا که fish می‌خواند
+gozar completion bash --install     # ~/.local/share/bash-completion/completions/
+gozar completion zsh  --install     # ~/.zfunc/_gozar (+ یک خط در .zshrc)
+gozar completion bash               # یا فقط چاپ کن، خودت redirect کن
+```
+
+فایل‌ها از `argparse` **تولید** می‌شوند (`scripts/gen-completions.py`)، داخل
+پکیج هم نصب می‌شوند تا از هر پوشه‌ای کار کنند، و `--check` در تست‌ها نمی‌گذارد
+از پارسر عقب بمانند. completion بش a هم دو نقطه‌ضعف قبلی را از دست داد: با
+کلمهٔ خالی هم فلگ‌ها را پیشنهاد می‌دهد و مقدار `-c/--config` و `-o/--data-dir` را
+به‌صورت مسیر کامل می‌کند.
+
+### تست‌ها
+
+`tests/test_contracts.py`: **۴۰۱ PASS / ۰ FAIL** (گروه‌های تازه: محل استخر،
+مهاجرت `./data`، صفحهٔ راهنما و completion، و رگرسیون خودآزمای doctor).
+
 ## v2.1.5 — ۲۰۲۶-۱۲-۰۱ · drop، help، و ممیزی کامل نودها
 
 ممیزی در یک محیط **کاملاً تازه** (venv خالی، `HOME` تازه، بدون هیچ چیز از قبل)

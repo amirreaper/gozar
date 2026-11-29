@@ -452,13 +452,10 @@ import بشکند، همان چهار علت را با نام مفسر درست 
 
 ```bash
 # fish
-cp completions/gozar.fish ~/.config/fish/completions/
-
-# bash
-source completions/gozar.bash
-
-# zsh
-cp completions/_gozar ~/.zfunc/_gozar && fpath+=(~/.zfunc) && compinit
+gozar completion fish --install     # همان‌جا که fish می‌خواند
+gozar completion bash --install     # ~/.local/share/bash-completion/completions/
+gozar completion zsh  --install     # ~/.zfunc/_gozar (+ یک خط در .zshrc)
+gozar completion bash               # یا فقط چاپ کن و خودت ذخیره کن
 ```
 
 کامپلیت‌ها **از `argparse` تولید می‌شوند**، دستی نوشته نشده‌اند:
@@ -467,6 +464,23 @@ cp completions/_gozar ~/.zfunc/_gozar && fpath+=(~/.zfunc) && compinit
 python3 scripts/gen-completions.py           # هر سه را بازتولید می‌کند
 python3 scripts/gen-completions.py --check   # اگر عقب افتاده باشند، خطا می‌دهد
 ```
+
+### نودها کجا ذخیره می‌شوند؟
+
+یک جا، نه «هر پوشه‌ای که از آن اجرا کردی»:
+
+```
+$GOZAR_DATA_DIR  >  data_dir در config.json  >  ~/.local/share/gozar
+```
+
+```bash
+gozar status                           # خود مسیر و منبع انتخابش را نشان می‌دهد
+gozar config --set data_dir=~/my-pool  # عوضش کن؛ استخر موجود کپی می‌شود
+gozar -o /tmp/pool discover            # فقط برای همین یک اجرا
+```
+
+اگر از نسخهٔ ۲٫۱٫۵ یا قدیمی‌تر می‌آیی، اولین اجرا پوشهٔ `./data` قدیمی را به
+مسیر تازه **کپی** می‌کند و خبر می‌دهد؛ پوشهٔ قبلی دست‌نخورده می‌ماند.
 
 ### بقیهٔ مشکل‌های رایج
 

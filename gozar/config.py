@@ -185,7 +185,11 @@ DEFAULTS = {
     "discover_interval": 21600,
 
     # paths
-    "data_dir": "data",
+    #   "auto" = the per-user data dir (~/.local/share/gozar), so the pool does
+    #   not follow you into every directory you cd into and does not get lost
+    #   when you upgrade in place. Any other value is used as written:
+    #   `gozar config --set data_dir=~/my-gozar`. GOZAR_DATA_DIR overrides both.
+    "data_dir": "auto",
 
     # connect
     "connect": {"mode": "proxy", "port": 2080},
@@ -244,6 +248,23 @@ def apply_preset(cfg: dict, name: str) -> dict:
     out.update({k: v for k, v in preset.items() if k != "profiles"})
     out["preset"] = name
     return out
+
+
+def resolve_data_dir(cfg: dict | None = None) -> str:
+    """Where state.json, best/bak/gen and meta.json live. One answer, one place.
+
+    Order: $GOZAR_DATA_DIR -> cfg["data_dir"] -> "auto" -> ~/.local/share/gozar.
+    Relative values stay relative (a checkout may deliberately keep the pool
+    beside itself); "auto" and "~" expand to the per-user data dir and $HOME.
+    """
+    import os
+    from pathlib import Path as _P
+    cfg = cfg or {}
+    raw = (os.environ.get("GOZAR_DATA_DIR") or cfg.get("data_dir") or "auto").strip()
+    if raw in ("", "auto"):
+        base = os.environ.get("XDG_DATA_HOME") or str(_P.home() / ".local" / "share")
+        return str(_P(base) / "gozar")
+    return str(_P(raw).expanduser())
 
 
 def load_config(path: str = "config.json", preset: str | None = None) -> dict:
@@ -332,7 +353,8 @@ CONFIG_NOTES = {
     "discover_interval": "seconds between discovers in `loop`",
     "tier_max": "sample size per tier; 0 = test everything (slow but thorough)",
     "prune_failures": "consecutive failures before a node is deleted for good",
-    "data_dir": "where state.json and best/bak/gen live",
+    "data_dir": "where state.json and best/bak/gen live — \"auto\" = "
+                "~/.local/share/gozar ($XDG_DATA_HOME); $GOZAR_DATA_DIR wins",
 }
 
 DEFAULT_CONFIG = "config.json"

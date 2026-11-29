@@ -1,5 +1,7 @@
 """Discover and check cycles with tiered cascade fetching."""
 from __future__ import annotations
+
+from .config import resolve_data_dir
 import asyncio
 import logging
 import random
@@ -787,7 +789,7 @@ def _condition_filter(cfgs, cfg) -> list:
         log.info("filter[safe-ports]: kept %d/%d (443/8443/80/2083)", len(out), n0)
     if cfg.get("open_sni"):
         n0 = len(out)
-        allow = load_open_sni(cfg.get("data_dir", "data"))
+        allow = load_open_sni(resolve_data_dir(cfg))
         out = [c for c in out if sni_is_open(c, allow)]
         log.info("filter[open-sni]: kept %d/%d (SNI in today's open set)",
                  len(out), n0)
@@ -1073,7 +1075,7 @@ async def discover(cfg, state, state_path: Path):
                                 stop_event=stop_event)
             kcfgs = _condition_filter(kcfgs, cfg)
             kcfgs = _sort_and_interleave(kcfgs, cfg["protocols"],
-                                         load_open_sni(cfg.get("data_dir", "data")))
+                                         load_open_sni(resolve_data_dir(cfg)))
             results, nfast = await test_cfgs(
                 kcfgs, cfg, start_fast=fast_total, early_stop_fast=best_n,
                 on_progress=ui_progress("[known] ", best_n),
@@ -1114,7 +1116,7 @@ async def discover(cfg, state, state_path: Path):
                     break
                 cfgs = _condition_filter(cfgs, cfg)
                 cfgs = _sort_and_interleave(cfgs, cfg["protocols"],
-                                            load_open_sni(cfg.get("data_dir", "data")))
+                                            load_open_sni(resolve_data_dir(cfg)))
                 POOLS.setdefault(tier_name, {}).setdefault("parsed", len(new_cfgs))
                 POOLS[tier_name]["reachable"] = len(cfgs)
                 log.info("Tier '%s': %d reachable, testing (fast total=%d/%d)...",

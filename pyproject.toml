@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gozar"
-version = "2.1.5"
+version = "2.1.6"
 description = "Find, test and keep a working pool of free public proxy configs, then connect through the best of them."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -51,5 +51,5 @@ Homepage = "https://github.com/amirreaper/gozar"
 Repository = "https://github.com/amirreaper/gozar"
 
 [tool.setuptools.package-data]
-gozar = ["py.typed"]
+gozar = ["py.typed", "completions/*"]
 

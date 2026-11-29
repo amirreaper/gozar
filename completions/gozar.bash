@@ -5,7 +5,7 @@ _gozar() {
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local cmds="discover check loop connect run pick drop list status verify calibrate sources config selfcheck doctor engine"
+    local cmds="discover check loop connect run pick drop list status verify calibrate sources config selfcheck doctor completion engine"
 
     if [ "$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )
@@ -43,6 +43,8 @@ _gozar() {
             COMPREPLY=( $(compgen -W "--config --data-dir --fix --help --quiet --verbose --version" -- "$cur") ) ;;
         doctor)
             COMPREPLY=( $(compgen -W "--config --data-dir --help --list-checks --only --quiet --verbose --version" -- "$cur") ) ;;
+        completion)
+            COMPREPLY=( $(compgen -W "--config --data-dir --help --install --quiet --verbose --version" -- "$cur") ) ;;
         engine)
             COMPREPLY=( $(compgen -W "--config --data-dir --help --quiet --reinstall --to --verbose --version --yes" -- "$cur") ) ;;
         *)
@@ -50,4 +52,15 @@ _gozar() {
     esac
     return 0
 }
+
+# paths for the flags that take one (checkout-relative is the common case)
+_gozar_paths() {
+    case "$prev" in
+        -c|--config)  COMPREPLY=( $(compgen -f -- "$cur") ) ;;
+        -o|--data-dir|--to) COMPREPLY=( $(compgen -d -- "$cur") ) ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+complete -F _gozar_paths -o default gozar
 complete -F _gozar gozar

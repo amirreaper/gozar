@@ -20,6 +20,7 @@ _gozar() {
     'config:See and change the settings that decide every run (grouped, with the source and reason of each value)'
     'selfcheck:Did this install land intact? (launcher, interpreter, files)'
     'doctor:Run diagnostics (binary, packages, sources, ping, sample test)'
+    'completion:Print or install shell completion (fish, bash, zsh)'
     'engine:Check or install the sing-box binary'
   )
 
@@ -27,6 +28,7 @@ _gozar() {
     '(-h --help)'{-h,--help}'[show help]' \
     '--version[show version]' \
     '-c[config file]:file:_files' \
+    '-o[pool/state dir]:dir:_files -/' \
     '-v[verbose]' '-q[quiet]' \
     '--hard[filtered-line preset]' \
     '--reset[start a fresh pool]' \
@@ -46,7 +48,7 @@ _gozar() {
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
             '--count[Number of good nodes for best]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
             '--fast-factor[==SUPPRESS==]' \
             '--fast-max[Max latency for fast tier (default 500)]' \
@@ -87,7 +89,7 @@ _gozar() {
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
             '--count[Number of good nodes for best]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
             '--drop-dead[immediately delete nodes failing THIS check (skip prune_failures wait)]' \
             '--fast-factor[==SUPPRESS==]' \
@@ -131,7 +133,7 @@ _gozar() {
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
             '--count[Number of good nodes for best]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--discover-interval[Min seconds between forced discovers]' \
             '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
             '--fast-factor[==SUPPRESS==]' \
@@ -167,7 +169,7 @@ _gozar() {
         connect)
           _arguments '--allow-no-target[allow falling back to the gen pool (alive nodes that did NOT pass the targets) when no target-ok node exists]' \
             '--config[Config file path (default: config.json)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--from[Which list to use (best/bak/gen/all, default: best)]' \
             '--help[show this help message and exit]' \
             '--mode[Connection mode (default from config: proxy)]' \
@@ -186,7 +188,7 @@ _gozar() {
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
             '--count[Number of good nodes for best]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
             '--fast-factor[==SUPPRESS==]' \
             '--fast-max[Max latency for fast tier (default 500)]' \
@@ -223,7 +225,7 @@ _gozar() {
             '--version[Show app name and version]' ;;
         pick)
           _arguments '--config[Config file path (default: config.json)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--from[which pool to show first: best (target-ok, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool.]' \
             '--help[show this help message and exit]' \
             '--mode[]' \
@@ -233,14 +235,14 @@ _gozar() {
             '--version[Show app name and version]' ;;
         drop)
           _arguments '--config[Config file path (default: config.json)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--help[show this help message and exit]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
         list)
           _arguments '--config[Config file path (default: config.json)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--drop[row number(s) to delete from the pool]' \
             '--help[show this help message and exit]' \
             '--pin[row number(s) to pin into the golden pool ⭐]' \
@@ -250,7 +252,7 @@ _gozar() {
             '--version[Show app name and version]' ;;
         status)
           _arguments '--config[Config file path (default: config.json)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--help[show this help message and exit]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
@@ -258,7 +260,7 @@ _gozar() {
         verify)
           _arguments '--config[Config file path (default: config.json)]' \
             '--count[how many stored nodes to verify (default: 10)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--from[which stored list to verify (default: best)]' \
             '--help[show this help message and exit]' \
             '--port[verify a live local proxy port instead of stored nodes]' \
@@ -269,7 +271,7 @@ _gozar() {
         calibrate)
           _arguments '--config[Config file path (default: config.json)]' \
             '--config-out[file to update with write (default config.json)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--help[show this help message and exit]' \
             '--profile[conservative = keep more nodes (fewer dead ends), fast = fewer but quicker nodes (default: standard = use the measured numbers as-is)]' \
             '--quiet[Warnings and results only (less log noise)]' \
@@ -285,7 +287,7 @@ _gozar() {
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
             '--count[Number of good nodes for best]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
             '--fast-factor[==SUPPRESS==]' \
             '--fast-max[Max latency for fast tier (default 500)]' \
@@ -323,7 +325,7 @@ _gozar() {
         config)
           _arguments '--config[Config file path (default: config.json)]' \
             '--config-out[file to read/write (default: the -c config this run uses)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--doctor[only report the keys that are stale or inconsistent]' \
             '--get[print one effective value, nothing else]' \
             '--help[show this help message and exit]' \
@@ -335,7 +337,7 @@ _gozar() {
             '--version[Show app name and version]' ;;
         selfcheck)
           _arguments '--config[Config file path (default: config.json)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--fix[print the exact repair commands for what was found]' \
             '--help[show this help message and exit]' \
             '--quiet[Warnings and results only (less log noise)]' \
@@ -343,16 +345,24 @@ _gozar() {
             '--version[Show app name and version]' ;;
         doctor)
           _arguments '--config[Config file path (default: config.json)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--help[show this help message and exit]' \
             '--list-checks[print the check names and exit]' \
             '--only[run a single check (python, packages, engine, limits, data, root, sources, sample, own_ip, targets)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
+        completion)
+          _arguments '--config[Config file path (default: config.json)]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
+            '--help[show this help message and exit]' \
+            '--install[write it to your shells completion dir (or to PATH) instead of stdout]' \
+            '--quiet[Warnings and results only (less log noise)]' \
+            '--verbose[Verbose logging]' \
+            '--version[Show app name and version]' ;;
         engine)
           _arguments '--config[Config file path (default: config.json)]' \
-            '--data-dir[Output and state dir]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--help[show this help message and exit]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--reinstall[replace an engine that is already present]' \

@@ -1581,12 +1581,167 @@ def main() -> int:
     t_broken_install_message()
     t_drop_really_deletes()
     t_help_has_examples()
+    t_data_dir_is_one_place()
+    t_help_screen_and_completion()
+    t_data_dir_migration()
+    t_doctor_sample_is_cfg_aware()
     print("\n" + "=" * 70)
     print(f"  PASS: {len(PASSES)}   FAIL: {len(FAILS)}")
     for f in FAILS:
         print(f"   ✗ {f}")
     print("=" * 70)
     return 0 if not FAILS else 1
+
+
+def t_data_dir_is_one_place():
+    """The pool must not follow the shell around, and must be overridable.
+
+    The old default was the literal "data" — relative to the cwd — so a pool
+    discovered in /work vanished as soon as you ran `list` in ~, and doctor,
+    core_test and ui_pick each re-derived the path on their own. Contract:
+    one resolver, per-user default, env wins over config, nothing hardcodes
+    "data" again.
+    """
+    import subprocess as sp
+    from pathlib import Path as P
+    from gozar.config import resolve_data_dir
+
+    home = str(P.home())
+    got = resolve_data_dir({})
+    check("default data dir is per-user, not the cwd",
+          got.startswith(home) and got.replace(home, "").startswith("/.local/share/gozar")
+          or "/.local/share/gozar" in got,
+          f"got {got}")
+    check("data dir honours an explicit config value",
+          resolve_data_dir({"data_dir": "/tmp/x"}) == "/tmp/x", "config value ignored")
+    check("data dir expands ~",
+          not resolve_data_dir({"data_dir": "~/pool"}).startswith("~"), "~ not expanded")
+
+    # env var must beat the config file
+    root = P(__file__).resolve().parent.parent
+    out = sp.run([sys.executable, "-c",
+                  "from gozar.config import resolve_data_dir;"
+                  "print(resolve_data_dir({'data_dir':'/tmp/from-config'}))"],
+                 cwd=str(root), capture_output=True, text=True,
+                 env={**__import__("os").environ, "GOZAR_DATA_DIR": "/tmp/from-env"})
+    check("$GOZAR_DATA_DIR overrides the config file",
+          out.stdout.strip() == "/tmp/from-env", out.stdout.strip() or out.stderr[-200:])
+
+    # no module may re-derive the path by hand
+    offenders = []
+    for f in (root / "gozar").glob("*.py"):
+        for i, line in enumerate(f.read_text().splitlines(), 1):
+            # building a Path from the raw value is the bug; merely comparing
+            # the value (== "auto") is how the source is reported to the user.
+            if ('cfg.get("data_dir"' in line and "resolve_data_dir" not in line
+                    and ("Path(" in line or "load_open_sni" in line or "mkdir" in line)):
+                offenders.append(f"{f.name}:{i}")
+    check("no module re-derives the pool path by hand", not offenders, ", ".join(offenders))
+
+    # the value shown to the user says where it came from
+    help_out = sp.run([sys.executable, "-m", "gozar.cli", "status"],
+                      cwd=str(root), capture_output=True, text=True,
+                      env={**__import__("os").environ, "GOZAR_DATA_DIR": "/tmp/v-probe"})
+    check("`status` prints the pool dir and its source",
+          "/tmp/v-probe" in help_out.stdout and "GOZAR_DATA_DIR" in help_out.stdout,
+          help_out.stdout[:160] + help_out.stderr[-160:])
+
+
+def t_help_screen_and_completion():
+    """`-h` should be a help screen, and the shell should be able to Tab.
+
+    Two things regressed silently before: the top-level help was an alphabetical
+    wall of 15 verbs with no grouping and no mention of where the pool lives,
+    and bash completion only completed flags when the word began with `-`, so
+    `gozar discover <TAB>` offered nothing. Both are contract now.
+    """
+    import subprocess, sys
+    from gozar.cli import build_parser, help_text, _COMMAND_GROUPS
+
+    out = help_text(build_parser(), color=False)
+    for group, _ in _COMMAND_GROUPS:
+        check(f"help groups commands: {group}", group in out)
+    check("help says where the pool lives", "pool" in out and "share/gozar" in out)
+    check("help points at each command's own -h",
+          "-h for that command's own flags" in out)
+    check("help lists the first-run sequence",
+          "gozar engine install" in out and "gozar doctor" in out)
+    check("help is not one giant paragraph",
+          out.count("\n") > 25, out.count("\n"))
+
+    p = build_parser()
+    a = next(x for x in p._actions if hasattr(x, "choices") and x.dest == "cmd")
+    check("`completion` is a real command", "completion" in a.choices)
+    for shell in ("fish", "bash", "zsh"):
+        r = subprocess.run([sys.executable, "-m", "gozar.cli", "completion", shell],
+                           capture_output=True, text=True, timeout=120, cwd=str(ROOT))
+        check(f"`completion {shell}` prints a non-empty file",
+              r.returncode == 0 and len(r.stdout) > 200, r.stderr[-160:])
+    check("the shipped completion files are inside the package",
+          (ROOT / "gozar" / "completions" / "gozar.fish").exists()
+          and (ROOT / "gozar" / "completions" / "gozar.bash").exists()
+          and (ROOT / "gozar" / "completions" / "_gozar").exists())
+
+    # bash: the function must offer flags even with an empty current word
+    probe = subprocess.run(
+        ["bash", "-c",
+         'source "%s"; COMP_WORDS=(gozar discover ""); COMP_CWORD=2; _gozar; '
+         'echo "${#COMPREPLY[@]}"' % (ROOT / "completions" / "gozar.bash")],
+        capture_output=True, text=True, timeout=120)
+    check("bash completion offers flags with an empty word",
+          probe.stdout.strip().isdigit() and int(probe.stdout.strip() or 0) > 5,
+          probe.stdout.strip() + probe.stderr[-120:])
+
+
+def t_data_dir_migration():
+    """An existing ./data pool must survive the change of default."""
+    import subprocess, sys, tempfile, os, json
+    from pathlib import Path as P
+    with tempfile.TemporaryDirectory() as td:
+        home, work = P(td) / "home", P(td) / "work"
+        (work / "data").mkdir(parents=True)
+        (home).mkdir()
+        (work / "data" / "state.json").write_text(json.dumps({"x": {"type": "vless"}}))
+        env = {**os.environ, "HOME": str(home),
+               "PYTHONPATH": str(ROOT)}       # run the checkout, not a wheel
+        env.pop("GOZAR_DATA_DIR", None)
+        env.pop("XDG_DATA_HOME", None)
+        r = subprocess.run([sys.executable, "-m", "gozar.cli", "status"],
+                           capture_output=True, text=True, cwd=str(work),
+                           env=env, timeout=180)
+        moved = home / ".local" / "share" / "gozar" / "state.json"
+        check("a ./data pool is copied to the per-user dir on first run",
+              moved.exists(), r.stdout[-200:] + r.stderr[-200:])
+        check("the move is announced, not silent",
+              "Moved your pool" in r.stdout, r.stdout[:200])
+        check("the old ./data is left alone",
+              (work / "data" / "state.json").exists())
+
+
+def t_doctor_sample_is_cfg_aware():
+    """Regression: doctor's own code must never be the thing that fails.
+
+    `_sample_test` used to call runner.test_config(cfg) while test_config needs
+    (cfg, echo_url, target_url, ...) — a clean install got a TypeError dressed
+    up as a network warning, and a self-diagnostic that crashes is worse than
+    no diagnostic. Also: a failed sample is advice, not a verdict, while the
+    stored pool is non-empty.
+    """
+    import inspect
+    from gozar import doctor
+    from gozar import core_runner as runner
+    src = inspect.getsource(doctor._sample_test)
+    sig = inspect.signature(runner.test_config)
+    needed = [p for p in sig.parameters if p != "cfg"]
+    check("doctor's sample test passes the args test_config requires",
+          any(a in src for a in ("echo_url", "target_url")),
+          f"test_config needs {needed} but _sample_test does not pass them:")
+    for arg in ("echo_url", "target_url"):
+        check(f"doctor sample passes {arg}",
+              f"{arg}=" in src or f"{arg}:" in src, f"{arg} missing")
+    check("doctor does not treat a failed sample as a failed install",
+          "_usable_count" in inspect.getsource(doctor),
+          "no usable-count check: an empty sample would still read as a defect")
 
 
 if __name__ == "__main__":
