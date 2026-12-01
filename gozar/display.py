@@ -244,15 +244,23 @@ class RunView:
     """
 
     def __init__(self, targets=(), fast_goal=50, conn_goal=None, engine="",
-                 tier_order=()):
+                 tier_order=(), title="", fast_label="", conn_label=""):
         self.t0 = _t0 = __import__("time").monotonic()
         self.targets = [t for t in (targets or []) if t]
         self.fast_goal = int(fast_goal or 0)
-        self.conn_goal = int(conn_goal or self.fast_goal)
+        # goal 0 = "this command has no such goal" (a re-check), NOT "0 needed"
+        self.conn_goal = int(conn_goal or 0)
         self.engine = engine
         self.phase = "starting"
         self.sources_total = 0
         self.tiers_total = len(tier_order) if tier_order else 0
+        # the panel is shared by every command with a progress window, so the
+        # command names itself and its own goal labels instead of inheriting
+        # "gozar discover / fast / connected" (the re-check window lied about
+        # goals it never had).
+        self.title = title or "gozar discover"
+        self.fast_label = fast_label or "fast"
+        self.conn_label = conn_label or "connected"
         self.tier_rows = {}          # tier -> dict
         self.src_rows = {}           # url  -> dict
         self.src_order = []
@@ -265,6 +273,7 @@ class RunView:
         self.batch_started = 0.0
         self.note = ""
         self.lines_drawn = 0
+        self._frame_h = 0       # tallest frame since the last erase
         self._order = list(tier_order or [])
         self._last_paint = 0.0
         self._guard = None
@@ -288,6 +297,10 @@ class RunView:
     # ── phase boundaries: every one of these ADDS, never resets ──
     def begin_batch(self, tier: str, total: int):
         self.phase = f"testing {tier}"
+        # 12 nodes with a `step = max(5, t//10)` painter drew 11/12 and then
+        # STOPPED: 12 % 5 != 0, so the last node was never painted and the panel
+        # froze one short of full (seen on a 12-node re-check).
+        self.paint_step = max(1, min(10, total))
         self.current_tier = tier
         self.batch_done, self.batch_total = 0, max(0, int(total))
         self.batch_started = __import__("time").monotonic()
@@ -357,11 +370,18 @@ class RunView:
         extra = f" +{len(self.targets) - 1}" if len(self.targets) > 1 else ""
         when = __import__("time").strftime("%H:%M:%S")
         t = self.totals()
-        return (f"  {BOLD}gozar discover{RST} "
-                f"{c(GRY, '·')} {c(YEL, 'fast')} "
-                f"{c(YEL, f'{t['fast']}/{self.fast_goal}')} "
-                f"{c(GRY, '·')} {c(GRN, 'connected')} "
-                f"{c(GRN, f'{t['alive']}/{self.conn_goal}')} "
+        # A re-check has no fast CONNECTED goal — it re-tests what is stored.
+        # Printing "fast 10/50 · connected 12/50" over a 12-node re-check told the
+        # user it had failed 38 nodes it never looked at (seen in the live run,
+        # 2026-11-14). Each command names its own goals.
+        goals = ""
+        if self.fast_goal or self.conn_goal:
+            goals = (f"{c(GRY, '·')} {c(YEL, f'{self.fast_label} ')}"
+                     f"{c(YEL, f'{t['fast']}/{self.fast_goal}')} "
+                     f"{c(GRY, '·')} {c(GRN, f'{self.conn_label} ')}"
+                     f"{c(GRN, f'{t['alive']}/{self.conn_goal}')} ")
+        return (f"  {BOLD}{self.title}{RST} "
+                f"{goals}"
                 f"{c(GRY, '·')} {c(GRY, when)} "
                 f"{c(GRY, f'· {_dur(elapsed)}')} "
                 f"{c(GRY, f'· {tgt}{extra}')}")
@@ -387,18 +407,27 @@ class RunView:
 
     def _progress_line(self) -> str:
         t = self.totals()
-        frac = (t["fast"] / self.fast_goal) if self.fast_goal else 0
-        need = self.fast_goal
+        # A command can have no fast goal at all (a re-check). Then the bar
+        # tracks the BATCH — how much of what we said we would test is done —
+        # and no "/0" is printed anywhere.
+        if self.fast_goal:
+            frac, bar_col = t["fast"] / self.fast_goal, YEL
+        elif self.batch_total:
+            frac, bar_col = self.batch_done / self.batch_total, CYN
+        else:
+            frac, bar_col = 0, YEL
         spark = self._sparkline(self.spark)
+        fast = (c(YEL, str(t["fast"])) + c(GRY, f"/{self.fast_goal}")) \
+            if self.fast_goal else c(YEL, str(t["fast"]))
         return (f"  {c(GRY, self.phase.ljust(20))} "
-                f"{_bar(frac, 12, YEL)}  "
-                f"fast {c(YEL, f'{t['fast']}/{need}')}  "
+                f"{_bar(frac, 12, bar_col)}  "
+                f"fast {fast}  "
                 f"alive {c(GRN, str(t['alive']))}  "
                 f"target-ok {c(GRN, str(t['tok']))}  "
                 f"tested {c(GRY, _k(t['tested']))}"
                 + (f"  {spark}" if spark else ""))
 
-    def _tier_table(self) -> list[str]:
+    def _tier_table(self, compact: bool = False) -> list[str]:
         if not any(self.tier_rows.values()):
             return []
         head = (f"  {c(GRY, 'tier'.ljust(10))}{c(GRY, 'parsed'.rjust(9))}"
@@ -413,14 +442,29 @@ class RunView:
                 continue
             rate = (r["tok"] / r["tested"] * 100) if r["tested"] else 0
             colour = GRN if rate >= 40 else (YEL if rate >= 15 else RED)
-            status = "" if r["done"] else c(GRY, " ›")
+            # `›` marks the tier working RIGHT NOW. It used to mean "not done
+            # yet", which kept printing it long after the phase ended.
+            active = (name == self.current_tier and not r["done"]
+                      and self.batch_total > 0)
+            tail = (("  " + c(GRY, _dur(r["secs"]))) if r["secs"] else "")
+            tail += c(GRY, " ›") if active else ""
+            if compact:
+                # the finished block gets ONE line per tier: a four-tier run
+                # used to leave a four-row table under the summary
+                out.append(
+                    f"  {c(CYN, name.ljust(10))}{_bar(rate / 100, 10, colour)} "
+                    f"{str(round(rate)).rjust(3)}%  "
+                    f"{c(GRN, str(r['alive']))} alive · {c(GRN, str(r['tok']))}"
+                    f" t-ok · {r['fast']} fast  "
+                    f"{c(GRY, 'of ' + _k(r['tested']) + ' tested')}{tail}")
+                continue
             out.append(
                 f"  {c(CYN, name.ljust(10))}{_k(r['parsed']).rjust(9)}"
                 f"{_k(r['sampled']).rjust(9)}{_k(r['tested']).rjust(8)}"
                 f"{_k(r['alive']).rjust(7)}{_k(r['tok']).rjust(6)}"
                 f"{str(r['fast']).rjust(6)}  "
                 f"{_bar(rate / 100, 8, colour)} {str(round(rate)).rjust(3)}%"
-                f"{('  ' + c(GRY, _dur(r['secs']))) if r['secs'] else ''}{status}")
+                f"{tail}")
         return out
 
     def _live_line(self) -> str:
@@ -454,6 +498,8 @@ class RunView:
             return []
         out = []
         for label in ("line", "goals", "targets", "sources", "engine"):
+            if label == "engine" and plan.get(label) in ("", "none", None):
+                continue
             if plan.get(label):
                 out.append(f"  {c(GRY, label.rjust(9))}  {plan[label]}")
         return out + [""]
@@ -475,6 +521,10 @@ class RunView:
         """Remove the panel from the screen so a log line can be written above it."""
         if not sys.stderr.isatty() or not self.lines_drawn:
             return
+        # clear the tallest frame we have actually written, then come back to
+        # its first line — a later, shorter frame must not leave the tail of the
+        # old one on screen
+        self._frame_h = max(self._frame_h, self.lines_drawn)
         sys.stderr.write(f"\x1b[{self.lines_drawn}A")
         for _ in range(self.lines_drawn):
             sys.stderr.write("\x1b[2K\n")
@@ -533,27 +583,43 @@ class RunView:
             return
         self._last_paint = now
         frame = self.render()
-        n = len(frame.splitlines())
+        lines = frame.splitlines()
+        n = len(lines)
         buf = []
         if self.lines_drawn:
             buf.append(f"\x1b[{self.lines_drawn}A")
-        for line in frame.splitlines():
+        for line in lines:
             buf.append("\x1b[2K" + line + "\n")
-        if n < self.lines_drawn:
-            buf.append("\x1b[2K" * 0)
+        # pad to the tallest frame written since the last erase: the panel gets
+        # SHORTER when a phase ends (eta row, batch row, note) and the leftovers
+        # showed up as orphan lines with a stray `›` at the bottom (2026-11-14)
+        pad = max(0, max(self._frame_h, n) - n)
+        for _ in range(pad):
+            buf.append("\x1b[2K\n")
+        total = n + pad
+        if total > n:
+            buf.append(f"\x1b[{total - n}A")
         sys.stderr.write("".join(buf))
         sys.stderr.flush()
-        self.lines_drawn = n
+        self.lines_drawn = total
+        self._frame_h = n
 
     def finish(self) -> str:
         """Final, non-redrawn block: what the run actually achieved."""
+        # nothing is running any more: a `›` here would claim a tier is still
+        # working (it survived into the summary when a caller forgot end_batch)
+        for _r in self.tier_rows.values():
+            _r["done"] = True
+        self.batch_total = 0
         t = self.totals()
-        rows = self._tier_table()
+        rows = self._tier_table(compact=True)
         self.phase = "done"
+        fast_txt = (f"{c(YEL, f'{self.fast_label} {t['fast']}/{self.fast_goal}')}  "
+                    if self.fast_goal else "")
         head = (f"  {BOLD}done{RST}  "
                 f"{c(GRN, f'alive {t['alive']}')}  "
                 f"{c(GRN, f'target-ok {t['tok']}')}  "
-                f"{c(YEL, f'fast {t['fast']}/{self.fast_goal}')}  "
+                f"{fast_txt}"
                 f"{c(GRY, f'tested {_k(t['tested'])} of {_k(t['sampled'])} sampled')}  "
                 f"{c(GRY, f'· {_dur(__import__("time").monotonic() - self.t0)}')}")
         body = "\n".join(rows)

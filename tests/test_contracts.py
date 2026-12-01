@@ -1590,6 +1590,7 @@ def main() -> int:
     t_diag_ties_the_three_questions()
     t_sources_inventory_and_dead_urls()
     t_run_stats_never_reset()
+    t_goals_stop_the_hunt()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -1917,6 +1918,90 @@ def t_run_stats_never_reset():
 
     # a fresh view starts at zero (the ONLY place a zero is honest)
     check("a new run starts empty", not any(RunView(fast_goal=1).totals().values()))
+
+
+def t_goals_stop_the_hunt():
+    """`-nf`/`-nt` are hard stops, and every progress window wears the new panel.
+
+    Reported 2026-11-14: `discover -nf 10 -nt 40` walked 800+ candidates past the
+    goal, and `check` still printed the old one-line counter. Two root causes,
+    both covered here by reading the source (a live hunt is too slow to gate CI):
+
+    1. the goal was only tested BETWEEN batches and only against `fast_total`,
+       which `test_cfgs` assigns when the batch ENDS -> mid-batch it read 0, so
+       the goal could never fire while the batch that satisfies it was running;
+    2. `conn_goal` folded `bak_n` in, so `-n 10` silently meant "110 connected"
+       and the hunt never had a reachable ceiling.
+
+    Both goals must hold (`fast AND connected`), the counts must come from the
+    per-result sets, and the stop must say why it stopped.
+    """
+    src = (ROOT / "gozar" / "core_test.py").read_text()
+    check("one helper answers 'are we done'",
+          "def _goals_met() -> bool:" in src)
+    check("one helper explains why the hunt stopped",
+          "def _stop_reason() -> str:" in src)
+    body = src[src.index("def _goals_met() -> bool:"):]
+    body = body[:body.index("def _stop_reason()")]
+    check("both goals are required, not just the fast one",
+          "_fast_count() >= fast_goal and _conn_count() >= conn_goal" in body,
+          body.strip().splitlines()[-1])
+    live = src[src.index("def _fast_count()"):]
+    live = live[:live.index("def _goals_met()")]
+    check("the fast count comes from live per-result ids",
+          "len(fast_ids)" in live and "fast_ids.add(" in src)
+    check("the connected count comes from live per-result ids",
+          "len(alive_ids)" in src[src.index("def _conn_count()"):][:200]
+          and "alive_ids.add(" in src, "alive_ids is only read, never filled")
+    check("the goal is checked INSIDE the batch, not only after it",
+          "if goal_reached():" in src)
+    check("the goal check does not merely set a stop flag and keep looping",
+          "batch_stop.set()" in src,
+          "the mid-batch goal path must break the batch")
+    check("`-n` is not inflated by the backup count",
+          'cfg.get("conn_n") or 0) or fast_goal' in src,
+          "conn_goal must not add bak_n to the requested size")
+    reason = src[src.index("def _stop_reason() -> str:"):]
+    reason = reason[:reason.index("stop_event = asyncio.Event()")]
+    check("the stop message names both goals and both counts",
+          "both goals met" in reason and "{_fast_count()}/{fast_goal}" in reason
+          and "{_conn_count()}/{conn_goal}" in reason, reason.strip()[:120])
+    check("the run says how many candidates it skipped on purpose",
+          "left untested on purpose" in src)
+    check("the cascade is told not to stop on the fast goal alone",
+          "early_stop_fast=0" in src,
+          "early_stop_fast is fast-only and shadows the -nt goal")
+
+    # the panel is one object: `check` must render it too, not just `discover`
+    ck = src[src.index("async def check("):]
+    ck = ck[:ck.index("\nasync def ", 10) if "\nasync def " in ck[10:] else len(ck)]
+    check("check builds the shared panel (it does not inherit discover's goals)",
+          "display.RunView(" in ck)
+    check("check opens a batch so the panel has a denominator",
+          'view.begin_batch("recheck"' in ck)
+    check("check feeds every result to the panel", "view.on_result(" in ck)
+    check("check paints while it runs", "view.paint()" in ck)
+    check("check drops the log guard again", "view.remove_log_guard()" in ck)
+    check("check finishes with the same summary block",
+          "display.RunView.finish(view)" in ck)
+    check("piped check output keeps the compact one-line form",
+          "display.compact_progress(" in ck and '"[check] "' in ck)
+    disp = (ROOT / "gozar" / "display.py").read_text()
+    check("the shared panel offers both output shapes",
+          "def begin_batch" in disp and "def finish" in disp
+          and "def compact_progress" in disp)
+    check("the panel is told which command it belongs to",
+          "self.title = title or" in disp,
+          "a hardcoded 'gozar discover' header shipped over a re-check window")
+    check("a command without a goal does not print '/0'",
+          'if self.fast_goal or self.conn_goal:' in disp,
+          "the re-check header claimed fast x/50 goals it never had")
+    check("a batch smaller than one paint step still reaches 100%",
+          'self.paint_step = max(1, min(10, total))' in disp,
+          "12 % 5 != 0 left the panel frozen at 11/12")
+    check("a shorter repaint clears the taller one it replaces",
+          "_frame_h" in disp,
+          "leftover rows from the previous frame showed as orphan '>' lines")
 
 
 def t_docs_document_the_flags():

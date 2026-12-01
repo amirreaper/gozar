@@ -617,7 +617,7 @@ async def prepare_exit_proof(cfg: dict) -> None:
 
 async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                     stop_event: asyncio.Event | None = None, start_fast: int = 0,
-                    on_result=None):
+                    on_result=None, goal_reached=None, goal_reason=None):
     """Test configs with sing-box, batching many nodes per process.
     Calls `on_result(cfg, res)` immediately as each individual node completes so
     state & outputs are persisted incrementally in real time."""
@@ -644,7 +644,19 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
     batch_stop = asyncio.Event()
 
     def _should_stop() -> bool:
-        return batch_stop.is_set() or (stop_event is not None and stop_event.is_set())
+        if batch_stop.is_set() or (stop_event is not None and stop_event.is_set()):
+            return True
+        # `-nf 10 -nt 40`: the goal is both numbers, and it can be reached in the
+        # MIDDLE of a 1500-candidate batch. Checking only between batches made a
+        # `-nt 40` run chew through 1134 nodes (user report, 2026-11-14).
+        if goal_reached is not None:
+            try:
+                if goal_reached():
+                    batch_stop.set()
+                    return True
+            except Exception:                            # noqa: BLE001
+                pass
+        return False
 
     async def _record_one(c: dict, r: dict):
         nonlocal done, alive_n, tok_n, batch_fast, cumulative
@@ -702,6 +714,22 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                                 batch_fast, cumulative)
             if early_stop_fast and cumulative >= early_stop_fast:
                 batch_stop.set()
+            if goal_reached is not None and not batch_stop.is_set():
+                # A result just landed: this is the only moment the goal can
+                # become true. Checking it in the worker loop instead meant a
+                # 1500-candidate batch kept testing long after `-nf 10 -nt 40`
+                # was satisfied (each worker is inside sing-box for seconds).
+                try:
+                    if goal_reached():
+                        batch_stop.set()
+                        # `goal_reason` lives in the caller's scope (it owns the
+                        # counters); building the sentence here would need half
+                        # of `discover`'s locals and would silently log nothing.
+                        log.info("goal reached mid-batch — stopping this test "
+                                 "batch early (%s)",
+                                 goal_reason() if goal_reason else "goal met")
+                except Exception as e:                   # noqa: BLE001
+                    log.debug("goal check failed: %s", e)
 
     async def worker():
         fails_streak = 0
@@ -1001,10 +1029,12 @@ def _make_view(cfg, tier_names=()) -> display.RunView:
     return display.RunView(
         targets=cfg.get("targets") or [],
         fast_goal=cfg.get("fast_n") or cfg.get("best_n") or 50,
-        # "connected" = everything that works: fast_n + bak_n, or -nt if given
+        # "connected" = everything that works. `-nt` states it; without -nt the
+        # hunt stops at the fast goal. It used to add bak_n here, so `-n 10`
+        # silently became "find 110 connected" and the cascade never stopped on
+        # a hard target (reported 2026-11-14).
         conn_goal=int(cfg.get("conn_n") or 0)
-                  or ((cfg.get("fast_n") or cfg.get("best_n") or 50)
-                      + int(cfg.get("bak_n") or 0)),
+                  or int(cfg.get("fast_n") or cfg.get("best_n") or 50),
         engine=cfg.get("_engine_label", ""),
         tier_order=tier_names)
 
@@ -1068,6 +1098,40 @@ async def discover(cfg, state, state_path: Path):
                 known.append(c)
 
     best_n = cfg.get("fast_n") or cfg.get("best_n", 50)
+    fast_goal = int(best_n)
+    conn_goal = int(cfg.get("conn_n") or 0) or fast_goal
+    alive_ids: set[str] = set()
+    # `fast_total` is only assigned when a batch ENDS (test_cfgs returns it), so a
+    # goal check in the middle of a batch read 0 forever and `-nf 5 -nt 12` ran
+    # through the whole 1500-candidate tier. These sets are updated per result,
+    # which is the only time the goal can become true.
+    fast_ids: set[str] = set()
+
+    def _conn_count() -> int:
+        return len(alive_ids)
+
+    def _fast_count() -> int:
+        return max(len(fast_ids), fast_total)
+
+    def _goals_met() -> bool:
+        """Done when BOTH goals are satisfied — not just the fast one.
+
+        `-nf 10 -nt 40` means "10 quick ones AND 40 working ones". Stopping at
+        10 was the bug the user hit: a hard target produced few fast nodes and
+        the run either stopped too early or (with bak_n folded in) never stopped.
+        """
+        return _fast_count() >= fast_goal and _conn_count() >= conn_goal
+
+    def _stop_reason() -> str:
+        if _fast_count() >= fast_goal and _conn_count() >= conn_goal:
+            return f"both goals met (fast {_fast_count()}/{fast_goal}, connected " \
+                   f"{_conn_count()}/{conn_goal})"
+        if _fast_count() >= fast_goal:
+            return (f"fast goal met ({fast_total}/{fast_goal}); still short of " \
+                    f"connected {_conn_count()}/{conn_goal}")
+        return (f"tiers exhausted (fast {_fast_count()}/{fast_goal}, connected " \
+                f"{_conn_count()}/{conn_goal})")
+
     stop_event = asyncio.Event()
     RUN_TASK[0] = asyncio.current_task()
     _install_sigint(stop_event,
@@ -1107,8 +1171,12 @@ async def discover(cfg, state, state_path: Path):
 
     def _on_live_result(c: dict, r: dict):
         nonlocal total_alive, total_target_ok, total_tested
-        if r.get("alive") and r.get("latency"):
-            view.spark.append(r["latency"])
+        if r.get("alive"):
+            alive_ids.add(store.ident(c))
+            if r.get("target_ok") and (r.get("latency") or 1e9) <= fast_thr:
+                fast_ids.add(store.ident(c))
+            if r.get("latency"):
+                view.spark.append(r["latency"])
         try:
             view.on_result(None,
                            bool(r.get("alive")), bool(r.get("target_ok")),
@@ -1185,9 +1253,11 @@ async def discover(cfg, state, state_path: Path):
             view.begin_batch("known", len(kcfgs))
             view.row("known")["parsed"] = len(known)
             results, nfast = await test_cfgs(
-                kcfgs, cfg, start_fast=fast_total, early_stop_fast=best_n,
+                kcfgs, cfg, start_fast=fast_total,
+                early_stop_fast=0,
                 on_progress=_progress("[known] ", best_n),
-                stop_event=stop_event, on_result=_on_live_result)
+                stop_event=stop_event, on_result=_on_live_result,
+                goal_reached=_goals_met, goal_reason=_stop_reason)
             a = sum(1 for _, r in results if r.get("alive"))
             t = sum(1 for _, r in results if r.get("alive") and r.get("target_ok"))
             fast_total = nfast
@@ -1195,8 +1265,9 @@ async def discover(cfg, state, state_path: Path):
             log.info("Known nodes: alive=%d target_ok=%d (fast total=%d/%d)",
                      a, t, fast_total, best_n)
 
-        if fast_total >= best_n:
-            log.info("Reached %d fast target-OK nodes from user/known pool. Skipping cascade.", best_n)
+        if _goals_met():
+            log.info("Goals met from the user/known pool — skipping the cascade "
+                     "(%s).", _stop_reason())
         elif not stop_event.is_set():
             def _on_tier(name, n_sources):
                 phase[0] = name
@@ -1219,7 +1290,7 @@ async def discover(cfg, state, state_path: Path):
                     on_source=_on_source, on_tier=_on_tier):
                 if not new_cfgs:
                     continue
-                if stop_event.is_set() or fast_total >= best_n:
+                if stop_event.is_set() or _goals_met():
                     break
                 deduped_cfgs = _dedup_endpoints(
                     new_cfgs, cfg.get("max_per_endpoint", 3),
@@ -1249,9 +1320,10 @@ async def discover(cfg, state, state_path: Path):
                 # row of whatever batch ran before.
                 view.begin_batch(tier_name, len(cfgs))
                 results, nfast = await test_cfgs(
-                    cfgs, cfg, start_fast=fast_total, early_stop_fast=best_n,
+                    cfgs, cfg, start_fast=fast_total, early_stop_fast=0,
                     on_progress=_progress(f"[{tier_name}] ", best_n),
-                    stop_event=stop_event, on_result=_on_live_result)
+                    stop_event=stop_event, on_result=_on_live_result,
+                    goal_reached=_goals_met, goal_reason=_stop_reason)
                 a = sum(1 for _, r in results if r.get("alive"))
                 tk = sum(1 for _, r in results if r.get("alive") and r.get("target_ok"))
                 fast_total = nfast
@@ -1278,11 +1350,15 @@ async def discover(cfg, state, state_path: Path):
                              tier_name, time.time() - t0, a, tk,
                              t["alive"], t["tok"], t["fast"], best_n, t["tested"])
 
-                if fast_total >= best_n:
-                    log.info("Reached %d/%d fast %s nodes. Stopping cascade.",
-                             fast_total, best_n,
-                             "ALIVE" if not cfg.get("target_url") else "target-OK")
+                if _goals_met():
+                    log.info("Stopping the cascade: %s — %d candidate(s) were "
+                             "left untested on purpose.", _stop_reason(),
+                             max(0, len(cfgs) - len(results)))
                     break
+                if fast_total >= fast_goal:
+                    log.info("Fast goal met (%d/%d) — continuing for connected "
+                             "nodes (%d/%d requested with -nt).",
+                             fast_total, fast_goal, _conn_count(), conn_goal)
 
     except (KeyboardInterrupt, asyncio.CancelledError):
         INTERRUPTED = True
@@ -1454,8 +1530,43 @@ async def check(cfg, state, state_path: Path):
     tested_n = 0
     last_save_ts = [time.monotonic()]
 
+    # `check` used to keep its counters in one log line per 25 nodes; the live
+    # panel is the same object discover uses, so a re-check now shows what it is
+    # doing, what it has lost so far and how much is left (reported 2026-11-14:
+    # "the check windows were never fixed, only one command got the new look").
+    view = cfg.get("_view") or display.RunView(
+        targets=cfg.get("targets") or [],
+        # a re-check has ONE goal — re-test the stored pool — so it must not
+        # inherit discover's "fast x/50 · connected y/50": that header claimed
+        # a 12-node re-check had failed 38 nodes it never looked at, and the
+        # finished block printed "fast 10/50" for a run with no such goal.
+        fast_goal=0, conn_goal=0,
+        title="gozar check", fast_label="fast", conn_label="alive")
+    view.plan = {
+        "line": f"{baseline:.0f} ms baseline → fast ≤ {fast_thr:.0f} ms",
+        "goals": f"re-check {len(recs)} stored node(s)",
+        "targets": ", ".join(t.replace("https://", "").rstrip("/")
+                             for t in (cfg.get("targets") or [])[:3]) or "none",
+        "engine": cfg.get("_engine_label") or "sing-box",
+    }
+    cfg["_view"] = view
+    view.begin_batch("recheck", len(cfgs))
+    view.row("recheck")["parsed"] = len(recs)
+    if sys.stderr.isatty():
+        view.install_log_guard()
+
     def _on_check_result(c: dict, r: dict):
         nonlocal alive, tok, tested_n
+        try:
+            view.on_result(None, bool(r.get("alive")), bool(r.get("target_ok")),
+                           bool(r.get("alive") and r.get("target_ok")
+                                and (r.get("latency") or 1e9) <= fast_thr))
+            if r.get("alive") and r.get("latency"):
+                view.spark.append(r["latency"])
+            if sys.stderr.isatty():
+                view.paint()
+        except Exception:                                # noqa: BLE001
+            pass
         a, t = _update_state(state, [(c, r)], fast_thr, cfg["backup_max_ms"],
                              cfg.get("latency_basis", "echo"),
                              key_of=lambda _c: cfg_key.get(store.ident(_c)))
@@ -1469,9 +1580,20 @@ async def check(cfg, state, state_path: Path):
 
     results = []
     try:
+        def _check_progress(d, t, a, tk, bf, cf):  # noqa: F811
+            step = getattr(view, "paint_step", 1) or 1
+            if d % step == 0 or d == t:
+                if sys.stderr.isatty():
+                    view.paint()
+                else:
+                    print(display.compact_progress(
+                        "[check] ", d, t, a, cf, max(t, 1),
+                        time.monotonic() - view.t0, tok=tk,
+                        run=view.totals()), flush=True)
+
         results, _ = await test_cfgs(
             cfgs, cfg, early_stop_fast=0, stop_event=stop_event,
-            on_progress=ui_progress("[check] ", 0),
+            on_progress=_check_progress,
             on_result=_on_check_result)
 
         # Only penalize probe-failed nodes if the run was NOT interrupted early
@@ -1487,6 +1609,7 @@ async def check(cfg, state, state_path: Path):
     except (KeyboardInterrupt, asyncio.CancelledError):
         INTERRUPTED = True
     finally:
+        view.remove_log_guard()
         if stop_event.is_set():
             INTERRUPTED = True
         pf = 1 if cfg.get("drop_dead_now") else cfg.get("prune_failures", 6)
@@ -1503,6 +1626,21 @@ async def check(cfg, state, state_path: Path):
         if INTERRUPTED:
             log.warning("Ctrl+C / stop during check — saved %d checked nodes "
                         "(%d alive, %d target-OK) cleanly.", tested_n, alive, tok)
+
+    try:
+        # close the batch so the summary has a duration and no row claims to
+        # still be running (`finish` alone left `›` and "0s" on the tier row)
+        view.end_batch("recheck", time.monotonic() - view.t0)
+        view.erase()
+        if sys.stderr.isatty():
+            sys.stderr.write(display.RunView.finish(view) + "\n")
+            sys.stderr.flush()
+        else:
+            _t = view.totals()
+            log.info("re-check total: checked=%d alive=%d target-ok=%d",
+                     _t["tested"], _t["alive"], _t["tok"])
+    except Exception:                                    # noqa: BLE001
+        pass
 
     # ── what did this re-check actually change? ──
     counts = store.tier_counts(state)
