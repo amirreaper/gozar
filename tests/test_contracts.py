@@ -1591,6 +1591,7 @@ def main() -> int:
     t_sources_inventory_and_dead_urls()
     t_run_stats_never_reset()
     t_goals_stop_the_hunt()
+    t_swap_mode_keeps_one_port()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2002,6 +2003,117 @@ def t_goals_stop_the_hunt():
     check("a shorter repaint clears the taller one it replaces",
           "_frame_h" in disp,
           "leftover rows from the previous frame showed as orphan '>' lines")
+
+
+def t_swap_mode_keeps_one_port():
+    """Swap mode: N nodes behind ONE port, tunable while it runs.
+
+    Asked for 2026-11-14: "one command for target + count in swap mode, the
+    selected nodes are each other's backups, Ctrl+N moves to the next server
+    (dead or not), and N live standbys are kept connected so the tunnel stays
+    stable."
+
+    Contract points that would silently rot:
+      * ONE sing-box with a selector — N processes would need N ports, and a
+        swap would re-point the port the browser is dialling;
+      * the selector is controllable at runtime (Clash API), otherwise Ctrl+N
+        means restarting the engine;
+      * a liveness probe must go THROUGH the node (`/proxies/<tag>/delay`),
+        because "the process is up" is not "this node still carries traffic";
+      * the watchdog must adopt whatever sing-box is ACTUALLY using — the
+        control API is public, so the truth wins over our bookkeeping;
+      * Ctrl+N (0x0e) and plain `n` both map to a manual swap, and a manual
+        swap is allowed to land on a node the probe dislikes (user's call);
+      * the default speed ceiling is 1500 ms, and it is a flag, not a constant
+        buried in the code.
+    """
+    from gozar import core_swap as S
+
+    src = (ROOT / "gozar" / "core_swap.py").read_text()
+    cli = (ROOT / "gozar" / "cli.py").read_text()
+
+    check("swap builds a selector, not a urltest group",
+          '"type": "selector"' in src and "SELECTOR_TAG" in src)
+    check("the working set is served through one local port",
+          '"listen_port": port' in src)
+    check("the control API is on a dedicated free port",
+          "def pick_api_port" in src and '"clash_api"' in src)
+    check("the liveness probe goes through the node itself",
+          "/delay?url=" in src and "def delay(" in src)
+    check("the pool adopts what sing-box is really using",
+          "def sync(" in src and "self.api.current()" in src)
+    check("the watchdog syncs before it judges the node",
+          "await loop.run_in_executor(None, pool.sync)" in src)
+    # the escape sequence is written in the source as a literal backslash-x0e
+    check("Ctrl+N and plain n both swap",
+          chr(92) + "x0e" in src and '"n", "N"' in src)
+    check("the terminal is put in a mode that keeps Ctrl+C working",
+          "setcbreak" in src and "tcsetattr" in src)
+    check("keys are only grabbed on a real terminal",
+          "sys.stdin.isatty()" in src)
+    check("a manual swap is allowed to land on a dead node",
+          "def manual_next" in src and "manual=True" in src)
+    check("failover skips nodes that do not answer",
+          "def failover" in src and "if self.probe(cand) is None:" in src)
+    check("failover needs a streak of failures, not one blip",
+          "def note_failure" in src and "self.fails >= self.fail_streak" in src)
+    check("a stale selector choice from a previous run is not inherited",
+          "pool.tags.index(now) != 0" in src,
+          "sing-box cache_file restored an old node and the panel lied about it")
+    check("1500 ms is the documented default ceiling",
+          'sw.add_argument("--min"' in cli
+          and 'cfg.get("swap", {}).get("min_ms", 1500)' in cli)
+
+    # the builder is a pure function, so its shape can be asserted here
+    rec = {"raw": ("vless://11111111-1111-1111-1111-111111111111@example.com:443"
+                   "?security=tls&sni=example.com&type=ws&path=%2F#a"),
+           "type": "vless", "server": "example.com", "server_port": 443, "tag": "a"}
+    cfg, usable, default = S.build_swap_config([rec], port=2931, api_port=2932,
+                                                api_secret="s")
+    check("the swap config is buildable from a stored node", cfg is not None
+          and len(usable) == 1 and default == "s0", f"{cfg} {usable} {default}")
+    tags = [o.get("tag") for o in (cfg or {}).get("outbounds", [])]
+    check("the selector comes first and routes the tunnel",
+          tags and tags[0] == S.SELECTOR_TAG
+          and cfg["route"]["final"] == S.SELECTOR_TAG, str(tags))
+    check("the DNS resolver detours through the selector too",
+          cfg["dns"]["servers"][0].get("detour") == S.SELECTOR_TAG)
+    check("the control API is present and secret-protected",
+          cfg["experimental"]["clash_api"]["secret"] == "s"
+          and cfg["experimental"]["clash_api"]["external_controller"]
+          == "127.0.0.1:2932")
+    check("the selector does not tear down live connections on a swap",
+          cfg["outbounds"][0].get("interrupt_exist_connections") is False)
+    empty_cfg, empty_usable, _ = S.build_swap_config([], api_port=1)
+    check("an empty pool yields no config instead of a broken one",
+          empty_cfg is None and empty_usable == [])
+
+    # pool bookkeeping without a live sing-box
+    pool = S.SwapPool([{"type": "vless", "server": "a", "server_port": 1},
+                       {"type": "vless", "server": "b", "server_port": 2},
+                       {"type": "vless", "server": "c", "server_port": 3}],
+                      api=None)
+    check("manual next walks the list", pool.next(1) == 1 and pool.next(-1) == 2)
+    check("a failure streak is counted, not assumed",
+          pool.note_failure() is False and pool.note_failure() is True)
+    check("probe without an API is 'unknown', never 'alive'",
+          pool.probe() is None)
+
+    # the command exists and is reachable
+    import argparse
+    from gozar.cli import build_parser, _EXAMPLES
+    p = build_parser()
+    sub = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
+    check("`swap` is a real subcommand", "swap" in sub.choices)
+    check("`swap` has runnable examples",
+          bool(_EXAMPLES.get("swap"))
+          and all(e.startswith("gozar swap") for e in _EXAMPLES["swap"]))
+    args = p.parse_args(["swap", "-t", "https://example.com/", "-n", "3"])
+    check("`gozar swap -t URL -n 3` parses", args.cmd == "swap"
+          and args.best_n == 3 and args.targets == ["https://example.com/"])
+    args = p.parse_args(["swap", "--no-failover", "--no-keys", "--min", "900"])
+    check("the failover/keys/ceiling switches parse",
+          args.swap_no_failover and args.swap_no_keys and args.swap_min_ms == 900)
 
 
 def t_docs_document_the_flags():

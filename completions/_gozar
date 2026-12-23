@@ -9,6 +9,7 @@ _gozar() {
     'check:Re-check stored nodes and drop dead ones'
     'loop:Run continuously: discover + periodic check'
     'connect:Start sing-box with best nodes'
+    'swap:Keep N nodes live behind one port; swap with Ctrl+N'
     'run:Find N good nodes, verify, then connect'
     'pick:Interactively pick a node and connect'
     'drop:Delete a node from state by id or index'
@@ -192,6 +193,61 @@ _gozar() {
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
+        swap)
+          _arguments '--allow-no-target[allow falling back to the gen pool when no target-ok node exists]' \
+            '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
+            '--bak-max[Latencies above this are not stored at all]' \
+            '--baseline-ms[==SUPPRESS==]' \
+            '--breaker[accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)]' \
+            '--cdn[test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive national internet phases]' \
+            '--concurrency[Concurrent sing-box tests (default 14)]' \
+            '--config[Config file path (default: config.json)]' \
+            '--connected-n[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' \
+            '--count[How many FAST nodes you want (same as -nf). This is the speed question: give me N quick ones.]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
+            '--domestic[use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown]' \
+            '--fail-streak[failed probes in a row before an automatic failover (default 2)]' \
+            '--fast-factor[==SUPPRESS==]' \
+            '--fast-max[Max latency for fast tier (default 500)]' \
+            '--fast-n[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
+            '--from[Which list to serve from (default: best)]' \
+            '--help[show this help message and exit]' \
+            '--import[local file with raw node links (mixed lines or base64 sub content); parsed+deduped links are tested FIRST, before known nodes and tiers (repeatable)]' \
+            '--latency-basis[latency ranking basis: echo (default) or target (download time of the target site — closest to real UX)]' \
+            '--list-mode[target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first]' \
+            '--max-per-proto[Max initial samples per protocol (0 = unlimited)]' \
+            '--max-per-subnet[Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)]' \
+            '--min[speed ceiling for a node to enter the working set (default 1500 ms; slower nodes stay as last resort)]' \
+            '--min-speed[Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max.]' \
+            '--mode[Connection mode (default from config: proxy)]' \
+            '--no-exit-proof[disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)]' \
+            '--no-failover[disable the automatic failover; only Ctrl+N swaps]' \
+            '--no-keys[do not grab the keyboard (run headless / from a script)]' \
+            '--no-probe[alias for probe off]' \
+            '--no-target[liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t  .]' \
+            '--no-verify-ssl[Disable TLS verification]' \
+            '--open-sni[keep ONLY nodes whose SNI is in todays open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list)]' \
+            '--pace[spread test/probe starts (random jitter 0..MS) — anti rate-limit for lines that die after ~200 nodes]' \
+            '--port[Local mixed proxy port]' \
+            '--probe[TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test.]' \
+            '--probe-concurrency[Concurrent TCP probes (default 400)]' \
+            '--probe-every[seconds between liveness probes of the live node (default 5)]' \
+            '--protocols[Protocols, comma-separated: hysteria2,vless,trojan,...]' \
+            '--quiet[Warnings and results only (less log noise)]' \
+            '--reset[start from an EMPTY pool (the old state.json is archived, not deleted)]' \
+            '--safe-ports[keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)]' \
+            '--standby[size of the live working set (default: -n, min 1): the active node plus K-1 standbys kept ready]' \
+            '--startup-delay[sing-box startup delay per test]' \
+            '--strict-exit[reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines)]' \
+            '--strict-target[OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first)]' \
+            '--target[Target URL to test — repeatable (-t A -t B) or comma-separated (-t A,B,C); there is no limit on how many. Leave it empty to run in liveness-only mode.]' \
+            '--target-timeout[Per-target timeout]' \
+            '--timeout[Echo timeout]' \
+            '--verbose[Verbose logging]' \
+            '--verify-ssl[Enforce strict TLS verification]' \
+            '--version[Show app name and version]' \
+            '-nf[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
+            '-nt[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' ;;
         run)
           _arguments '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
             '--bak-max[Latencies above this are not stored at all]' \

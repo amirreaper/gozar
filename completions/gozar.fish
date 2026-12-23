@@ -2,7 +2,7 @@
 # Do not edit by hand: python3 scripts/gen-completions.py rewrites it,
 # and tests/test_contracts.py fails when it is out of date.
 
-set -l gozar_cmds discover check loop connect run pick drop list status verify calibrate sources config selfcheck diag doctor completion engine
+set -l gozar_cmds discover check loop connect swap run pick drop list status verify calibrate sources config selfcheck diag doctor completion engine
 complete -c gozar -f
 
 # subcommands
@@ -10,6 +10,7 @@ complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a discover -
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a check -d "Re-check stored nodes and drop dead ones"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a loop -d "Run continuously: discover + periodic check"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a connect -d "Start sing-box with best nodes"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a swap -d "Keep N nodes live behind one port; swap with Ctrl+N"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a run -d "Find N good nodes, verify, then connect"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a pick -d "Interactively pick a node and connect"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a drop -d "Delete a node from state by id or index"
@@ -170,6 +171,59 @@ complete -c gozar -n "__fish_seen_subcommand_from connect" -l port -r -d "Local 
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l from -r -a "best bak gen all" -d "Which list to use (best/bak/gen/all, default: best)"
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l allow-no-target -d "allow falling back to the gen pool (alive nodes that did NOT pass the targets) when no target-ok node exists"
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l pin -r -d "Connect with a single pinned node by index (see `gozar list`) instead of the urltest auto group"
+
+# swap
+complete -c gozar -n "__fish_seen_subcommand_from swap" -s c -l config -r -F -d "Config file path (default: config.json)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -s v -l verbose -d "Verbose logging"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -s q -l quiet -d "Warnings and results only (less log noise)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l version -d "Show app name and version"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
+complete -c gozar -n "__fish_seen_subcommand_from swap" -s n -l count -r -d "How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'."
+complete -c gozar -n "__fish_seen_subcommand_from swap" -o nf -l fast-n -r -d "Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n."
+complete -c gozar -n "__fish_seen_subcommand_from swap" -o nt -l connected-n -r -d "Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes."
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l bak -r -d "Extra backup slots on top of -nf (only used when -nt is not given)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -s p -l protocols -r -d "Protocols, comma-separated: hysteria2,vless,trojan,..."
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l baseline-ms -r -d "==SUPPRESS=="
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l fast-factor -r -d "==SUPPRESS=="
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l fast-max -r -d "Max latency for 'fast' tier (default 500)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l min-speed -r -d "Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max."
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l bak-max -r -d "Latencies above this are not stored at all"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l max-per-proto -r -d "Max initial samples per protocol (0 = unlimited)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l max-per-subnet -r -d "Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l reset -d "start from an EMPTY pool (the old state.json is archived, not deleted)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l list-mode -r -a "target live" -d "target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l strict-target -d "OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l concurrency -r -d "Concurrent sing-box tests (default 14)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l probe-concurrency -r -d "Concurrent TCP probes (default 400)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l probe -r -a "auto on off" -d "TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test."
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l no-probe -d "alias for probe off"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l timeout -r -d "Echo timeout"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l target-timeout -r -d "Per-target timeout"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l startup-delay -r -d "sing-box startup delay per test"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l verify-ssl -d "Enforce strict TLS verification"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l no-exit-proof -d "disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l strict-exit -d "reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l no-verify-ssl -d "Disable TLS verification"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l pace -r -d "spread test/probe starts (random jitter 0..MS) — anti rate-limit for lines that die after ~200 nodes"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l breaker -d "accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l latency-basis -r -a "echo target" -d "latency ranking basis: echo (default) or target (download time of the target site — closest to real UX)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l cdn -d "test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive 'national internet' phases"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -s i -l import -r -d "local file with raw node links (mixed lines or base64 sub content); parsed+deduped links are tested FIRST, before known nodes and tiers (repeatable)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l open-sni -d "keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l safe-ports -d "keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l domestic -d "use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l mode -r -a "proxy tun" -d "Connection mode (default from config: proxy)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l port -r -d "Local mixed proxy port"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l from -r -a "best bak gen all" -d "Which list to serve from (default: best)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l allow-no-target -d "allow falling back to the gen pool when no target-ok node exists"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l standby -r -d "size of the live working set (default: -n, min 1): the active node plus K-1 standbys kept ready"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l min -r -d "speed ceiling for a node to enter the working set (default 1500 ms; slower nodes stay as last resort)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l probe-every -r -d "seconds between liveness probes of the live node (default 5)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l fail-streak -r -d "failed probes in a row before an automatic failover (default 2)"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l no-failover -d "disable the automatic failover; only Ctrl+N swaps"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l no-keys -d "do not grab the keyboard (run headless / from a script)"
 
 # run
 complete -c gozar -n "__fish_seen_subcommand_from run" -s c -l config -r -F -d "Config file path (default: config.json)"

@@ -229,6 +229,7 @@ gozar pick --from best                # start with only the best list visible
 gozar drop 26e0e391                   # delete node by short id or list index
 gozar check --drop-dead               # live re-check, purge this-round failures immediately
 gozar connect                         # urltest group over best nodes (proxy on :2080)
+gozar swap -n 3                       # 3 nodes live behind ONE port; Ctrl+N swaps
 gozar status                          # stats & current config summary
 gozar list                            # best/bak/gen with short ids
 gozar verify -n 10 --from all         # PROOF: did traffic really cross the node?
@@ -243,6 +244,56 @@ pass (latency + real fetch + CF/poson detection). Config file equivalent:
 ```json
 "targets": ["https://example.com/", "https://www.gstatic.com/generate_204"]
 ```
+
+## Swap mode — N nodes behind one port, Ctrl+N to change
+
+`gozar connect` hands your browser a urltest group: when a node dies, sing-box
+picks another after a few minutes of failed requests. `gozar swap` is the
+hands-on version:
+
+```bash
+gozar swap -t https://example.com/ -n 3
+```
+
+```
+  swap mode · 12 node(s) behind one port · 3 kept ready
+  Local proxy: socks5://127.0.0.1:2080  /  http://127.0.0.1:2080
+  Config: ~/.local/share/gozar/swap.json   ·   control API: 127.0.0.1:2081
+  Keys: Ctrl+N / n = next   Ctrl+P / p = previous   s = status   Ctrl+C = quit
+  Auto-failover: 2 failed probes in a row → next live node
+  ● #1 vless 207.244.243.12:443 (134ms) US  1/12  up 41s
+
+  manual → #2 shadowsocks 82.38.31.35:8080 (407ms) NL
+  ● #2 shadowsocks 82.38.31.35:8080 (407ms) NL  2/12  swap 1 · failover 0 · up 48s
+```
+
+How it is built, and why:
+
+* **ONE sing-box, N outbounds, a `selector` in front.** The alternative — one
+  process per node on `2080..2080+N-1` — needs N processes and, worse, means a
+  swap re-points the port your browser is dialling: every open tab dies. Here the
+  local port never changes, so a swap is invisible to the browser.
+* **The switch is an API call, not a restart.** The engine exposes a Clash-style
+  control API on `127.0.0.1:<port+1>`; `PUT /proxies/swap {"name":"s3"}` moves
+  traffic. No restart, no dropped tunnel, nothing to wait for.
+* **The probe goes THROUGH the node** (`/proxies/<tag>/delay`), so "alive" means
+  sing-box actually fetched a URL through it — not that the local process is up.
+* **The pool is the backups.** `-n N` (or `--standby K`) is the working set: the
+  active node plus N−1 standbys held ready in the same process, so a failover is
+  one HTTP call rather than a new discovery.
+* **Ctrl+N moves to the next node, dead or not** — your call, not a guess.
+  `Ctrl+P` goes back, `s` re-prints status. `Ctrl+C` still quits (the terminal
+  is put in cbreak mode, not raw, so SIGINT is untouched).
+* **Automatic failover, default ON.** Two failed probes in a row and gozar
+  promotes the next node that actually answers. A manual swap is never undone by
+  the watchdog, and a node you picked yourself is never "corrected" on a hunch.
+* **`--min MS` (default 1500) is the ceiling** for a node to enter the working
+  set; slower nodes stay in the list as a last resort, so a slow line still
+  connects.
+
+Switches: `--standby K`, `--min MS`, `--probe-every SEC`, `--fail-streak N`,
+`--no-failover` (manual swaps only), `--no-keys` (headless), `--port`,
+`--from best|bak|gen|all`. Full reference: [`docs/FLAGS-FA.md`](docs/FLAGS-FA.md).
 
 ## Sources: what we carry and why
 
@@ -514,6 +565,11 @@ The contract:
 - `gozar status` shows `usable / dead` and how long ago the last check ran
 
 ## Version history
+
+* **v2.3.0** — `gozar swap`: N nodes behind one port, Ctrl+N/Ctrl+P to switch,
+  auto-failover, Clash-API control.
+* **v2.2.2** — `-nt` is a hard stop (goal measured per result, not per batch);
+  `check` wears the shared panel.
 
 Every change, bug and the reason behind each decision lives in `CHANGELOG.md`; it is not duplicated here.
 

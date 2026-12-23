@@ -1740,6 +1740,11 @@ _EXAMPLES = {
         "gozar run 5                           # find 5, verify, pick, connect",
         "gozar run 3 --force                   # ignore the stored pool",
     ],
+    "swap": [
+        "gozar swap -t https://example.com/ -n 3   # 3 nodes live, one port",
+        "gozar swap -n 5 --min 1500            # 5-node working set, ≤1500 ms each",
+        "gozar swap --no-failover              # manual swaps only (Ctrl+N)",
+    ],
     "pick": [
         "gozar pick                            # interactive table, Enter = connect",
         "gozar pick --from gen                 # start on the general pool",
@@ -1814,7 +1819,7 @@ def _with_examples(sub, name: str):
 _COMMAND_GROUPS = [
     ("gather", ["discover", "sources", "calibrate"]),
     ("keep alive", ["check", "loop"]),
-    ("use", ["list", "pick", "connect", "run", "verify", "drop"]),
+    ("use", ["list", "pick", "connect", "run", "swap", "verify", "drop"]),
     ("inspect & fix", ["status", "config", "diag", "doctor", "selfcheck", "engine"]),
     ("shell", ["completion"]),
 ]
@@ -2106,6 +2111,46 @@ def build_parser():
     cn.add_argument("--pin", type=int, default=None, metavar="IDX",
                     help="Connect with a single pinned node by index (see `gozar list`) "
                          "instead of the urltest auto group")
+    sw = sub.add_parser("swap", parents=[common, search],
+                        help="Keep N nodes live behind one port; swap with Ctrl+N",
+                        description="Serves the tunnel through ONE sing-box with "
+                                    "N nodes wired into a selector, so the local "
+                                    "port never changes. Ctrl+N switches to the "
+                                    "next node (alive or not), Ctrl+P back, and "
+                                    "an automatic failover promotes the next node "
+                                    "that really answers when the live one dies.")
+    sw.add_argument("--mode", choices=["proxy", "tun"], default=None,
+                    help="Connection mode (default from config: proxy)")
+    sw.add_argument("--port", type=int, default=None, help="Local mixed proxy port")
+    sw.add_argument("--from", dest="connect_from",
+                    choices=["best", "bak", "gen", "all"], default="best",
+                    help="Which list to serve from (default: best)")
+    sw.add_argument("--allow-no-target", dest="allow_no_target",
+                    action="store_true",
+                    help="allow falling back to the gen pool when no target-ok "
+                         "node exists")
+    sw.add_argument("--standby", dest="swap_standby", type=int, default=None,
+                    metavar="K",
+                    help="size of the live working set (default: -n, min 1): "
+                         "the active node plus K-1 standbys kept ready")
+    sw.add_argument("--min", dest="swap_min_ms", type=int, default=None,
+                    metavar="MS",
+                    help="speed ceiling for a node to enter the working set "
+                         "(default 1500 ms; slower nodes stay as last resort)")
+    sw.add_argument("--probe-every", dest="swap_probe_every", type=float,
+                    default=None, metavar="SEC",
+                    help="seconds between liveness probes of the live node "
+                         "(default 5)")
+    sw.add_argument("--fail-streak", dest="swap_fail_streak", type=int,
+                    default=None, metavar="N",
+                    help="failed probes in a row before an automatic failover "
+                         "(default 2)")
+    sw.add_argument("--no-failover", dest="swap_no_failover",
+                    action="store_true",
+                    help="disable the automatic failover; only Ctrl+N swaps")
+    sw.add_argument("--no-keys", dest="swap_no_keys", action="store_true",
+                    help="do not grab the keyboard (run headless / from a script)")
+
     rn = sub.add_parser("run", parents=[common, search],
                         help="Find N good nodes, verify, then connect",
                         description="All-in-one: discovers if needed, verifies each node "
@@ -2435,6 +2480,26 @@ def main(argv=None):
         return cmd_connect(cfg, mode, port, args.pin, source,
                            pretest=not getattr(args, "no_pretest", False),
                            allow_no_target=getattr(args, "allow_no_target", False))
+    elif args.cmd == "swap":
+        from . import core_swap
+        mode = args.mode or cfg.get("connect", {}).get("mode", "proxy")
+        port = args.port or cfg.get("connect", {}).get("port", 2080)
+        want = getattr(args, "best_n", None) or getattr(args, "fast_n", None) \
+            or cfg.get("fast_n") or cfg.get("best_n") or 3
+        standby = getattr(args, "swap_standby", None) or min(3, max(1, want))
+        ceiling = getattr(args, "swap_min_ms", None)
+        if ceiling is None:
+            ceiling = cfg.get("swap", {}).get("min_ms", 1500)
+        data, _ = _paths(cfg)
+        return asyncio.run(core_swap.run_swap(
+            data, mode=mode, port=port,
+            selected=standby, max_ms=int(ceiling),
+            auto_failover=not getattr(args, "swap_no_failover", False),
+            keys=not getattr(args, "swap_no_keys", False),
+            probe_every=float(getattr(args, "swap_probe_every", None) or 5.0),
+            fail_streak=int(getattr(args, "swap_fail_streak", None) or 2),
+            source=getattr(args, "connect_from", "best"),
+            allow_no_target=getattr(args, "allow_no_target", False)))
     elif args.cmd == "run":
         mode = args.mode or cfg.get("connect", {}).get("mode", "proxy")
         port = args.port or cfg.get("connect", {}).get("port", 2080)
