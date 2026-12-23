@@ -56,6 +56,13 @@ def last_verdict(r: dict, now: int | None = None) -> str:
     if r.get("alive_now") is False or r.get("tier") == "dead":
         why = r.get("last_result") or "dead"
         return c(RED, f"FAIL·{age}") + c(GRY, f" ({why})")
+    if r.get("suspect"):
+        # failed its LAST attempt but still inside its demote window: say both
+        # halves — what just failed, and when it last actually worked
+        why = r.get("last_result") or "dead"
+        good = age_str(r.get("last_ok"), now)
+        return (c(YEL, f"FAIL·{age}") + c(GRY, f" ({why})")
+                + c(GRN, f" · ok·{good}"))
     res = r.get("last_result") or ("ok" if r.get("successes") else "—")
     # a node can be alive (carries a page) yet fail the target: say so plainly
     # instead of printing a generic "error" that looks like a dead node.
@@ -88,6 +95,10 @@ def node_mark(r: dict, fast_ms=1200) -> str:
         return c(RED, "☓")
     if r.get("leak"):
         return c(RED, "⚠")
+    if r.get("suspect"):
+        # last attempt failed, demote window not exhausted: a question mark,
+        # not a cross — the node is still connectable and pick re-verifies it
+        return c(YEL, "?")
     lat = r.get("latency")
     if not r.get("alive", True):
         return c(GRY, "☓")

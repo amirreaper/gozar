@@ -157,6 +157,10 @@ DEFAULTS = {
     "probe_pace_ms": 15,
     "probe_breaker_window": 400,
     "probe_breaker_pause_s": 20,
+    # a failed TCP/QUIC probe is retried this many EXTRA times before the
+    # candidate/node is judged. One dropped SYN on a noisy mobile line used
+    # to be a death sentence even for nodes that connect fine in a browser.
+    "probe_retries": 1,
 
     # real sing-box test phase
     # measured on 2026-11-14: 14 / 40 / 80 concurrency produced IDENTICAL
@@ -188,6 +192,12 @@ DEFAULTS = {
     "import_files": [],
 
     # cycles & upkeep
+    # Consecutive FULL-test failures before a PROVEN node (successes>=1) is
+    # demoted from its tier to `dead`. Below this it is only `suspect`: it
+    # keeps its last-good tier/latency/target verdict, visibly marked, so one
+    # bad moment on one line (new SIM, CGNAT burst, DPI reset storm) cannot
+    # wipe a pool that connects fine minutes later. 1 = the old behaviour.
+    "fail_demote_after": 2,
     "prune_failures": 6,
     "check_interval": 1800,
     "discover_interval": 21600,
@@ -221,6 +231,9 @@ DEFAULTS = {
 #   * conservative profile for calibrate --write
 HARD_MODE = {
     "probe_mode": "on",
+    # a hard/noisy line needs MORE evidence before a verdict, not less
+    "probe_retries": 2,
+    "fail_demote_after": 3,
     "test_concurrency": 8,
     "batch_size": 3,
     "startup_delay": 1.2,
@@ -310,9 +323,10 @@ CONFIG_GROUPS = {
     "how many": ["best_n", "bak_n", "gen_n", "max_per_endpoint", "max_per_proto"],
     "how hard": ["test_concurrency", "probe_concurrency", "batch_size",
                  "timeout", "startup_delay", "test_pace_ms", "probe_pace_ms",
-                 "probe_mode", "probe_timeout",
+                 "probe_mode", "probe_timeout", "probe_retries",
                  "test_breaker_streak", "probe_breaker_window"],
     "pool size": ["tier_max", "tier_skip_alive", "prune_failures",
+                  "fail_demote_after",
                   "check_interval", "discover_interval"],
     "sources": ["domestic_sources", "custom_configs", "import_files"],
     "paths/connect": ["data_dir", "connect", "baseline_hosts"],
@@ -361,6 +375,8 @@ CONFIG_NOTES = {
     "discover_interval": "seconds between discovers in `loop`",
     "tier_max": "sample size per tier; 0 = test everything (slow but thorough)",
     "prune_failures": "consecutive failures before a node is deleted for good",
+    "probe_retries": "extra probe attempts after a failed ping before judging (0=one try)",
+    "fail_demote_after": "consecutive full-test failures before a proven node leaves its tier (below = suspect only)",
     "data_dir": "where state.json and best/bak/gen live — \"auto\" = "
                 "~/.local/share/gozar ($XDG_DATA_HOME); $GOZAR_DATA_DIR wins",
 }

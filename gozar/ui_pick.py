@@ -71,7 +71,7 @@ def load_nodes(state: dict, require_target: bool = False,
             group_a.append(item)
         elif r.get("tier") == "backup":
             group_b.append(item)
-        elif r.get("tier") == "general" or not target_now(r):
+        elif r.get("tier") in ("general", "slow") or not target_now(r):
             group_gen.append(item)
         else:
             group_c.append(item)
@@ -102,14 +102,18 @@ def row(idx: int, ident: str, r: dict, width: int = 100) -> str:
     mark = {"fast": "F", "backup": "B", "general": "G", "dead": "X"}.get(tier, ".")
     if dead:
         mark = "X"
+    if r.get("suspect"):
+        mark = "?"   # last attempt failed, still inside its demote window
     if r.get("golden"):
         mark = "⭐"  # golden pin overrides the tier letter, alive or not
-    glyph = {"F": "★", "B": "●", "G": "◆", "X": "☓", ".": "·", "⭐": "⭐"}.get(mark, "·")
+    glyph = {"F": "★", "B": "●", "G": "◆", "X": "☓", ".": "·", "⭐": "⭐", "?": "?"}.get(mark, "·")
     stab = r.get("stability", 0) * 100
     # tgt column = the CURRENT target verdict, not a lifetime ratio
     from .core_store import target_now
     if dead:
         tgt = "dead"
+    elif r.get("suspect"):
+        tgt = "?"          # last attempt failed; target verdict is last-good
     elif r.get("target_ok_now") is None:
         tgt = "live"          # liveness-only run: no target was configured
     else:
@@ -123,7 +127,8 @@ def row(idx: int, ident: str, r: dict, width: int = 100) -> str:
         tag_s = D.c(D.GRY, tag)
         # a dead/stale node must not present its old number as a live one
         lat_s = D.c(D.GRY, ("~" if dead else "") + _lat(r)) if (dead or D.is_stale(r)) else _lat(r)
-        glyph = D.c(D.RED, glyph) if dead else glyph
+        glyph = D.c(D.RED, glyph) if dead else (
+            D.c(D.YEL, glyph) if r.get("suspect") else glyph)
         last = D.last_verdict(r)
         ex = r.get("exit_loc")
         ex_s = D.c(D.GRY, f"{ex}") if ex else "  "
@@ -145,20 +150,31 @@ def header(width: int = 100) -> str:
 # ------------------------------------------------------------------ re-ping
 
 async def quick_ping(rec: dict, timeout: float = 3.5) -> float | None:
-    """Cheap liveness signal without spawning sing-box (TCP or QUIC UDP ping)."""
+    """Cheap liveness signal without spawning sing-box (TCP or QUIC UDP ping).
+
+    Two attempts: this is the `r`/`c` key in pick, and on a noisy mobile line
+    ONE dropped SYN made a working node sink to the bottom of the list as
+    "dead" while a browser connected to it fine a second later.
+    """
     from .checker import tcp_ping, udp_quic_ping
     host = rec.get("server")
     port = rec.get("server_port")
     if not host or not port:
         return None
-    try:
-        if rec.get("type") in UDP_PROTOCOLS:
-            ms = await udp_quic_ping(host, int(port), timeout=min(timeout, 1.8))
+    for attempt in range(2):
+        try:
+            if rec.get("type") in UDP_PROTOCOLS:
+                ms = await udp_quic_ping(host, int(port), timeout=min(timeout, 1.8))
+                if ms is not None:
+                    return ms
+            ms = await tcp_ping(host, int(port), timeout=timeout)
             if ms is not None:
                 return ms
-        return await tcp_ping(host, int(port), timeout=timeout)
-    except Exception:  # noqa: BLE001
-        return None
+        except Exception:  # noqa: BLE001
+            pass
+        if attempt == 0:
+            await asyncio.sleep(0.35)
+    return None
 
 
 async def mass_ping(nodes: list, timeout: float = 2.8, workers: int = 64):
@@ -207,7 +223,7 @@ FILTER_LABEL = {
     None: "TARGET-OK (fast+bak)  ← default",
     "fast": "fast (target-ok)",
     "backup": "backup (target-ok, slower)",
-    "general": "gen (alive, target NOT passed — general use)",
+    "general": "gen (alive, not in best/bak — no-target or slow)",
     "slow": "slow (connected, above backup ceiling)",
     "dead": "DEAD (failed last check — d deletes)",
     "all": "everything except dead",
@@ -231,9 +247,13 @@ def _node_matches(r: dict, flt) -> bool:
         return bool(r.get("golden")) or (r.get("tier") in ("fast", "backup")
                                          and target_now(r))
     if flt == "all":
-        return r.get("tier") in USABLE_TIERS or bool(r.get("golden"))
+        return (r.get("tier") in USABLE_TIERS or r.get("tier") == "slow"
+                or bool(r.get("golden")))
     if flt == "general":
-        return r.get("tier") == "general" or not target_now(r)
+        # the gen pool as pick sees it = gen.txt: alive but not in best/bak,
+        # whether the reason is a missed target or the slow ceiling
+        return (r.get("tier") in ("general", "slow")
+                or not target_now(r))
     return r.get("tier") == flt
 
 
@@ -586,8 +606,10 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
             verify_cfg["_exit_urls"] = list(cfg.get("exit_probe_urls") or [])
             log.info("Verifying %s:%s before connecting (echo + page + exit proof)...",
                      rec.get("server"), rec.get("server_port"))
+            _parsed = __import__("gozar.core_parser",
+                                 fromlist=["parse"]).parse(rec.get("raw", ""))
             res = asyncio.run(runner.test_config(
-                __import__("gozar.core_parser", fromlist=["parse"]).parse(rec.get("raw", "")),
+                _parsed,
                 echo_url=verify_cfg.get("echo_url"),
                 target_url=verify_cfg.get("targets") or [],
                 timeout=verify_cfg.get("timeout", 8),
@@ -598,15 +620,36 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
                 own_ip=own_ip,
                 verify_exit=verify_cfg.get("verify_exit_ip", True),
                 page_urls=verify_cfg["_page_urls"],
-            ))
+                retry_once=True,
+            )) if _parsed else None
+            if res is not None and _parsed:
+                # Persist the verdict: a refusal that left the record "alive"
+                # meant pick offered the same dead node again next time, and
+                # a success never refreshed its stale latency/target. One
+                # failure = suspect (soft-fail), so a noisy line cannot
+                # demote a good node through this door either.
+                res.setdefault("line_ip", own_ip)
+                res.setdefault("line_loc", own_loc)
+                from .checker import compute_fast_threshold as _cft
+                _fthr = _cft(None, cfg)
+                ct._update_state(state, [(_parsed, res)], _fthr,
+                                 cfg.get("backup_max_ms", 4000),
+                                 cfg.get("latency_basis", "echo"),
+                                 key_of=lambda _c: ident,
+                                 fail_threshold=cfg.get("fail_demote_after"))
+                _persist_all(cfg, state, sp)
+                rec = state.get(ident) or rec
         except Exception as e:                                  # noqa: BLE001
             log.warning("pre-connect verification could not run (%s) — connecting anyway", e)
             res = None
         if res is not None and not res.get("alive"):
             log.error("REFUSED: %s:%s did not pass the live test (%s) — it will not "
-                      "carry your traffic. Nothing was connected.",
+                      "carry your traffic. Nothing was connected.%s",
                       rec.get("server"), rec.get("server_port"),
-                      res.get("error") or res.get("security") or "no proof")
+                      res.get("error") or res.get("security") or "no proof",
+                      " It is marked suspect (?) — one more failed attempt "
+                      "demotes it." if (state.get(ident) or {}).get("suspect")
+                      else "")
             return 3
         if res is not None:
             log.info("live test OK: latency=%sms target=%s exit=%s%s",

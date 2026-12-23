@@ -76,7 +76,17 @@ def t_target_freshness() -> None:
     store.upsert(st, c, ok_result(), 1200, 4000)
     check("passing again -> back in best", bool(store.best(st, 10, require_target=True)))
 
-    # dead record must never claim a live target pass
+    # ONE failed attempt (e.g. a noisy new line) is suspicion, not death:
+    # the last-good verdict is kept and visibly marked (2026-11-14 line-change
+    # report). The SECOND consecutive failure demotes for real.
+    store.mark_failed(st, store.ident(c), "probe: no TCP/UDP answer",
+                      result_code="probe_dead")
+    rec = st[store.ident(c)]
+    check("one failure -> suspect, verdict kept",
+          rec.get("suspect") is True and rec.get("alive_now") is True
+          and rec.get("target_ok_now") is True and rec.get("latency") is not None)
+    check("suspect still listed (pick re-verifies before connecting)",
+          bool(store.best(st, 10, require_target=True)))
     store.mark_failed(st, store.ident(c), "probe: no TCP/UDP answer",
                       result_code="probe_dead")
     rec = st[store.ident(c)]
@@ -137,6 +147,8 @@ def t_golden() -> None:
         store.upsert(st, c, ok_result(), 1200, 4000)
     store.set_golden(st, store.ident(cg), True)
     # golden dies — must still be pinnable/visible, and never pruned
+    # (two failures: the first is only "suspect", even for a golden node)
+    store.mark_failed(st, store.ident(cg), "dead", result_code="dead")
     store.mark_failed(st, store.ident(cg), "dead", result_code="dead")
     st[store.ident(cg)]["consecutive_fails"] = 99
     check("a dead golden node survives prune",
@@ -1230,6 +1242,10 @@ def t_list_vs_alive_and_ghosts():
     store.upsert(st, cfg, {"alive": False, "error": "timeout"}, 1000, 4000,
                  key=key)
     check("a failing re-test writes to the SAME record (no ghost)",
+          len(st) == 1 and st[key].get("suspect") is True)
+    store.upsert(st, cfg, {"alive": False, "error": "timeout"}, 1000, 4000,
+                 key=key)
+    check("the second consecutive failure demotes that same record",
           len(st) == 1 and st[key]["alive_now"] is False)
 
     # 2. the same node under a second key is merged, not kept twice
@@ -1592,6 +1608,7 @@ def main() -> int:
     t_run_stats_never_reset()
     t_goals_stop_the_hunt()
     t_swap_mode_keeps_one_port()
+    t_line_change_resilience()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2114,6 +2131,211 @@ def t_swap_mode_keeps_one_port():
     args = p.parse_args(["swap", "--no-failover", "--no-keys", "--min", "900"])
     check("the failover/keys/ceiling switches parse",
           args.swap_no_failover and args.swap_no_keys and args.swap_min_ms == 900)
+
+
+def t_line_change_resilience():
+    """A verdict measured on one line must not be executed by another.
+
+    User report (2026-11-14): switch SIM/ISP (MCI -> Irancell -> ADSL) and
+    `check`/`discover` suddenly find nothing, while the same nodes connect
+    fine from the saved pool — and discover's "30 alive, 5 target-ok" did not
+    match what pick showed. Root causes, each locked here:
+
+      * ONE failed attempt demoted a proven node to `dead` instantly
+        (a dropped SYN burst / DPI reset storm on a noisy line).
+      * A slow-but-alive, target-OK node vanished from every file and count.
+      * discover's known-node re-check upserted under a fresh identity,
+        leaving the stored record alive as a ghost.
+      * run counters added per RESULT, so duplicates inflated the panel.
+      * `f"{baseline:.0f}"` crashed when baseline hosts were unreachable.
+      * a single TCP probe decided life/death before any real test ran.
+    """
+    print("\n35) line changes: suspect-not-dead, retries, honest counts")
+    from gozar.config import DEFAULTS, HARD_MODE
+    from gozar import core_live as L
+    from gozar.checker import baseline_label
+
+    check("a failed ping gets a retry by default", DEFAULTS["probe_retries"] >= 1)
+    check("demotion needs 2 consecutive failures by default",
+          DEFAULTS["fail_demote_after"] == 2)
+    check("hard mode demands MORE evidence, not less",
+          HARD_MODE["fail_demote_after"] > DEFAULTS["fail_demote_after"]
+          and HARD_MODE["probe_retries"] > DEFAULTS["probe_retries"])
+
+    # ── suspect lifecycle + line memory ──
+    st: dict = {}
+    c = node("vless", "10.35.0.1")
+    store.upsert(st, c, ok_result(line_ip="5.1.1.1", line_loc="IR"),
+                 1200, 4000)
+    rec = st[store.ident(c)]
+    check("the proving line is remembered", rec.get("ok_lines") == ["5.1.1.1"]
+          and rec.get("last_line_ip") == "5.1.1.1")
+    store.upsert(st, c, {"alive": False, "error": "timeout",
+                         "line_ip": "2.2.2.2"}, 1200, 4000)
+    rec = st[store.ident(c)]
+    check("failure on a NEW line = suspect, good verdict kept",
+          rec.get("suspect") is True and rec.get("tier") == "fast"
+          and rec.get("latency") == 300 and rec.get("last_fail_line") == "2.2.2.2")
+    check("the old proving line is not forgotten", rec.get("ok_lines") == ["5.1.1.1"])
+    check("suspect shows FAIL-now + ok-before",
+          "FAIL" in D.last_verdict(rec) and "ok" in D.last_verdict(rec))
+    check("suspect glyph is a question mark, not a cross",
+          D.node_mark(rec).endswith("?"))
+    store.upsert(st, c, ok_result(line_ip="2.2.2.2"), 1200, 4000)
+    rec = st[store.ident(c)]
+    check("a pass on the new line clears suspicion",
+          not rec.get("suspect") and rec.get("consecutive_fails") == 0
+          and rec.get("ok_lines", [])[0] == "2.2.2.2")
+    # threshold=1 restores the old instantaneous behaviour (explicit opt-out)
+    st1: dict = {}
+    store.upsert(st1, c, ok_result(), 1200, 4000, fail_threshold=1)
+    store.upsert(st1, c, {"alive": False, "error": "x"}, 1200, 4000,
+                 fail_threshold=1)
+    check("fail_demote_after=1 means old behaviour",
+          st1[store.ident(c)]["alive_now"] is False)
+    # a leak is hard evidence: no suspect window
+    st2: dict = {}
+    store.upsert(st2, c, ok_result(), 1200, 4000)
+    store.upsert(st2, c, {"alive": False, "leak": True, "error": "leak"},
+                 1200, 4000)
+    check("a leak demotes immediately (no suspect window)",
+          st2[store.ident(c)]["alive_now"] is False
+          and not st2[store.ident(c)].get("suspect"))
+    # neither prune path may delete a suspect mid-window
+    stp: dict = {}
+    store.upsert(stp, c, ok_result(), 1200, 4000)
+    store.upsert(stp, c, {"alive": False, "error": "x"}, 1200, 4000)
+    check("prune keeps a suspect even with max_fails=1",
+          store.ident(c) in store.prune(stp, max_fails=1, max_age_days=3650))
+    # never-proven records do not linger as suspect
+    st3: dict = {}
+    store.upsert(st3, c, {"alive": False, "error": "x"}, 1200, 4000)
+    check("a never-proven failure is dead at once",
+          st3[store.ident(c)].get("tier") == "dead")
+
+    # ── slow-but-alive: in gen, counted, visible in pick (not in best) ──
+    check("is_usable honours the ceiling by default",
+          not L.is_usable({"successes": 1, "alive_now": True, "tier": "slow",
+                           "page_ok": True, "target_ok_now": True}))
+    check("...but the live pool may keep it",
+          L.is_usable({"successes": 1, "alive_now": True, "tier": "slow",
+                       "page_ok": True, "target_ok_now": True},
+                      allow_slow=True))
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        st4: dict = {}
+        store.upsert(st4, node("vless", "10.35.1.1"), ok_result(latency=300),
+                     1200, 4000)
+        store.upsert(st4, node("vless", "10.35.1.2"),
+                     ok_result(latency=5200), 1200, 4000)   # slow on this line
+        from gozar import core_output as output
+        b, bk = output.write_files(tmp, st4, 50, 100, require_target=True,
+                                   meta={"ts": 0}, n_gen=100)
+        gen_txt = (tmp / "gen.txt").read_text()
+        counts = store.tier_counts(st4)
+        n_files = sum(len((tmp / f).read_text().splitlines())
+                      for f in ("best.txt", "bak.txt", "gen.txt"))
+        check("slow node is NOT in best", len(b) == 1)
+        check("slow node IS in gen.txt", "10.35.1.2" in gen_txt)
+        check("counts still equal files with a slow node present",
+              counts["usable"] == n_files == 2, f"{counts} vs {n_files}")
+        nodes = U.load_nodes(st4, require_target=False)
+        check("pick `all` shows the slow node",
+              any(U._node_matches(r, "all") for _i, r in nodes
+                  if r["server"] == "10.35.1.2"))
+        check("pick gen view shows the slow node",
+              any(U._node_matches(r, "general") for _i, r in nodes
+                  if r["server"] == "10.35.1.2"))
+        check("pick default still hides it (ceiling honoured)",
+              not any(U._node_matches(r, None) for _i, r in nodes
+                      if r["server"] == "10.35.1.2"))
+        best_l, _bak_l, live_only, _deg = L.split_lists(st4, 50, 100)
+        check("split_lists keeps the slow node alive in the live pool",
+              len(best_l) == 1 and any(r["server"] == "10.35.1.2"
+                                       for r in live_only))
+
+    # ── probe retry rescues a one-SYN failure; retries=0 does not ──
+    async def _probe_rescue() -> None:
+        calls = {"n": 0}
+        orig = ct.tcp_ping
+        async def flaky(host, port, timeout=4.0):
+            calls["n"] += 1
+            return None if calls["n"] == 1 else 42.0
+        ct.tcp_ping = flaky
+        try:
+            kept = await ct.probe(
+                [{"type": "vless", "server": "h", "server_port": 443}],
+                retries=1)
+            check("probe retry rescues a transient SYN loss",
+                  len(kept) == 1 and calls["n"] == 2)
+            calls["n"] = 0
+            kept0 = await ct.probe(
+                [{"type": "vless", "server": "h", "server_port": 443}],
+                retries=0)
+            check("retries=0 keeps the old one-shot behaviour",
+                  kept0 == [] and calls["n"] == 1)
+        finally:
+            ct.tcp_ping = orig
+    asyncio.run(_probe_rescue())
+
+    # ── in-tunnel retry: one lost burst must not kill a stored node ──
+    async def _runner_retry() -> None:
+        state = {"n": 0}
+        orig = runner._test_via_socks
+        async def flaky(port, url, timeout, ua, ssl):
+            state["n"] += 1
+            if "generate_204" in url and state["n"] == 1:
+                raise TimeoutError("simulated loss burst")
+            if "generate_204" in url:
+                return 204, b"", {}
+            return 200, b"<html>real page content here</html>", {}
+        runner._test_via_socks = flaky
+        try:
+            args = dict(exit_urls=[], verify_exit=False,
+                        page_urls=["https://example.com/"])
+            r = await runner._probe_socks_port(
+                1, "https://www.gstatic.com/generate_204", [], 3, 3, "UA",
+                False, retry_once=True, **args)
+            check("retry_once recovers from one lost echo burst",
+                  r["alive"] is True and r.get("attempts") == 2)
+            state["n"] = 0
+            r2 = await runner._probe_socks_port(
+                1, "https://www.gstatic.com/generate_204", [], 3, 3, "UA",
+                False, retry_once=False, **args)
+            check("without retry_once the same burst is fatal (discover path)",
+                  r2["alive"] is False)
+        finally:
+            runner._test_via_socks = orig
+    asyncio.run(_runner_retry())
+
+    # ── baseline: unreachable hosts degrade, never crash ──
+    check("baseline_label(None) does not crash", "unknown" in baseline_label(None))
+    check("baseline is measured concurrently",
+          "asyncio.gather" in (ROOT / "gozar" / "checker.py").read_text())
+    check("own-IP probes race instead of walking in order",
+          "FIRST_COMPLETED" in (ROOT / "gozar" / "checker.py").read_text())
+
+    # ── wiring: the fixes must be on the paths the user actually runs ──
+    src = (ROOT / "gozar" / "core_test.py").read_text()
+    check("discover maps known results to stored keys (no ghosts)",
+          "known_key.get(store.ident" in src)
+    check("discover counts each node once per run",
+          "tok_ids" in src and "_new_alive" in src)
+    check("check retries stored nodes in-tunnel",
+          "retry_failed_once=True" in src)
+    check("probe-fail marking goes through the stored-key map",
+          "cfg_key.get(store.ident(c), store.ident(c))" in src)
+    check("discover prints the pool snapshot beside the run counters",
+          "Pool now:" in src and "tier_counts(state)" in src)
+    check("plan lines never format a raw baseline",
+          'f"{baseline:.0f}' not in src)
+    rsrc = (ROOT / "gozar" / "core_runner.py").read_text()
+    check("HTTP answers are not retried (only transport failures)",
+          "_fetch_err" in rsrc and "retry_once" in rsrc)
+    psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
+    check("pick persists its verify verdict (no stale refusals)",
+          "retry_once=True" in psrc and "_update_state(state, [(_parsed, res)]" in psrc)
 
 
 def t_docs_document_the_flags():

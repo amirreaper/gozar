@@ -2,9 +2,18 @@
 
 Freshness contract (added after the "check shows a stale pool" report):
 every record carries `last_check` + `alive_now` + `last_result`, so the UI can
-always tell "connected right now" from "this is an old number". A node that
-fails a check moves to tier `dead`, drops out of best/bak/gen and out of the
-picker, and only comes back when it passes again.
+always tell "connected right now" from "this is an old number".
+
+RESILIENCE (2026-11-14, the "changed SIM, pool vanished" report): a verdict is
+measured on ONE line at ONE moment, and lines differ wildly (CGNAT bursts, DPI
+reset storms, lossy radio). One failed attempt on a new line is therefore
+evidence, not a verdict: a PROVEN node (successes>=1) that fails below
+`fail_demote_after` consecutive times becomes `suspect` — it keeps its last-good
+tier/latency/target verdict, visibly marked `?`, and stays connectable (pick
+re-verifies before connecting). Only at the threshold does it become `dead`.
+Records also remember on which line(s) they were proven (`ok_lines`), so
+"works on ADSL, fails on this SIM right now" is a statement the UI can make
+instead of a mystery. Hard failures (leak) still demote immediately.
 """
 from __future__ import annotations
 import hashlib
@@ -94,38 +103,82 @@ def target_now(rec: dict) -> bool:
     return target_ok_count(rec) >= 1
 
 
+#: consecutive failures before a proven node is demoted to `dead`
+#: (config `fail_demote_after` overrides; 1 = the pre-2026-11-14 behaviour).
+FAIL_DEMOTE_AFTER = 2
+#: failure codes that are never "one bad moment" — evidence is decisive now.
+_HARD_FAIL_CODES = frozenset({"leak", "invalid_config", "singbox_start"})
+
+
+def _demote_threshold(rec: dict, fail_threshold: int | None) -> int:
+    if fail_threshold is not None:
+        return max(1, int(fail_threshold))
+    return FAIL_DEMOTE_AFTER
+
+
 def _apply_fail(rec: dict, reason: str, leak: bool = False,
-                result_code: str | None = None) -> None:
-    """Shared bookkeeping for a failed check (real test or probe)."""
+                result_code: str | None = None,
+                fail_threshold: int | None = None,
+                line_ip: str | None = None, line_loc: str | None = None) -> None:
+    """Shared bookkeeping for a failed check (real test or probe).
+
+    Soft-fail first (see module docstring): a proven node below the demote
+    threshold keeps its last-good tier/latency/target verdict and is marked
+    `suspect`, so a single noisy attempt — a dropped SYN burst on mobile, a
+    DPI reset storm right after a SIM change — cannot erase a node that
+    connects fine. At the threshold (or immediately for a never-proven record
+    or a hard failure like a leak) the old hard behaviour applies unchanged.
+    """
     now = int(time.time())
     rec["checks"] = rec.get("checks", 0) + 1
     rec["consecutive_fails"] = rec.get("consecutive_fails", 0) + 1
-    rec["alive_now"] = False
     rec["last_check"] = now
     rec["last_fail"] = now
     rec["last_result"] = result_code or "dead"
+    rec["last_error"] = (reason or "no answer")[:120]
+    if line_ip:
+        rec["last_fail_line"] = line_ip
+        if line_loc:
+            rec["last_fail_line_loc"] = line_loc
+    if leak:
+        rec["leak"] = True
+        rec["leak_seen"] = now
+    proven = rec.get("successes", 0) >= 1
+    hard = leak or (result_code in _HARD_FAIL_CODES)
+    if (proven and not hard
+            and rec["consecutive_fails"] < _demote_threshold(rec, fail_threshold)):
+        # SUSPECT, not dead: keep the last-good evidence (tier, latency,
+        # target_ok_now, exit proof) exactly as it was, mark the doubt.
+        if not rec.get("suspect"):
+            rec["suspect_since"] = now
+        rec["suspect"] = True
+        return
+    rec.pop("suspect", None)
+    rec.pop("suspect_since", None)
+    rec["alive_now"] = False
     if "target_ok_now" in rec or rec.get("target_ok"):
         rec["target_ok_now"] = False
-    rec["last_error"] = (reason or "no answer")[:120]
     # A dead node must never present its old latency as a current measurement.
     rec["latency"] = None
     if rec.get("tier") != "dead":
         rec["last_tier"] = rec.get("tier")
     rec["tier"] = "dead"
-    if leak:
-        rec["leak"] = True
-        rec["leak_seen"] = now
     rec["exit_verified"] = False
 
 
 def mark_failed(state: dict, key: str, reason: str, leak: bool = False,
-                result_code: str | None = None) -> dict | None:
+                result_code: str | None = None,
+                fail_threshold: int | None = None,
+                line_ip: str | None = None, line_loc: str | None = None) -> dict | None:
     """Mark a stored record as failed without re-running a test (used for nodes
-    the probe phase never even reached)."""
+    the probe phase never even reached). A probe failure is the WEAKEST
+    evidence there is (one SYN, possibly one poisoned DNS answer), so it goes
+    through the same soft-fail path: suspect first, dead only at threshold."""
     rec = state.get(key)
     if rec is None:
         return None
-    _apply_fail(rec, reason, leak=leak, result_code=result_code)
+    _apply_fail(rec, reason, leak=leak, result_code=result_code,
+                fail_threshold=fail_threshold, line_ip=line_ip, line_loc=line_loc)
     rec["stability"] = (round(rec.get("successes", 0) / rec["checks"], 3)
                         if rec.get("checks") else 0)
     rec["score"] = _score(rec)
@@ -133,7 +186,8 @@ def mark_failed(state: dict, key: str, reason: str, leak: bool = False,
 
 
 def upsert(state: dict, cfg: dict, result: dict, fast_thr: float,
-           backup_max: float, key: str | None = None) -> dict:
+           backup_max: float, key: str | None = None,
+           fail_threshold: int | None = None) -> dict:
     """Merge one test result into state.
 
     `key` overrides the derived identity. `check` passes the key the record is
@@ -167,6 +221,19 @@ def upsert(state: dict, cfg: dict, result: dict, fast_thr: float,
         rec["consecutive_fails"] = 0
         rec["last_ok"] = now
         rec["alive_now"] = True
+        rec.pop("suspect", None)
+        rec.pop("suspect_since", None)
+        # WHICH line proved this node: the same node can be solid on ADSL and
+        # unreachable from a mobile CGNAT right now, and the verdict must be
+        # able to say so instead of collapsing both lines into one word.
+        if result.get("line_ip"):
+            lip = result["line_ip"]
+            rec["last_line_ip"] = lip
+            if result.get("line_loc"):
+                rec["last_line_loc"] = result["line_loc"]
+            lines = [x for x in (rec.get("ok_lines") or []) if x != lip]
+            lines.insert(0, lip)
+            rec["ok_lines"] = lines[:6]
         rec["latency"] = result.get("latency")
         rec["last_latency"] = result.get("latency")
         if result.get("echo_latency") is not None:
@@ -215,7 +282,9 @@ def upsert(state: dict, cfg: dict, result: dict, fast_thr: float,
         _apply_fail(rec, result.get("error") or "no answer",
                     leak=bool(result.get("leak")),
                     result_code=("leak" if result.get("leak")
-                                 else (result.get("security") or "dead")))
+                                 else (result.get("security") or "dead")),
+                    fail_threshold=fail_threshold,
+                    line_ip=result.get("line_ip"), line_loc=result.get("line_loc"))
     rec["stability"] = round(rec["successes"] / rec["checks"], 3) if rec["checks"] else 0
     rec["score"] = _score(rec)
     state[i] = rec
@@ -245,6 +314,11 @@ def prune(state: dict, max_fails: int = 6, max_age_days: int = 10) -> dict:
         # Golden nodes are immune to any automatic pruning — they are kept
         # until the user removes them manually (g/d in `bot pick`).
         if r.get("golden"):
+            out[k] = r
+            continue
+        # a suspect is inside its demote window on purpose: pruning it here
+        # would resurrect the "one bad moment on one line erases the pool" bug
+        if r.get("suspect"):
             out[k] = r
             continue
         if r.get("consecutive_fails", 0) >= max_fails and r.get("successes", 0) <= 2:
@@ -277,6 +351,8 @@ def tier_counts(state: dict) -> dict:
         if is_dead(r):
             c["dead"] += 1
             continue
+        if r.get("suspect"):
+            c["suspect"] += 1
         tier = r.get("tier") or "unknown"
         if r.get("target_ok_now") is None and tier in ("fast", "backup"):
             # liveness-only run: no target verdict exists, the node is simply alive
@@ -285,6 +361,13 @@ def tier_counts(state: dict) -> dict:
             c[tier] += 1
         elif tier == "slow":
             c["slow"] += 1
+            # A slow-but-alive node used to vanish from EVERY count and file
+            # (usable=0 while discover had just counted it alive+target-ok —
+            # the "discover says 5, pick shows 2" report). It now lives in
+            # gen: unusable for best/bak, never invisible.
+            if not r.get("leak") and (r.get("page_ok") is not False
+                                      or r.get("page_throttled")):
+                c["general"] += 1
         else:
             # alive, but did not pass the targets in its last check
             c["general"] += 1
@@ -308,7 +391,8 @@ def _select(state, tier, n, require_target, allow_recent_fails=2):
             continue
         if is_dead(r):
             continue
-        if r.get("consecutive_fails", 0) > allow_recent_fails and not r.get("golden"):
+        if (r.get("consecutive_fails", 0) > allow_recent_fails
+                and not r.get("golden") and not r.get("suspect")):
             continue
         if require_target and not target_now(r):
             continue
@@ -374,14 +458,21 @@ def general(state, n=100, exclude=None, allow_recent_fails=2):
             continue
         if is_dead(r):
             continue
-        if r.get("consecutive_fails", 0) > allow_recent_fails and not r.get("golden"):
+        if (r.get("consecutive_fails", 0) > allow_recent_fails
+                and not r.get("golden") and not r.get("suspect")):
             continue
-        if r.get("tier") == "slow":
+        # same evidence gates core_live applies, so gen.txt cannot contain a
+        # node the live pool would reject (and counts stay == files)
+        if r.get("leak"):
+            continue
+        if r.get("page_ok") is False and not r.get("page_throttled"):
             continue
         k = ident(r)
         if k in exclude:
             continue
-        if not target_now(r) or r.get("tier") == "general":
+        # slow-but-alive is gen material: above the backup ceiling it must
+        # not enter best/bak, but vanishing from every file was the bug.
+        if not target_now(r) or r.get("tier") in ("general", "slow"):
             items.append(r)
     items.sort(key=lambda r: (r.get("score", 0), -(r.get("avg_latency") or r.get("latency") or 9999)), reverse=True)
     return items[:n]
@@ -414,7 +505,8 @@ def all_alive(state, require_target=True, allow_recent_fails=2,
         # (they stay in state until prune and can rise again — the state
         # file is memory; best/bak/connect want CURRENTLY useful nodes).
         # Golden pins still pass by design: the user chose them.
-        if r.get("consecutive_fails", 0) > allow_recent_fails and not r.get("golden"):
+        if (r.get("consecutive_fails", 0) > allow_recent_fails
+                and not r.get("golden") and not r.get("suspect")):
             continue
         items.append(r)
     tier_order = {"fast": 0, "backup": 1, "general": 2, "slow": 3, "dead": 9}

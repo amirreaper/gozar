@@ -587,7 +587,8 @@ def cmd_run(cfg, n, mode, port, force):
                     timeout=test_cfg["timeout"],
                     target_timeout=test_cfg["target_timeout"],
                     startup=cfg.get("startup_delay", 1.0),
-                    verify_ssl=cfg.get("verify_ssl", False))
+                    verify_ssl=cfg.get("verify_ssl", False),
+                    retry_once=True)
                 ok = r.get("alive") and (not require_target or r.get("target_ok"))
                 if ok and max_acc and (r.get("latency") or 99999) > max_acc:
                     ok = False
@@ -1296,8 +1297,10 @@ def cmd_status(cfg):
             ("pool", f"{len(state)} seen · {counts.get('usable',0)} usable · "
                      f"{counts.get('dead',0)} dead"),
             ("tiers", f"fast={counts.get('fast',0)}  bak={counts.get('backup',0)}"
-                      f"  gen={counts.get('general',0)}  slow={counts.get('slow',0)}"
-                      + (f"  gold={ng}" if ng else "")),
+                      f"  gen={counts.get('general',0)} (incl slow={counts.get('slow',0)})"
+                      + (f"  gold={ng}" if ng else "")
+                      + (f"  suspect={counts.get('suspect',0)}"
+                         if counts.get("suspect") else "")),
             ("freshness", f"last check {D.age_str(last_chk)} ago"
                           + (f" · died={meta.get('died','—')} revived={meta.get('revived','—')}"
                              if meta.get("died") is not None else "")),
@@ -1319,7 +1322,7 @@ def cmd_status(cfg):
     print(f"  Total nodes seen: {len(state)}")
     print(f"  Usable: {counts.get('usable',0)}  | fast={counts.get('fast',0)} "
           f"bak={counts.get('backup',0)} gen={counts.get('general',0)} "
-          f"slow={counts.get('slow',0)}  dead={counts.get('dead',0)}")
+          f"slow(in gen)={counts.get('slow',0)}  suspect={counts.get('suspect',0)}  dead={counts.get('dead',0)}")
     from . import display as _D
     _lc = max((r.get("last_check") or 0) for r in state.values()) if state else 0
     if _lc:
@@ -1493,7 +1496,8 @@ def cmd_verify(cfg, port=None, source="best", count=10, targets=None):
         target_url=tgts, timeout=cfg.get("timeout", 8),
         target_timeout=cfg.get("target_timeout", 12),
         startup=cfg.get("startup_delay", 0.8), ua=ua, verify_ssl=verify_ssl,
-        exit_urls=exit_urls, own_ip=own_ip, verify_exit=True))
+        exit_urls=exit_urls, own_ip=own_ip, verify_exit=True,
+        retry_once=True))
 
     by_ident = {}
     for c, r in results:

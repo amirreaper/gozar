@@ -65,17 +65,22 @@ def verdict(rec: dict) -> str:
     return "usable"
 
 
-def is_usable(rec: dict, allow_recent_fails: bool = True) -> bool:
-    """Alive and usable: carried HTTP, proved its exit, is not over the ceiling."""
+def is_usable(rec: dict, allow_recent_fails: bool = True,
+              allow_slow: bool = False) -> bool:
+    """Alive and usable: carried HTTP and proved its exit.
+
+    `allow_slow=False` (default) honours the backup ceiling for best/bak.
+    The live/gen pool passes `allow_slow=True`: a node that is alive and
+    target-OK but measured 5.2s on THIS noisy line must not vanish from every
+    file (discover counted it, pick showed nothing — the reported mismatch).
+    It is gen material, ranked last, never best/bak material.
+    """
     v = verdict(rec)
     if v not in ("usable", "no_target"):
         return False
-    # "slow" is the user's own ceiling (backup_max_ms). A node past it is alive
-    # but was explicitly declared too slow to list — honouring that here is what
-    # kept a 12.3s node out of the files.
-    if rec.get("tier") == "slow":
+    if rec.get("tier") == "slow" and not allow_slow:
         return False
-    if allow_recent_fails and not rec.get("golden"):
+    if allow_recent_fails and not rec.get("golden") and not rec.get("suspect"):
         if rec.get("consecutive_fails", 0) > _MAX_FAILS:
             return False
     return True
@@ -89,7 +94,7 @@ def _sort_key(rec: dict):
 
 
 def live_recs(state: dict, n: int = 200, exclude=None,
-              require_target: bool = False) -> list[dict]:
+              require_target: bool = False, include_slow: bool = True) -> list[dict]:
     """The live pool, best-first.
 
     `require_target=True` = strict mode (only nodes that passed every target).
@@ -101,7 +106,7 @@ def live_recs(state: dict, n: int = 200, exclude=None,
     for r in state.values():
         if store.ident(r) in exclude:
             continue
-        if not is_usable(r):
+        if not is_usable(r, allow_slow=include_slow):
             continue
         if require_target and not store.target_now(r):
             continue
@@ -129,8 +134,10 @@ def split_lists(state: dict, n_best: int, n_bak: int, exclude=None,
     prints (`bot list` / the end-of-run warning both name the reason).
     """
     live = live_recs(state, n=0, exclude=exclude)
-    ok = [r for r in live if store.target_now(r)]
-    rest = [r for r in live if not store.target_now(r)]
+    # slow-but-target-OK is NOT list material (ceiling honoured) and NOT
+    # invisible either: it joins `rest`, i.e. the gen/live pool.
+    ok = [r for r in live if store.target_now(r) and r.get("tier") != "slow"]
+    rest = [r for r in live if not store.target_now(r) or r.get("tier") == "slow"]
     best = ok[:n_best]
     bak = ok[n_best:n_best + n_best + n_bak]
     if soften:
@@ -170,8 +177,8 @@ def mix(state: dict, n: int, exclude=None):
     # n=0 -> the whole live pool: capping here would starve bak of exactly the
     # nodes best did not take (a 9-node pool with n=4 used to give bak=0).
     live = live_recs(state, n=0, exclude=exclude)
-    ok = [r for r in live if store.target_now(r)]
-    rest = [r for r in live if not store.target_now(r)]
+    ok = [r for r in live if store.target_now(r) and r.get("tier") != "slow"]
+    rest = [r for r in live if not store.target_now(r) or r.get("tier") == "slow"]
     ordered = ok + rest
     best = ordered[:n]
     bak = ordered[n:]

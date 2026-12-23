@@ -260,22 +260,51 @@ def _normalize_targets(target_url) -> list[str]:
 
 async def _probe_exit_ip(port: int, exit_urls, timeout: float, ua: str,
                          verify_ssl: bool) -> tuple[Optional[str], Optional[str], Optional[str]]:
-    """Fetch the observed public exit IP through the tunnel. Returns (ip, loc, colo)."""
+    """Fetch the observed public exit IP through the tunnel. Returns (ip, loc, colo).
+
+    Probes race instead of walking in order: sequentially, a node whose first
+    six exit services are unreachable burned ~6 x timeout inside every single
+    test before giving up (and the page/target verdicts waited behind it).
+    First success wins; the rest are cancelled.
+    """
     from .checker import parse_exit_info, decode_body
-    for u in (exit_urls or []):
+    urls = [u for u in (exit_urls or []) if u]
+    if not urls:
+        return None, None, None
+
+    async def _one(u):
         try:
             status, body, _ = await asyncio.wait_for(
                 _test_via_socks(port, u, timeout, ua, verify_ssl), timeout=timeout + 2)
             if not (200 <= status < 400):
-                continue
-            ip, loc, colo = parse_exit_info(decode_body(body))
-            if ip:
-                return ip, loc, colo
+                return None, None, None
+            return parse_exit_info(decode_body(body))
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
-            continue
-    return None, None, None
+            return None, None, None
+
+    tasks = [asyncio.ensure_future(_one(u)) for u in urls]
+    try:
+        pending = set(tasks)
+        while pending:
+            done, pending = await asyncio.wait(
+                pending, timeout=timeout + 2,
+                return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                break
+            for t in done:
+                try:
+                    ip, loc, colo = t.result()
+                except Exception:  # noqa: BLE001
+                    ip, loc, colo = None, None, None
+                if ip:
+                    return ip, loc, colo
+        return None, None, None
+    finally:
+        for t in tasks:
+            if not t.done():
+                t.cancel()
 
 
 async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
@@ -283,13 +312,23 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
                             ua: str, verify_ssl: bool,
                             exit_urls=None, own_ip: str | None = None,
                             verify_exit: bool = True, page_urls=None,
-                            shell_target_ok: bool = True) -> dict:
+                            shell_target_ok: bool = True,
+                            retry_once: bool = False) -> dict:
     """Run Echo + Exit-IP-proof + Page-proof + Target HTTP checks over a live
     local SOCKS5 port.
 
     The page proof exists because a `generate_204`-style answer can come from a
     transparent interceptor while the node itself carries nothing: such a node
-    passed the old tester and then showed nothing in a browser."""
+    passed the old tester and then showed nothing in a browser.
+
+    `retry_once` (stored-node paths only: check, known re-check, pick verify):
+    a TRANSPORT failure (timeout/reset/DNS) of the echo, page or a target
+    fetch is retried once, briefly, inside the same tunnel. One dropped burst
+    on a noisy line made a working node fail every stage at once while a
+    browser — which retries constantly — connected fine. HTTP ANSWERS are
+    never retried: a 429/403 is a verdict about that exit, not about packet
+    loss, and re-asking the same exit changes nothing.
+    """
     from .checker import _parse_ip, classify_body, decode_body
     result = {"alive": False, "exit_ip": None, "latency": None,
               "target_ok": None, "targets": {}, "target_status": None,
@@ -300,19 +339,33 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
               "page_ok": None, "page_status": None, "page_bytes": 0,
               "page_url": None, "page_ms": None, "page_kbps": None}
     start = time.monotonic()
-    try:
-        status, body, _ = await asyncio.wait_for(
-            _test_via_socks(port, echo_url, timeout, ua, verify_ssl),
-            timeout=timeout + 2)
-        latency = (time.monotonic() - start) * 1000
-        if 200 <= status < 400:
-            result["alive"] = True
-            result["latency"] = round(latency, 1)
-            ip = _parse_ip(decode_body(body))
-            if ip:
-                result["exit_ip"] = ip
-    except Exception as e:  # noqa: BLE001
-        result["error"] = str(e)[:160]
+    _echo_attempts = 2 if retry_once else 1
+    result["attempts"] = 1
+    for _attempt in range(_echo_attempts):
+        result["attempts"] = _attempt + 1
+        _t0 = time.monotonic()
+        try:
+            status, body, _ = await asyncio.wait_for(
+                _test_via_socks(port, echo_url, timeout, ua, verify_ssl),
+                timeout=timeout + 2)
+            if 200 <= status < 400:
+                result["alive"] = True
+                result["error"] = None
+                result["latency"] = round((time.monotonic() - _t0) * 1000, 1)
+                ip = _parse_ip(decode_body(body))
+                if ip:
+                    result["exit_ip"] = ip
+                break
+            result["error"] = f"echo status {status}"
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            result["error"] = str(e)[:160]
+        if _attempt + 1 < _echo_attempts:
+            await asyncio.sleep(0.5)
+    result["echo_attempts"] = result["attempts"]
+    if result["attempts"] > 1 and result["alive"]:
+        result["echo_retried"] = True
 
     if not result["alive"]:
         return result
@@ -331,43 +384,50 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
         --hard uses as a minimum speed gate: latency alone cannot tell a node
         that carries 3KB/s from one that carries 3MB/s, and a node that only
         trickles makes browsing unusable even if every target answers.
+
+        With `retry_once` the whole URL list gets a second pass: on a lossy
+        line the first pass can die on timeouts alone while the node is fine.
         """
         nonlocal result
-        for purl in (page_urls or []):
-            try:
-                _tp = time.monotonic()
-                st, bd, _hd = await asyncio.wait_for(
-                    _test_via_socks(port, purl, target_timeout, ua, verify_ssl),
-                    timeout=target_timeout + 2)
-                _secs = max(0.05, time.monotonic() - _tp)
-                size = len(bd or b"")
-                result["page_ms"] = round(_secs * 1000, 1)
-                result["page_kbps"] = round((size / 1024.0) / _secs, 1)
-                result["page_status"] = st
-                result["page_bytes"] = size
-                result["page_url"] = purl
-                # any 2xx/3xx with a body means a real HTTP exchange happened;
-                # 403 from a Cloudflare edge is also proof the traffic arrived.
-                #
-                # A /generate_204 endpoint is the exception that used to break
-                # this: its contract IS "204 with an empty body", so demanding a
-                # body rejected every honest node whenever the page-proof list
-                # started with one (the defaults do). Ask the URL what it is.
-                _canary = ("generate_204" in purl) or purl.rstrip("/").endswith("/204")
-                # A 4xx with a body is a REAL exchange (the tunnel worked, the
-                # remote just said no) but it is NOT proof that the page loaded.
-                # Keep the two apart: `page_ok` = the page really arrived,
-                # `http_reached` = something answered at all.
-                _loaded = bool(200 <= st < 400
-                               and (size > 0 or st == 304 or (st == 204 and _canary)))
-                result["http_reached"] = True
-                result["page_ok"] = _loaded
-                if _loaded:
-                    return
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001
-                continue
+        for _pass in range(2 if retry_once else 1):
+            for purl in (page_urls or []):
+                try:
+                    _tp = time.monotonic()
+                    st, bd, _hd = await asyncio.wait_for(
+                        _test_via_socks(port, purl, target_timeout, ua, verify_ssl),
+                        timeout=target_timeout + 2)
+                    _secs = max(0.05, time.monotonic() - _tp)
+                    size = len(bd or b"")
+                    result["page_ms"] = round(_secs * 1000, 1)
+                    result["page_kbps"] = round((size / 1024.0) / _secs, 1)
+                    result["page_status"] = st
+                    result["page_bytes"] = size
+                    result["page_url"] = purl
+                    # any 2xx/3xx with a body means a real HTTP exchange happened;
+                    # 403 from a Cloudflare edge is also proof the traffic arrived.
+                    #
+                    # A /generate_204 endpoint is the exception that used to break
+                    # this: its contract IS "204 with an empty body", so demanding a
+                    # body rejected every honest node whenever the page-proof list
+                    # started with one (the defaults do). Ask the URL what it is.
+                    _canary = ("generate_204" in purl) or purl.rstrip("/").endswith("/204")
+                    # A 4xx with a body is a REAL exchange (the tunnel worked, the
+                    # remote just said no) but it is NOT proof that the page loaded.
+                    # Keep the two apart: `page_ok` = the page really arrived,
+                    # `http_reached` = something answered at all.
+                    _loaded = bool(200 <= st < 400
+                                   and (size > 0 or st == 304 or (st == 204 and _canary)))
+                    result["http_reached"] = True
+                    result["page_ok"] = _loaded
+                    if _loaded:
+                        return
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001
+                    continue
+            if _pass == 0 and retry_once:
+                result["page_retried"] = True
+                await asyncio.sleep(0.5)
         result["page_ok"] = False
 
     async def _targets():
@@ -378,9 +438,26 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
             rec = {"status": None, "security": None, "ok": False}
             try:
                 t0 = time.monotonic()
-                status, body, resp_headers = await asyncio.wait_for(
-                    _test_via_socks(port, turl, target_timeout, ua, verify_ssl),
-                    timeout=target_timeout + 2)
+                status = body = resp_headers = None
+                _fetch_err = None
+                for _attempt in range(2 if retry_once else 1):
+                    _ta = time.monotonic()
+                    try:
+                        status, body, resp_headers = await asyncio.wait_for(
+                            _test_via_socks(port, turl, target_timeout, ua,
+                                            verify_ssl),
+                            timeout=target_timeout + 2)
+                        _fetch_err = None
+                        t0 = _ta
+                        break
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as _fe:  # noqa: BLE001
+                        _fetch_err = _fe
+                        if _attempt + 1 < (2 if retry_once else 1):
+                            await asyncio.sleep(0.5)
+                if _fetch_err is not None:
+                    raise _fetch_err
                 rec["latency"] = round((time.monotonic() - t0) * 1000, 1)
                 sec = classify_body(status, body, resp_headers)
                 rec["status"] = status
@@ -564,6 +641,7 @@ async def test_configs_batch(
     verify_exit: bool = True,
     page_urls=None,
     shell_target_ok: bool = True,
+    retry_once: bool = False,
 ) -> list[tuple[dict, dict]]:
     """Test a batch of configs concurrently inside ONE sing-box process.
     Calls `await on_one_done(cfg, res)` as each individual config completes so
@@ -621,7 +699,7 @@ async def test_configs_batch(
                 timeout=timeout, target_timeout=target_timeout,
                 startup=startup, ua=ua, verify_ssl=verify_ssl,
                 exit_urls=exit_urls, own_ip=own_ip, verify_exit=verify_exit,
-                page_urls=page_urls,
+                page_urls=page_urls, retry_once=retry_once,
             )
             out_pairs.append((c, r))
             if on_one_done:
@@ -641,7 +719,7 @@ async def test_configs_batch(
                 port, echo_url, targets, timeout, target_timeout, ua, verify_ssl,
                 exit_urls=exit_urls, own_ip=own_ip, verify_exit=verify_exit,
                 page_urls=page_urls,
-                shell_target_ok=shell_target_ok)
+                shell_target_ok=shell_target_ok, retry_once=retry_once)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -683,7 +761,8 @@ async def test_config(cfg: dict, echo_url: str, target_url,
                       verify_ssl: bool = False,
                       exit_urls=None, own_ip: Optional[str] = None,
                       verify_exit: bool = True, page_urls=None,
-                      shell_target_ok: bool = True) -> dict:
+                      shell_target_ok: bool = True,
+                      retry_once: bool = False) -> dict:
     """Run and test one config via sing-box."""
     targets = _normalize_targets(target_url)
     result = {"alive": False, "exit_ip": None, "latency": None,
@@ -733,7 +812,8 @@ async def test_config(cfg: dict, echo_url: str, target_url,
         return await _probe_socks_port(
             port, echo_url, targets, timeout, target_timeout, ua, verify_ssl,
             exit_urls=exit_urls, own_ip=own_ip, verify_exit=verify_exit,
-            page_urls=page_urls)
+            page_urls=page_urls, shell_target_ok=shell_target_ok,
+            retry_once=retry_once)
     finally:
         if proc is not None and proc.returncode is None:
             proc.kill()

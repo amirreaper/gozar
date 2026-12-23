@@ -227,7 +227,7 @@ gozar pick                            # live table: id, proto, latency, stabilit
                                       #   c=mass re-check + resort  f=list filter (all/fast/backup)  q=quit
 gozar pick --from best                # start with only the best list visible
 gozar drop 26e0e391                   # delete node by short id or list index
-gozar check --drop-dead               # live re-check, purge this-round failures immediately
+gozar check --drop-dead               # live re-check, purge nodes proven dead (suspect kept)
 gozar connect                         # urltest group over best nodes (proxy on :2080)
 gozar swap -n 3                       # 3 nodes live behind ONE port; Ctrl+N swaps
 gozar status                          # stats & current config summary
@@ -294,6 +294,48 @@ How it is built, and why:
 Switches: `--standby K`, `--min MS`, `--probe-every SEC`, `--fail-streak N`,
 `--no-failover` (manual swaps only), `--no-keys` (headless), `--port`,
 `--from best|bak|gen|all`. Full reference: [`docs/FLAGS-FA.md`](docs/FLAGS-FA.md).
+
+## Line changes & noisy lines — a verdict is measured on ONE line, at ONE moment
+
+Switching SIM/ISP (MCI → Irancell → ADSL) used to look like the pool had died:
+`check`/`discover` found nothing, while the same nodes connected fine from the
+saved list, and discover's "30 alive, 5 target-ok" did not match `pick`. The
+lines really are different machines — DNS filtering, SNI/DPI resets, CGNAT
+bursts and lossy radio are per-ISP and per-minute — so the tester now behaves
+like it knows that:
+
+* **One failed attempt is `suspect` (`?`), not death.** A proven node keeps its
+  last-good tier/latency/target verdict until `fail_demote_after` (default **2**,
+  hard mode 3) *consecutive* failures. `pick` re-verifies before connecting, so
+  a suspect node that is truly gone is still refused at connect time — but a
+  node that failed once during a reset storm is not erased. Recovery is
+  automatic: the next pass clears the mark. A **leak** (exit IP == your own)
+  still demotes immediately; it is evidence, not noise.
+* **Stored nodes get one in-tunnel retry** (check, known re-check, pick verify):
+  a lost echo/page/target *transport* burst is re-asked once. HTTP answers
+  (403/429) are never retried — that is a verdict about the exit, not packet
+  loss. New discover candidates stay cheap (no retry): a false negative there
+  reappears from a source next run.
+* **Failed TCP/QUIC probes are retried** (`probe_retries`, default 1, hard mode
+  2) before a candidate is dropped or a stored node is even marked.
+* **Slow-but-alive is gen, never invisible.** A target-OK node measured at
+  5.2s on this line does not enter best/bak (your ceiling is honoured), but it
+  lands in `gen.txt` and in the counts — previously it vanished from every
+  file while discover had just counted it, which is exactly the
+  "discover says 5, pick shows 2" report.
+* **The numbers now reconcile.** Run counters count *unique* nodes once;
+  every run ends with a `Pool now:` line (usable = fast+bak+gen, slow ⊂ gen,
+  suspect, dead) that is exactly what `pick` shows. If pick's default view
+  (fast+bak) is smaller than the run's target-ok count, the slow/suspect
+  numbers on that line say why.
+* **Which line proved a node is remembered** (`ok_lines`, `last_fail_line`):
+  "solid on ADSL, unreachable from this SIM right now" is a state the UI can
+  express instead of a mystery. Baseline and own-IP probes also race in
+  parallel now, and a run no longer crashes when every baseline host is
+  unreachable on a filtered line.
+
+Knobs (config.json): `fail_demote_after`, `probe_retries`. Set
+`fail_demote_after: 1` to restore the old instantaneous behaviour.
 
 ## Sources: what we carry and why
 
@@ -566,6 +608,9 @@ The contract:
 
 ## Version history
 
+* **v2.3.1** — line-change resilience: one failed attempt = suspect (`?`),
+  not death; in-tunnel retry for stored nodes; probe retries; slow nodes
+  land in gen instead of vanishing; run/pool/pick counts reconciled.
 * **v2.3.0** — `gozar swap`: N nodes behind one port, Ctrl+N/Ctrl+P to switch,
   auto-failover, Clash-API control.
 * **v2.2.2** — `-nt` is a hard stop (goal measured per result, not per batch);

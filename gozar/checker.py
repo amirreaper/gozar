@@ -203,16 +203,42 @@ async def measure_own_ip(urls=EXIT_PROBE_URLS, timeout: float = 8.0,
     hdrs["Accept"] = "*/*"
     try:
         async with aiohttp.ClientSession(headers=hdrs) as s:
-            for u in urls:
+            async def _one(u):
                 try:
                     async with s.get(u, timeout=aiohttp.ClientTimeout(total=timeout),
                                      ssl=False) as r:
                         body = (await r.text())[:4000]
                     ip, loc, _ = parse_exit_info(body)
-                    if ip:
-                        return ip, loc
+                    return (ip, loc) if ip else (None, None)
                 except Exception:  # noqa: BLE001
-                    continue
+                    return None, None
+            # Race the probes instead of walking them in order: on a filtered
+            # line the first six URLs can each burn the full timeout, which
+            # used to stall every check/discover for ~50s before node #1 was
+            # even touched — and on the noisiest lines the "own IP" then came
+            # from a stale moment while the line had already changed.
+            tasks = [asyncio.ensure_future(_one(u)) for u in urls]
+            try:
+                pending = set(tasks)
+                while pending:
+                    done, pending = await asyncio.wait(
+                        pending, timeout=timeout + 2,
+                        return_when=asyncio.FIRST_COMPLETED)
+                    if not done:
+                        break
+                    for t in done:
+                        try:
+                            ip, loc = t.result()
+                        except Exception:  # noqa: BLE001
+                            ip, loc = None, None
+                        if ip:
+                            for other in pending:
+                                other.cancel()
+                            return ip, loc
+            finally:
+                for t in tasks:
+                    if not t.done():
+                        t.cancel()
     except Exception as e:  # noqa: BLE001
         log.debug("measure_own_ip failed: %s", e)
     return None, None
@@ -285,8 +311,14 @@ async def tcp_ping(host: str, port: int, timeout: float = 4.0) -> Optional[float
 
 
 async def measure_baseline(hosts: list[str], timeout: float = 4.0) -> dict:
-    """Median TCP connect to anycast hosts as baseline ping."""
-    times: list[float] = []
+    """Median TCP connect to anycast hosts as baseline ping.
+
+    All samples run CONCURRENTLY: sequentially, a line where the baseline
+    hosts are filtered (1.1.1.1/8.8.8.8 unreachable) burned hosts x2 x4s
+    before anything else happened, and the run then proceeded with a
+    baseline measured on a line state that no longer existed.
+    """
+    jobs = []
     for hp in hosts:
         try:
             host, port = hp.rsplit(":", 1)
@@ -294,15 +326,31 @@ async def measure_baseline(hosts: list[str], timeout: float = 4.0) -> dict:
         except ValueError:
             continue
         for _ in range(2):
-            dt = await tcp_ping(host, port, timeout)
-            if dt is not None:
-                times.append(dt)
+            jobs.append((host, port))
+    if jobs:
+        raw = await asyncio.gather(*(tcp_ping(h, pt, timeout) for h, pt in jobs),
+                                   return_exceptions=True)
+        times = [r for r in raw if isinstance(r, (int, float))]
+    else:
+        times = []
     if not times:
         return {"baseline_ms": None, "fast_threshold_ms": 500, "samples": []}
     times.sort()
     median = times[len(times) // 2]
     samples = times[:6]
     return {"baseline_ms": round(median, 1), "samples": samples}
+
+
+def baseline_label(baseline_ms: Optional[float]) -> str:
+    """Human label for a baseline that may not exist on a filtered line.
+
+    `f"{baseline:.0f}"` raised TypeError when every baseline host was
+    unreachable — exactly the lines where a discover/check is needed most —
+    so every plan line goes through here instead of formatting raw.
+    """
+    if baseline_ms is None:
+        return "unknown (baseline hosts unreachable)"
+    return f"{float(baseline_ms):.0f} ms"
 
 
 def compute_fast_threshold(baseline_ms: Optional[float], cfg: dict) -> float:

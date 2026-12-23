@@ -18,7 +18,7 @@ from . import core_runner as runner
 from . import core_store as store
 from . import display
 from .checker import (measure_baseline, compute_fast_threshold,
-                      describe_baseline, tcp_ping, udp_quic_ping,
+                      describe_baseline, baseline_label, tcp_ping, udp_quic_ping,
                       is_cloudflare, port_is_safe, sni_is_open, load_open_sni,
                       measure_own_ip, EXIT_PROBE_URLS)
 from .core_sources import (PROTOCOL_SOURCES, mirrors_for, tiers_with,
@@ -493,9 +493,16 @@ UDP_PROTOCOLS = {"hysteria2", "tuic", "wireguard"}
 
 async def probe(cfgs, concurrency=400, timeout=3.5, pace_ms=0,
                 breaker_window=0, breaker_pause_s=0,
-                stop_event: asyncio.Event | None = None):
+                stop_event: asyncio.Event | None = None, retries: int = 1):
     """TCP-ping + QUIC-UDP-ping 海选 candidates in bounded chunks so large tiers
-    stay responsive to Ctrl+C and low on memory."""
+    stay responsive to Ctrl+C and low on memory.
+
+    A failed ping is retried `retries` EXTRA times (short jittered pause)
+    before the candidate is dropped: on a lossy mobile/CGNAT line a single
+    dropped SYN used to eliminate nodes that a browser connects to fine,
+    and in `check` it marked proven nodes dead without any real test.
+    """
+    retries = max(0, int(retries))
     mode = PROBE_MODE[0]
     if mode == "auto" and len(cfgs) > 400:
         # Decide from a representative sample whether the pre-filter is worth it.
@@ -543,13 +550,26 @@ async def probe(cfgs, concurrency=400, timeout=3.5, pace_ms=0,
             if stop_event is not None and stop_event.is_set():
                 return c
             if c.get("type") in UDP_PROTOCOLS:
-                ms = await udp_quic_ping(c["server"], c["server_port"], min(timeout, 1.8))
+                ms = None
+                for _try in range(retries + 1):
+                    ms = await udp_quic_ping(c["server"], c["server_port"], min(timeout, 1.8))
+                    if ms is not None:
+                        break
+                    if _try < retries:
+                        await asyncio.sleep(_rnd.uniform(0.1, 0.4))
                 if ms is None:
                     # Try TCP fallback or keep with low priority so NAT/strict-SNI QUIC hosts still get tested
                     ms = await tcp_ping(c["server"], c["server_port"], min(timeout, 1.5))
                 c["_probe_ms"] = ms
             else:
-                c["_probe_ms"] = await tcp_ping(c["server"], c["server_port"], timeout)
+                ms = None
+                for _try in range(retries + 1):
+                    ms = await tcp_ping(c["server"], c["server_port"], timeout)
+                    if ms is not None:
+                        break
+                    if _try < retries:
+                        await asyncio.sleep(_rnd.uniform(0.1, 0.4))
+                c["_probe_ms"] = ms
         if recent is not None and c.get("type") not in UDP_PROTOCOLS:
             recent.append(c["_probe_ms"] is not None)
             if len(recent) == recent.maxlen and not any(recent):
@@ -598,6 +618,7 @@ async def prepare_exit_proof(cfg: dict) -> None:
     cfg["_page_urls"] = [u for u in (cfg.get("page_probe_urls") or []) if u]
     if not cfg.get("verify_exit_ip", True):
         cfg["_own_ip"] = None
+        cfg["_own_loc"] = None
         cfg["_exit_urls"] = []
         return
     urls = list(cfg.get("exit_probe_urls") or EXIT_PROBE_URLS)
@@ -605,6 +626,7 @@ async def prepare_exit_proof(cfg: dict) -> None:
     own_ip, own_loc = await measure_own_ip(urls, timeout=8.0,
                                            ua=cfg.get("user_agent"))
     cfg["_own_ip"] = own_ip
+    cfg["_own_loc"] = own_loc
     if own_ip:
         log.info("Tunnel-proof baseline: your own line IP = %s%s — any node "
                  "exiting from this IP is rejected as a leak",
@@ -617,10 +639,17 @@ async def prepare_exit_proof(cfg: dict) -> None:
 
 async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                     stop_event: asyncio.Event | None = None, start_fast: int = 0,
-                    on_result=None, goal_reached=None, goal_reason=None):
+                    on_result=None, goal_reached=None, goal_reason=None,
+                    retry_failed_once: bool = False):
     """Test configs with sing-box, batching many nodes per process.
     Calls `on_result(cfg, res)` immediately as each individual node completes so
-    state & outputs are persisted incrementally in real time."""
+    state & outputs are persisted incrementally in real time.
+
+    `retry_failed_once` is for STORED nodes (check / known re-check): their
+    transport failures get one in-tunnel retry (see core_runner). New
+    discover candidates do not pay that cost — a false negative there simply
+    reappears from a source next run, while a false negative in check used
+    to erase proven pool members."""
     if not cfgs:
         return [], start_fast
     _LAST_PROGRESS[0] = -1
@@ -661,6 +690,12 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
     async def _record_one(c: dict, r: dict):
         nonlocal done, alive_n, tok_n, batch_fast, cumulative
         r["probe_ms"] = c.get("_probe_ms")
+        # stamp WHICH line produced this verdict (own egress IP/country):
+        # store keeps it as last_line_ip / ok_lines so "proven on ADSL,
+        # failing on this SIM right now" is sayable instead of mysterious
+        if cfg_set.get("_own_ip"):
+            r.setdefault("line_ip", cfg_set.get("_own_ip"))
+            r.setdefault("line_loc", cfg_set.get("_own_loc"))
         if r.get("leak"):
             LEAK_STATS["leak"] += 1
             if LEAK_STATS["leak"] <= _MAX_LEAK_LOGS:
@@ -765,6 +800,7 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                             verify_exit=cfg_set.get("verify_exit_ip", True),
                             page_urls=cfg_set.get("_page_urls"),
                             shell_target_ok=cfg_set.get("shell_target_ok", True),
+                            retry_once=retry_failed_once,
                         )
                     except asyncio.CancelledError:
                         raise
@@ -789,6 +825,7 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                             verify_exit=cfg_set.get("verify_exit_ip", True),
                             page_urls=cfg_set.get("_page_urls"),
                             shell_target_ok=cfg_set.get("shell_target_ok", True),
+                            retry_once=retry_failed_once,
                         )
                     except asyncio.CancelledError:
                         raise
@@ -890,7 +927,7 @@ def ui_progress(tag, best_n, echo_every=12.0):
 
 
 def _update_state(state, results, fast_thr, backup_max, latency_basis="echo",
-                  key_of=None):
+                  key_of=None, fail_threshold=None):
     alive = 0
     target_ok = 0
     for c, r in results:
@@ -901,7 +938,8 @@ def _update_state(state, results, fast_thr, backup_max, latency_basis="echo",
             if tl is not None:
                 r = {**r, "latency": tl}
         store.upsert(state, c, r, fast_thr, backup_max,
-                     key=(key_of(c) if key_of else None))
+                     key=(key_of(c) if key_of else None),
+                     fail_threshold=fail_threshold)
         if r.get("alive"):
             alive += 1
             if r.get("target_ok"):
@@ -1065,7 +1103,7 @@ async def discover(cfg, state, state_path: Path):
         "gozar.core_sources", fromlist=["TIERS"]).TIERS))
     _goal_fast = cfg.get("fast_n") or cfg.get("best_n") or 50
     cfg["_plan"] = {
-        "line": f"{baseline:.0f} ms baseline → fast ≤ {fast_thr:.0f} ms, "
+        "line": f"{baseline_label(baseline)} baseline → fast ≤ {fast_thr:.0f} ms, "
                 f"keep ≤ {cfg.get('backup_max_ms', 4000):.0f} ms",
         "goals": "  ".join([f"fast {_goal_fast}"]
                           + ([f"connected {cfg['conn_n']}"] if cfg.get("conn_n")
@@ -1090,12 +1128,28 @@ async def discover(cfg, state, state_path: Path):
     await prepare_exit_proof(cfg)
 
     # Re-check known good nodes first (cheap, no fetch)
+    # Deduped by parsed identity, and mapped back to the STORED key: a raw
+    # link that re-parses into a slightly different config (parser gained a
+    # field, provider changed SNI) used to be upserted under a NEW identity
+    # here, leaving the old record alive forever as a ghost that pick showed
+    # while discover had just failed it. check() already did this mapping;
+    # discover now does too, for every stored record (not just known ones),
+    # so tier-phase duplicates land on the record the pool actually holds.
     known = []
-    for r in state.values():
-        if r.get("successes", 0) > 0 and r.get("raw"):
-            c = parser.parse(r["raw"])
-            if c and c["type"] in cfg["protocols"]:
-                known.append(c)
+    known_key: dict[str, str] = {}
+    _known_seen: set[str] = set()
+    for _k, r in state.items():
+        if not r.get("raw"):
+            continue
+        _c = parser.parse(r["raw"])
+        if not _c:
+            continue
+        _ck = store.ident(_c)
+        known_key.setdefault(_ck, _k)
+        if (r.get("successes", 0) > 0 and _c["type"] in cfg["protocols"]
+                and _ck not in _known_seen):
+            _known_seen.add(_ck)
+            known.append(_c)
 
     best_n = cfg.get("fast_n") or cfg.get("best_n", 50)
     fast_goal = int(best_n)
@@ -1106,6 +1160,7 @@ async def discover(cfg, state, state_path: Path):
     # through the whole 1500-candidate tier. These sets are updated per result,
     # which is the only time the goal can become true.
     fast_ids: set[str] = set()
+    tok_ids: set[str] = set()   # unique target-OK nodes THIS run (counting)
 
     def _conn_count() -> int:
         return len(alive_ids)
@@ -1171,24 +1226,34 @@ async def discover(cfg, state, state_path: Path):
 
     def _on_live_result(c: dict, r: dict):
         nonlocal total_alive, total_target_ok, total_tested
+        # ONE node, counted ONCE per run. The old counters added per RESULT,
+        # so a node re-checked in the known phase and met again in a tier
+        # counted twice — the panel said "alive 30" while pick (unique
+        # stored records) showed fewer. Identity = the stored record's key.
+        _ukey = known_key.get(store.ident(c), store.ident(c))
+        _new_alive = bool(r.get("alive")) and _ukey not in alive_ids
+        _new_tok = bool(r.get("alive") and r.get("target_ok")) \
+            and _ukey not in tok_ids
+        _new_fast = bool(_new_tok and (r.get("latency") or 1e9) <= fast_thr)
         if r.get("alive"):
-            alive_ids.add(store.ident(c))
+            alive_ids.add(_ukey)
+            if r.get("target_ok"):
+                tok_ids.add(_ukey)
             if r.get("target_ok") and (r.get("latency") or 1e9) <= fast_thr:
-                fast_ids.add(store.ident(c))
+                fast_ids.add(_ukey)
             if r.get("latency"):
                 view.spark.append(r["latency"])
         try:
-            view.on_result(None,
-                           bool(r.get("alive")), bool(r.get("target_ok")),
-                           bool(r.get("alive") and r.get("target_ok")
-                                and (r.get("latency") or 1e9) <= fast_thr))
+            view.on_result(None, _new_alive, _new_tok, _new_fast)
         except Exception:                                # noqa: BLE001
             pass
-        a, tk = _update_state(state, [(c, r)], fast_thr, cfg["backup_max_ms"],
-                              cfg.get("latency_basis", "echo"))
+        _update_state(state, [(c, r)], fast_thr, cfg["backup_max_ms"],
+                      cfg.get("latency_basis", "echo"),
+                      key_of=lambda _cc: known_key.get(store.ident(_cc)),
+                      fail_threshold=cfg.get("fail_demote_after"))
         total_tested += 1
-        total_alive += a
-        total_target_ok += tk
+        total_alive += int(_new_alive)
+        total_target_ok += int(_new_tok)
         if r.get("alive"):
             run_rows.append({
                 "type": c.get("type"), "server": c.get("server"),
@@ -1213,7 +1278,8 @@ async def discover(cfg, state, state_path: Path):
                         pace_ms=cfg.get("probe_pace_ms", 0),
                         breaker_window=cfg.get("probe_breaker_window", 0),
                         breaker_pause_s=cfg.get("probe_breaker_pause_s", 20),
-                        stop_event=stop_event)
+                        stop_event=stop_event,
+                        retries=int(cfg.get("probe_retries", 1)))
             ucfgs = _condition_filter(user_cfgs, cfg)
             ucfgs.sort(key=lambda c: c.get("_probe_ms") or 9999)
             view.begin_batch("user", len(ucfgs))
@@ -1221,7 +1287,8 @@ async def discover(cfg, state, state_path: Path):
             results, nfast = await test_cfgs(
                 ucfgs, cfg, start_fast=0,
                 on_progress=_progress("[user] ", best_n),
-                stop_event=stop_event, on_result=_on_live_result)
+                stop_event=stop_event, on_result=_on_live_result,
+                retry_failed_once=True)
             for uc, ur in results:
                 if ur.get("alive"):
                     log.info("  [user ✓] %-10s %s:%s | echo=%sms target_ok=%s (%s)",
@@ -1246,7 +1313,8 @@ async def discover(cfg, state, state_path: Path):
                                 pace_ms=cfg.get("probe_pace_ms", 0),
                                 breaker_window=cfg.get("probe_breaker_window", 0),
                                 breaker_pause_s=cfg.get("probe_breaker_pause_s", 20),
-                                stop_event=stop_event)
+                                stop_event=stop_event,
+                                retries=int(cfg.get("probe_retries", 1)))
             kcfgs = _condition_filter(kcfgs, cfg)
             kcfgs = _sort_and_interleave(kcfgs, cfg["protocols"],
                                          load_open_sni(resolve_data_dir(cfg)))
@@ -1257,6 +1325,7 @@ async def discover(cfg, state, state_path: Path):
                 early_stop_fast=0,
                 on_progress=_progress("[known] ", best_n),
                 stop_event=stop_event, on_result=_on_live_result,
+                retry_failed_once=True,
                 goal_reached=_goals_met, goal_reason=_stop_reason)
             a = sum(1 for _, r in results if r.get("alive"))
             t = sum(1 for _, r in results if r.get("alive") and r.get("target_ok"))
@@ -1304,7 +1373,8 @@ async def discover(cfg, state, state_path: Path):
                                    pace_ms=cfg.get("probe_pace_ms", 0),
                                    breaker_window=cfg.get("probe_breaker_window", 0),
                                    breaker_pause_s=cfg.get("probe_breaker_pause_s", 20),
-                                   stop_event=stop_event)
+                                   stop_event=stop_event,
+                                   retries=int(cfg.get("probe_retries", 1)))
                 if stop_event.is_set():
                     break
                 cfgs = _condition_filter(cfgs, cfg)
@@ -1386,6 +1456,19 @@ async def discover(cfg, state, state_path: Path):
                      best_n, t["tested"], len(view.tier_rows))
     except Exception:                                    # noqa: BLE001
         pass
+    # The run counters above count THIS run, once per node. The pool line
+    # counts the STORED pool (including nodes not retested this run and
+    # slow/suspect ones) — printing both, labelled, is what stops the
+    # "discover said 5 target-ok, pick shows something else" confusion:
+    # pick's default view is fast+bak target-OK, so tok nodes that are slow
+    # on this line or suspect after one failed attempt explain the gap.
+    _counts = store.tier_counts(state)
+    log.info("Pool now: %d usable = %d fast + %d bak + %d gen (incl %d slow) "
+             "| suspect=%d dead=%d | this run: alive=%d tok=%d (unique nodes)",
+             _counts.get("usable", 0), _counts.get("fast", 0),
+             _counts.get("backup", 0), _counts.get("general", 0),
+             _counts.get("slow", 0), _counts.get("suspect", 0),
+             _counts.get("dead", 0), total_alive, total_target_ok)
     run_rows.sort(key=lambda r: (not r.get("target_ok"),
                                  r.get("latency") or 99999))
     if LEAK_STATS["leak"]:
@@ -1403,6 +1486,7 @@ async def discover(cfg, state, state_path: Path):
         "tested": total_tested, "tiers": tier_stats,
         "interrupted": INTERRUPTED,
         "run_nodes": run_rows,
+        "counts": _counts,
         "leaked": LEAK_STATS["leak"], "unverified": LEAK_STATS["unverified"],
         "own_ip": cfg.get("_own_ip"),
     }
@@ -1521,7 +1605,8 @@ async def check(cfg, state, state_path: Path):
                        pace_ms=cfg.get("probe_pace_ms", 0),
                        breaker_window=cfg.get("probe_breaker_window", 0),
                        breaker_pause_s=cfg.get("probe_breaker_pause_s", 20),
-                       stop_event=stop_event)
+                       stop_event=stop_event,
+                       retries=int(cfg.get("probe_retries", 1)))
     cfgs = _condition_filter(cfgs, cfg)
     cfgs.sort(key=lambda c: c.get("_probe_ms") or 9999)
 
@@ -1543,7 +1628,7 @@ async def check(cfg, state, state_path: Path):
         fast_goal=0, conn_goal=0,
         title="gozar check", fast_label="fast", conn_label="alive")
     view.plan = {
-        "line": f"{baseline:.0f} ms baseline → fast ≤ {fast_thr:.0f} ms",
+        "line": f"{baseline_label(baseline)} baseline → fast ≤ {fast_thr:.0f} ms",
         "goals": f"re-check {len(recs)} stored node(s)",
         "targets": ", ".join(t.replace("https://", "").rstrip("/")
                              for t in (cfg.get("targets") or [])[:3]) or "none",
@@ -1569,7 +1654,8 @@ async def check(cfg, state, state_path: Path):
             pass
         a, t = _update_state(state, [(c, r)], fast_thr, cfg["backup_max_ms"],
                              cfg.get("latency_basis", "echo"),
-                             key_of=lambda _c: cfg_key.get(store.ident(_c)))
+                             key_of=lambda _c: cfg_key.get(store.ident(_c)),
+                             fail_threshold=cfg.get("fail_demote_after"))
         tested_n += 1
         alive += a
         tok += t
@@ -1594,28 +1680,42 @@ async def check(cfg, state, state_path: Path):
         results, _ = await test_cfgs(
             cfgs, cfg, early_stop_fast=0, stop_event=stop_event,
             on_progress=_check_progress,
-            on_result=_on_check_result)
+            on_result=_on_check_result, retry_failed_once=True)
 
         # Only penalize probe-failed nodes if the run was NOT interrupted early
         if not stop_event.is_set():
-            reachable_keys = {store.ident(c) for c in cfgs}
-            probed_keys = {store.ident(c) for c in all_cfgs}
+            # Map through cfg_key: ident(config) is not necessarily the stored
+            # key (the D18 ghost shape), and marking the ident directly either
+            # hit nothing or hit the wrong record while the real one stayed
+            # "alive". A probe miss is also the weakest evidence there is, so
+            # it takes the soft-fail path (suspect now, dead at threshold).
+            reachable_keys = {cfg_key.get(store.ident(c), store.ident(c))
+                              for c in cfgs}
+            probed_keys = {cfg_key.get(store.ident(c), store.ident(c))
+                           for c in all_cfgs}
             for k in probed_keys - reachable_keys:
                 r = state.get(k)
                 if r and r.get("successes", 0) > 0:
                     store.mark_failed(
                         state, k, "probe: no TCP/UDP answer",
-                        result_code="probe_dead")
+                        result_code="probe_dead",
+                        fail_threshold=cfg.get("fail_demote_after"),
+                        line_ip=cfg.get("_own_ip"), line_loc=cfg.get("_own_loc"))
     except (KeyboardInterrupt, asyncio.CancelledError):
         INTERRUPTED = True
     finally:
         view.remove_log_guard()
         if stop_event.is_set():
             INTERRUPTED = True
+        # --drop-dead removes nodes this check proved DEAD. A suspect (one
+        # failed attempt inside its demote window) is explicitly NOT removed:
+        # deleting it here would undo the whole soft-fail policy at the exact
+        # moment (new/noisy line) it exists for.
         pf = 1 if cfg.get("drop_dead_now") else cfg.get("prune_failures", 6)
         dead = [k for k, r in state.items()
                 if r.get("consecutive_fails", 0) >= pf and r.get("successes", 0) > 0
-                and not r.get("golden")]
+                and not r.get("golden") and not r.get("suspect")
+                and (r.get("alive_now") is False or r.get("tier") == "dead")]
         if dead and not INTERRUPTED:
             log.info("Removing %d dead nodes (consecutive_fails >= %d)...", len(dead), pf)
             for k in dead:
@@ -1670,10 +1770,12 @@ async def check(cfg, state, state_path: Path):
     log.info("Check results: alive=%d target_ok=%d no_target=%d (removed=%d), nodes now:%d",
              alive, tok, max(0, alive - tok), len(dead), len(state))
     log.info("Pool after check: %d usable = %d fast + %d bak + %d gen | dead=%d "
-             "(%d died now, %d revived, %d promoted, %d demoted) | slow=%d",
+             "(%d died now, %d revived, %d promoted, %d demoted) | slow=%d (in gen) "
+             "| suspect=%d (failed once, still listed — pick shows ?)",
              counts.get("usable", 0), counts.get("fast", 0), counts.get("backup", 0),
              counts.get("general", 0), counts.get("dead", 0), len(died),
-             len(revived), promoted, demoted, counts.get("slow", 0))
+             len(revived), promoted, demoted, counts.get("slow", 0),
+             counts.get("suspect", 0))
     if died:
         # only nodes that were USABLE before this check count as "died now";
         # never-successful leftovers are reported separately, not as a loss
