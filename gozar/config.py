@@ -51,6 +51,29 @@ DEFAULTS = {
     # never change a verdict, it only removes nodes that cannot carry a page.
     "min_kbps": 0,
 
+    # Load proof ("really carries a browser"): after the page/target proofs, a
+    # finalist node must also carry ONE real payload (~256KB in the measured
+    # runs) inside a deadline AND answer several parallel small requests —
+    # the two shapes a browser actually produces and a sequential probe never
+    # tests. Measured 2026-12-24 on MCI vs TCI: nodes that passed every
+    # target hung mid-page in the browser on MCI (body never completed), while
+    # on TCI the same shape passed at ~48KB/s. Off by default (it costs a few
+    # seconds per finalist); the `special` preset and pick's live verify turn
+    # it on. A load failure is NOT death: the node stays alive in gen with
+    # load_ok_now=False and the reason recorded.
+    "load_proof": False,
+    "load_deadline_sec": 9,
+    "load_min_bytes": 100000,
+    "load_probe_url": "https://en.wikipedia.org/wiki/Main_Page",
+    # page proof must carry a body (a bare 204 never counts as "page opened")
+    "page_require_body": False,
+    # TUN configs: block outbound UDP/443 (QUIC) so browsers fail fast to TCP
+    # instead of hanging on a silently-dropped QUIC attempt
+    "quic_block": False,
+    # seconds a stored endpoint stays quarantined on a line where it hard-
+    # failed (silent blackhole pattern); 0 = off. Set by the special preset.
+    "endpoint_quarantine_sec": 0,
+
     # What the LISTS mean.
     #   "target" (default) = best/bak hold only nodes that passed every target;
     #                        a node that missed one is not listed, but it is NOT
@@ -257,7 +280,56 @@ HARD_MODE = {
     "profiles": {"calibrate": "conservative"},
 }
 
-PRESETS = {"hard": HARD_MODE}
+# "special" = a line where the FILTER ITSELF kills sustained flows (measured
+# 2026-12-24: MCI blackholes graylisted endpoints after the discovery burst
+# and stalls tunnel bodies mid-transfer, while sequential probes still pass).
+# Everything here is about not burning the line and not lying about payloads:
+#   * TCP-carried transports only (QUIC/UDP families are dead on such lines and
+#     testing them only spends the line's patience)
+#   * very low concurrency + pacing: parallel probing is what trips the
+#     volume-based blocking on these lines
+#   * page proof must carry a REAL body; a 204 canary never counts
+#   * load proof for finalists (see DEFAULTS): 256KB inside ~9s + parallel
+#     small requests — the exact shape that separated working nodes (TCI,
+#     258KB in 5.3s) from browser-hanging ones (MCI, body never completed)
+#   * a throughput floor a real browser can live with (25KB/s is below every
+#     working node measured on TCI, above trickle-dead ones)
+#   * at most 2 nodes per /24 in best: three "different" ss nodes turned out
+#     to be one hosting cluster counted three times
+#   * QUIC blocked in TUN configs + endpoint quarantine after hard failures
+SPECIAL_MODE = {
+    "probe_mode": "on",
+    "probe_retries": 2,
+    "fail_demote_after": 3,
+    "test_concurrency": 2,
+    "probe_concurrency": 40,
+    "batch_size": 2,
+    "startup_delay": 1.2,
+    "timeout": 12,
+    "target_timeout": 18,
+    "test_pace_ms": 250,
+    "probe_pace_ms": 60,
+    "test_breaker_streak": 40,
+    "probe_breaker_window": 600,
+    "backup_max_ms": 6000,
+    "best_n": 30,
+    "bak_n": 60,
+    "strict_exit_proof": False,
+    "protocols": ["vless", "trojan", "vmess", "shadowsocks"],
+    "page_probe_urls": ["https://en.wikipedia.org/wiki/Main_Page",
+                        "https://example.com/"],
+    "page_require_body": True,
+    "load_proof": True,
+    "load_deadline_sec": 9,
+    "load_min_bytes": 100000,
+    "min_kbps": 25,
+    "quic_block": True,
+    "endpoint_quarantine_sec": 3600,
+    "max_per_subnet": 2,
+    "profiles": {"calibrate": "conservative"},
+}
+
+PRESETS = {"hard": HARD_MODE, "special": SPECIAL_MODE}
 
 
 def apply_preset(cfg: dict, name: str) -> dict:
@@ -317,12 +389,14 @@ CONFIG_GROUPS = {
     "what to test": ["targets", "echo_url", "page_probe_urls", "protocols",
                      "target_timeout", "verify_ssl"],
     "proof": ["verify_exit_ip", "strict_exit_proof", "exit_probe_urls",
-              "min_kbps", "latency_basis"],
+              "min_kbps", "latency_basis", "load_proof", "load_deadline_sec",
+              "load_min_bytes", "load_probe_url", "page_require_body"],
     "speed": ["fast_max_ms", "fast_factor", "fast_min_ms", "backup_max_ms",
               "baseline_ms_override", "max_acceptable_ms"],
     "how many": ["best_n", "bak_n", "gen_n", "max_per_endpoint", "max_per_proto"],
     "how hard": ["test_concurrency", "probe_concurrency", "batch_size",
                  "timeout", "startup_delay", "test_pace_ms", "probe_pace_ms",
+                 "quic_block", "endpoint_quarantine_sec",
                  "probe_mode", "probe_timeout", "probe_retries",
                  "test_breaker_streak", "probe_breaker_window"],
     "pool size": ["tier_max", "tier_skip_alive", "prune_failures",
@@ -377,6 +451,13 @@ CONFIG_NOTES = {
     "prune_failures": "consecutive failures before a node is deleted for good",
     "probe_retries": "extra probe attempts after a failed ping before judging (0=one try)",
     "fail_demote_after": "consecutive full-test failures before a proven node leaves its tier (below = suspect only)",
+    "load_proof": "finalists must carry one real payload + parallel requests (browser shape)",
+    "load_deadline_sec": "seconds the load-proof payload may take",
+    "load_min_bytes": "minimum payload bytes the load proof must move",
+    "load_probe_url": "the payload URL for the load proof",
+    "page_require_body": "page proof needs a real body; a bare 204 does not count",
+    "quic_block": "block UDP/443 (QUIC) in TUN configs so browsers fail fast to TCP",
+    "endpoint_quarantine_sec": "seconds a hard-failed endpoint stays skipped on that line (0 = off)",
     "data_dir": "where state.json and best/bak/gen live — \"auto\" = "
                 "~/.local/share/gozar ($XDG_DATA_HOME); $GOZAR_DATA_DIR wins",
 }

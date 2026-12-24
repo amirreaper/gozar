@@ -1609,6 +1609,7 @@ def main() -> int:
     t_goals_stop_the_hunt()
     t_swap_mode_keeps_one_port()
     t_line_change_resilience()
+    t_special_line()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2133,6 +2134,97 @@ def t_swap_mode_keeps_one_port():
           args.swap_no_failover and args.swap_no_keys and args.swap_min_ms == 900)
 
 
+def t_special_line():
+    """Round 8 (2026-12-24): weak/filtered lines — load proof, pick default
+    view, per-line quarantine, subnet diversity, --special preset.
+    Field evidence: on MCI, best-list nodes answered sequential probes but
+    browsers hung mid-body; on TCI the same shape carried 258KB in ~5s."""
+    from gozar import core_store as store
+    from gozar import core_live as L
+    from gozar import ui_pick as U
+    from gozar.config import SPECIAL_MODE, PRESETS
+
+    check("special preset is registered", PRESETS.get("special") is SPECIAL_MODE)
+    check("special is TCP-carriers only",
+          not ({"hysteria2", "tuic", "wireguard"} & set(SPECIAL_MODE["protocols"])))
+    check("special turns the load proof on", SPECIAL_MODE.get("load_proof") is True)
+    check("special sets a throughput floor", (SPECIAL_MODE.get("min_kbps") or 0) > 0)
+    check("special blocks QUIC in TUN", SPECIAL_MODE.get("quic_block") is True)
+    check("special page proof needs a body",
+          SPECIAL_MODE.get("page_require_body") is True)
+
+    def res(**kw):
+        r = ok_result(latency=kw.pop("latency", 300))
+        r.update(kw)
+        return r
+
+    st: dict = {}
+    store.upsert(st, node("vless", "10.41.0.1"),
+                 res(load_ok=True, load_reason="ok", load_bytes=258152,
+                     load_ms=5300, line_ip="1.2.3.4"), 1200, 4000)
+    store.upsert(st, node("vless", "10.41.0.2"),
+                 res(load_ok=False, load_reason="medium-slow", load_bytes=8000,
+                     load_ms=9000, line_ip="1.2.3.4"), 1200, 4000)
+    by_ip = {r["server"]: r for r in st.values()}
+    check("load-failed fast node is demoted out of fast tier",
+          by_ip["10.41.0.2"].get("tier") != "fast")
+    check("load verdict is stored fresh",
+          by_ip["10.41.0.2"].get("load_ok_now") is False
+          and by_ip["10.41.0.1"].get("load_ok_now") is True)
+    best, bak, live_only, _d = L.split_lists(st, 50, 100)
+    check("load-failed node is NOT in best/bak",
+          all(r["server"] != "10.41.0.2" for r in best + bak)
+          and any(r["server"] == "10.41.0.1" for r in best))
+    check("load-failed node stays alive in the live pool",
+          any(r["server"] == "10.41.0.2" for r in live_only))
+    nodes = U.load_nodes(st, require_target=False, current_line="1.2.3.4")
+    m = {r["server"]: r for _i, r in nodes}
+    check("pick default shows the load-proven node",
+          U._node_matches(m["10.41.0.1"], None))
+    check("pick default hides the load-failed node",
+          not U._node_matches(m["10.41.0.2"], None))
+
+    st2: dict = {}
+    for i in (1, 2, 3):
+        store.upsert(st2, node("shadowsocks", f"10.42.7.{i}"),
+                     res(load_ok=True), 1200, 4000)
+    b2, bk2, _lo2, _dd = L.split_lists(st2, 50, 100, max_per_subnet=2)
+    check("subnet cap keeps at most 2 of one /24 in best",
+          sum(1 for r in b2 if r["server"].startswith("10.42.7.")) <= 2)
+    check("subnet overflow lands in bak, not nowhere",
+          len(b2) + len(bk2) == 3)
+
+    st3: dict = {}
+    c3 = node("vless", "10.43.0.1")
+    store.upsert(st3, c3, res(line_ip="9.9.9.1"), 1200, 4000)
+    rec3 = next(iter(st3.values()))
+    store.mark_failed(st3, store.ident(c3), "dial timeout", line_ip="9.9.9.1")
+    check("hard fail records the line in fail_lines",
+          "9.9.9.1" in (rec3.get("fail_lines") or {}))
+    check("quarantined on the failing line inside the window",
+          store.quarantined_on(rec3, "9.9.9.1", window_sec=3600))
+    check("not quarantined on another line",
+          not store.quarantined_on(rec3, "8.8.8.8", window_sec=3600))
+    from gozar.core_test import _drop_quarantined
+    kept, dropped = _drop_quarantined([c3, node("vless", "10.43.0.2")], st3,
+                                      "9.9.9.1", 3600)
+    check("discover skips the quarantined stored candidate only",
+          dropped == 1 and len(kept) == 1)
+
+    st4: dict = {}
+    store.upsert(st4, node("vless", "10.44.0.1"),
+                 res(latency=900, line_ip="5.5.5.5"), 1200, 4000)
+    store.upsert(st4, node("vless", "10.44.0.2"),
+                 res(latency=300, line_ip="6.6.6.6"), 1200, 4000)
+    for r in st4.values():
+        if r["server"] == "10.44.0.2":
+            r["score"] = 999
+    ordered = U.load_nodes(st4, require_target=False, current_line="5.5.5.5")
+    check("node proven on this line ranks first in pick",
+          bool(ordered) and ordered[0][1]["server"] == "10.44.0.1",
+          f"first={ordered[0][1]['server'] if ordered else None}")
+
+
 def t_line_change_resilience():
     """A verdict measured on one line must not be executed by another.
 
@@ -2247,9 +2339,10 @@ def t_line_change_resilience():
         check("pick gen view shows the slow node",
               any(U._node_matches(r, "general") for _i, r in nodes
                   if r["server"] == "10.35.1.2"))
-        check("pick default still hides it (ceiling honoured)",
-              not any(U._node_matches(r, None) for _i, r in nodes
-                      if r["server"] == "10.35.1.2"))
+        check("pick default SHOWS it now (target-ok, any tier; ceiling "
+              "still keeps it out of best/bak files)",
+              any(U._node_matches(r, None) for _i, r in nodes
+                  if r["server"] == "10.35.1.2"))
         best_l, _bak_l, live_only, _deg = L.split_lists(st4, 50, 100)
         check("split_lists keeps the slow node alive in the live pool",
               len(best_l) == 1 and any(r["server"] == "10.35.1.2"

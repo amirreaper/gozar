@@ -249,6 +249,23 @@ def _dedup_endpoints(cfgs: list[dict], max_per_endpoint: int = 3,
     return out
 
 
+def _drop_quarantined(cfgs, state, own_ip, window_sec):
+    """Drop stored candidates quarantined on this line (hard-failed there
+    inside the window — the silent-blackhole pattern measured on MCI).
+    Fresh source configs have no record yet and are always tested once."""
+    if not window_sec or not own_ip or not state:
+        return cfgs, 0
+    out, dropped = [], 0
+    for c in cfgs:
+        rec = state.get(store.ident(c))
+        if rec is not None and store.quarantined_on(
+                rec, own_ip, window_sec=window_sec):
+            dropped += 1
+            continue
+        out.append(c)
+    return out, dropped
+
+
 # Protocols that actually carry a browser reliably where DPI is aggressive.
 # Real-world Iran-style filtering: REALITY/TLS on TCP survives, plain
 # vmess/shadowsocks on odd ports usually does not.
@@ -616,6 +633,12 @@ async def prepare_exit_proof(cfg: dict) -> None:
     LEAK_STATS["unverified"] = 0
     # page proof URLs travel with the config; empty list disables the gate
     cfg["_page_urls"] = [u for u in (cfg.get("page_probe_urls") or []) if u]
+    cfg["_load_proof"] = bool(cfg.get("load_proof", False))
+    cfg["_load_deadline"] = float(cfg.get("load_deadline_sec", 9) or 9)
+    cfg["_load_min_bytes"] = int(cfg.get("load_min_bytes", 100000) or 100000)
+    cfg["_load_probe_url"] = (cfg.get("load_probe_url")
+                              or "https://en.wikipedia.org/wiki/Main_Page")
+    cfg["_page_require_body"] = bool(cfg.get("page_require_body", False))
     if not cfg.get("verify_exit_ip", True):
         cfg["_own_ip"] = None
         cfg["_own_loc"] = None
@@ -801,6 +824,14 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                             page_urls=cfg_set.get("_page_urls"),
                             shell_target_ok=cfg_set.get("shell_target_ok", True),
                             retry_once=retry_failed_once,
+                            load_proof=cfg_set.get("_load_proof", False),
+                            load_deadline=cfg_set.get("_load_deadline", 9.0),
+                            load_min_bytes=cfg_set.get("_load_min_bytes", 100000),
+                            load_probe_url=cfg_set.get(
+                                "_load_probe_url",
+                                "https://en.wikipedia.org/wiki/Main_Page"),
+                            page_require_body=cfg_set.get(
+                                "_page_require_body", False),
                         )
                     except asyncio.CancelledError:
                         raise
@@ -826,6 +857,14 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                             page_urls=cfg_set.get("_page_urls"),
                             shell_target_ok=cfg_set.get("shell_target_ok", True),
                             retry_once=retry_failed_once,
+                            load_proof=cfg_set.get("_load_proof", False),
+                            load_deadline=cfg_set.get("_load_deadline", 9.0),
+                            load_min_bytes=cfg_set.get("_load_min_bytes", 100000),
+                            load_probe_url=cfg_set.get(
+                                "_load_probe_url",
+                                "https://en.wikipedia.org/wiki/Main_Page"),
+                            page_require_body=cfg_set.get(
+                                "_page_require_body", False),
                         )
                     except asyncio.CancelledError:
                         raise
@@ -942,7 +981,7 @@ def _update_state(state, results, fast_thr, backup_max, latency_basis="echo",
                      fail_threshold=fail_threshold)
         if r.get("alive"):
             alive += 1
-            if r.get("target_ok"):
+            if r.get("target_ok") and r.get("load_ok") is not False:
                 target_ok += 1
     return alive, target_ok
 
@@ -967,7 +1006,8 @@ def _flush_state_and_outputs(cfg: dict, state: dict, state_path: Path,
         else:
             best_recs, bak_recs, _lo, _deg = core_live.split_lists(
                 state, cfg.get("best_n", 50),
-                cfg.get("bak_n", cfg.get("backup_n", 50)))
+                cfg.get("bak_n", cfg.get("backup_n", 50)),
+                max_per_subnet=int(cfg.get("max_per_subnet", 0) or 0))
         if cfg.get("require_target"):
             best_recs = [r for r in best_recs if store.target_now(r)]
             bak_recs = [r for r in bak_recs if store.target_now(r)]
@@ -1365,6 +1405,13 @@ async def discover(cfg, state, state_path: Path):
                     new_cfgs, cfg.get("max_per_endpoint", 3),
                     max_per_subnet=cfg.get("max_per_subnet", 0),
                     subnet_prefix=cfg.get("subnet_prefix", 24))
+                deduped_cfgs, _qdrop = _drop_quarantined(
+                    deduped_cfgs, state, cfg.get("_own_ip"),
+                    int(cfg.get("endpoint_quarantine_sec", 0) or 0))
+                if _qdrop:
+                    log.info("Tier '%s': skipped %d quarantined endpoint(s) "
+                             "blackholed on this line recently",
+                             tier_name, _qdrop)
                 _pool(tier_name, links=len(new_cfgs), tested=len(deduped_cfgs))
                 log.info("Tier '%s': probing %d candidates (%d raw, fast total=%d/%d)...",
                          tier_name, len(deduped_cfgs), len(new_cfgs), fast_total, best_n)

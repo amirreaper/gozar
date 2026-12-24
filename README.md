@@ -325,9 +325,9 @@ like it knows that:
   "discover says 5, pick shows 2" report.
 * **The numbers now reconcile.** Run counters count *unique* nodes once;
   every run ends with a `Pool now:` line (usable = fast+bak+gen, slow ⊂ gen,
-  suspect, dead) that is exactly what `pick` shows. If pick's default view
-  (fast+bak) is smaller than the run's target-ok count, the slow/suspect
-  numbers on that line say why.
+  suspect, dead) that is exactly what `pick` shows. Pick's default view shows
+  every target-ok node (any tier, see `--special` below); load-proof failures
+  are hidden there and explained in gen instead.
 * **Which line proved a node is remembered** (`ok_lines`, `last_fail_line`):
   "solid on ADSL, unreachable from this SIM right now" is a state the UI can
   express instead of a mystery. Baseline and own-IP probes also race in
@@ -336,6 +336,41 @@ like it knows that:
 
 Knobs (config.json): `fail_demote_after`, `probe_retries`. Set
 `fail_demote_after: 1` to restore the old instantaneous behaviour.
+
+## Special lines (`--special`) — when the filter itself kills sustained flows
+
+Some lines pass every probe and still cannot browse: the tunnel answers a
+sequential request, then the flow dies mid-body (measured Dec 2026 on MCI:
+best-list nodes hung in the browser; on TCI the same shape carried 258KB in
+~5s and worked). `--special` is the preset for those lines
+(`gozar --special discover`, `gozar discover --special`, same for
+`check`/`pick`/`connect`/`swap`; any explicit flag still wins):
+
+* **TCP carriers only** (vless/trojan/vmess/shadowsocks) — QUIC/UDP families
+  are dead on such lines and testing them only spends the line's patience.
+* **Gentle probing**: 2 parallel tests, 40 TCP probes, pacing — parallel
+  probing is what trips volume-based IP blocking on these lines.
+* **Page proof needs a real body** — a bare 204 never counts as "page opened".
+* **Load proof for finalists**: one real payload (~256KB) inside ~9s plus 4
+  parallel small requests — the browser shape a sequential probe never
+  tests. A load failure is not death: the node stays alive in gen with the
+  reason recorded (`load_ok_now=false`), and pick re-proves before connecting.
+* **Throughput floor 25 KB/s** for best/bak in this mode.
+* **At most 2 nodes per /24 in best** — one hosting cluster must not fill the
+  list with copies of itself.
+* **Endpoint quarantine per line**: an endpoint that hard-failed on this
+  line (silent blackhole) is skipped there for an hour instead of re-burned.
+* **QUIC blocked in TUN configs** (UDP/443 → block) so browsers fail fast
+  to TCP instead of hanging on a silently dropped QUIC attempt.
+
+Related pick change (all modes): the default pick view now shows **every
+target-ok node regardless of tier**, and nodes proven on your current line
+rank first. Load-proof failures are hidden from the default view (they are
+in `gen`, with the reason).
+
+Knobs (config.json): `load_proof`, `load_deadline_sec`, `load_min_bytes`,
+`load_probe_url`, `page_require_body`, `quic_block`,
+`endpoint_quarantine_sec`, `min_kbps`.
 
 ## Sources: what we carry and why
 

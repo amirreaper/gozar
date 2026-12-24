@@ -210,7 +210,7 @@ def urltest_outbound(tags: list[str], url: str | None = None) -> dict:
     }
 
 
-def build_singbox_config(recs, mixed_port=2080, tun=False):
+def build_singbox_config(recs, mixed_port=2080, tun=False, quic_block=False):
     """Build a sing-box config with urltest over all nodes.
     If mixed_port is None, no inbound is added (group-only build)."""
     outbounds = []
@@ -246,6 +246,15 @@ def build_singbox_config(recs, mixed_port=2080, tun=False):
             "type": "mixed", "tag": "mixed-in",
             "listen": "127.0.0.1", "listen_port": mixed_port,
         })
+    route = {
+        "auto_detect_interface": True,
+        "default_domain_resolver": "remote",
+        "final": route_final,
+    }
+    if quic_block and tun:
+        # QUIC dies silently on filtered lines; make browsers fail fast to TCP.
+        route["rules"] = [{"inbound": ["tun-in"], "protocol": "udp",
+                           "port": 443, "outbound": "block"}]
     return {
         "log": {"level": "warn", "timestamp": True},
         "dns": {
@@ -259,10 +268,6 @@ def build_singbox_config(recs, mixed_port=2080, tun=False):
         },
         "inbounds": inbounds,
         "outbounds": outbounds,
-        "route": {
-            "auto_detect_interface": True,
-            "default_domain_resolver": "remote",
-            "final": route_final,
-        },
+        "route": route,
         "experimental": {"cache_file": {"enabled": True}},
     }

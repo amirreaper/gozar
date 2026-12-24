@@ -313,7 +313,12 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
                             exit_urls=None, own_ip: str | None = None,
                             verify_exit: bool = True, page_urls=None,
                             shell_target_ok: bool = True,
-                            retry_once: bool = False) -> dict:
+                            retry_once: bool = False,
+                            load_proof: bool = False,
+                            load_deadline: float = 9.0,
+                            load_min_bytes: int = 100000,
+                            load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
+                            page_require_body: bool = False) -> dict:
     """Run Echo + Exit-IP-proof + Page-proof + Target HTTP checks over a live
     local SOCKS5 port.
 
@@ -337,7 +342,9 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
               # page proof: a 204 from a transparent interceptor says nothing.
               # We require one REAL page (headers + body) through the tunnel.
               "page_ok": None, "page_status": None, "page_bytes": 0,
-              "page_url": None, "page_ms": None, "page_kbps": None}
+              "page_url": None, "page_ms": None, "page_kbps": None,
+              "load_ok": None, "load_reason": None, "load_bytes": 0,
+              "load_ms": None, "load_kbps": None, "load_parallel_ok": None}
     start = time.monotonic()
     _echo_attempts = 2 if retry_once else 1
     result["attempts"] = 1
@@ -417,6 +424,8 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
                     # `http_reached` = something answered at all.
                     _loaded = bool(200 <= st < 400
                                    and (size > 0 or st == 304 or (st == 204 and _canary)))
+                    if page_require_body and size == 0:
+                        _loaded = False
                     result["http_reached"] = True
                     result["page_ok"] = _loaded
                     if _loaded:
@@ -531,6 +540,61 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
                       if v.get("ok") and v.get("latency") is not None]
             result["target_latency"] = min(ok_lat) if ok_lat else None
 
+    async def _load_proof():
+        """Browser-shape proof for finalists: one REAL payload inside a
+        deadline + several parallel small requests. Sequential probes pass on
+        lines where browsers hang (measured 2026-12-24: on MCI tunnel bodies
+        never complete within 20s; on TCI the same node carries 258KB in
+        ~5s, twice on one keep-alive connection). Runs only when the node
+        already proved alive + page, so its few seconds never tax the flood."""
+        nonlocal result
+        med_ok = False
+        med_bytes = 0
+        med_ms = None
+        _t = time.monotonic()
+        try:
+            _st, _bd, _hd = await asyncio.wait_for(
+                _test_via_socks(port, load_probe_url, load_deadline, ua, verify_ssl),
+                timeout=load_deadline + 2)
+            med_bytes = len(_bd or b"")
+            med_ms = round((time.monotonic() - _t) * 1000)
+            med_ok = bool(200 <= _st < 400 and med_bytes >= load_min_bytes
+                          and med_ms <= load_deadline * 1000)
+        except Exception:  # noqa: BLE001
+            med_ms = round((time.monotonic() - _t) * 1000)
+            med_ok = False
+
+        async def _small(u):
+            try:
+                _st, _bd, _hd = await asyncio.wait_for(
+                    _test_via_socks(port, u, min(load_deadline, 8.0), ua, verify_ssl),
+                    timeout=min(load_deadline, 8.0) + 2)
+                return 200 <= _st < 400
+            except Exception:  # noqa: BLE001
+                return False
+
+        _par_urls = ["https://www.gstatic.com/generate_204",
+                     "https://example.com/",
+                     echo_url or "https://www.google.com/generate_204",
+                     "https://www.gstatic.com/generate_204"]
+        _res = await asyncio.gather(*(_small(u) for u in _par_urls))
+        par_ok = sum(1 for x in _res if x)
+        result["load_ms"] = med_ms
+        result["load_bytes"] = med_bytes
+        result["load_parallel_ok"] = par_ok
+        result["load_kbps"] = round(med_bytes / 1024.0
+                                     / max((med_ms or 1) / 1000.0, 0.05), 1)
+        if med_ok and par_ok >= 3:
+            result["load_ok"] = True
+            result["load_reason"] = "ok"
+        elif not med_ok:
+            result["load_ok"] = False
+            result["load_reason"] = ("medium-small" if med_bytes < load_min_bytes
+                                     else "medium-slow")
+        else:
+            result["load_ok"] = False
+            result["load_reason"] = "parallel-low"
+
     tgt_task = asyncio.ensure_future(_targets()) if targets else None
     page_task = asyncio.ensure_future(_page()) if page_urls else None
     try:
@@ -548,6 +612,10 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
             if t is not None and not t.done():
                 t.cancel()
         raise
+
+    # ── load proof: browser-shape check for finalists only ──
+    if load_proof and result.get("alive") and result.get("page_ok"):
+        await _load_proof()
 
     # ── tunnel proof verdict ──
     # Exit IP identical to this machine's own public IP means the traffic never
@@ -642,6 +710,11 @@ async def test_configs_batch(
     page_urls=None,
     shell_target_ok: bool = True,
     retry_once: bool = False,
+    load_proof: bool = False,
+    load_deadline: float = 9.0,
+    load_min_bytes: int = 100000,
+    load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
+    page_require_body: bool = False,
 ) -> list[tuple[dict, dict]]:
     """Test a batch of configs concurrently inside ONE sing-box process.
     Calls `await on_one_done(cfg, res)` as each individual config completes so
@@ -700,6 +773,9 @@ async def test_configs_batch(
                 startup=startup, ua=ua, verify_ssl=verify_ssl,
                 exit_urls=exit_urls, own_ip=own_ip, verify_exit=verify_exit,
                 page_urls=page_urls, retry_once=retry_once,
+                load_proof=load_proof, load_deadline=load_deadline,
+                load_min_bytes=load_min_bytes, load_probe_url=load_probe_url,
+                page_require_body=page_require_body,
             )
             out_pairs.append((c, r))
             if on_one_done:
@@ -719,7 +795,10 @@ async def test_configs_batch(
                 port, echo_url, targets, timeout, target_timeout, ua, verify_ssl,
                 exit_urls=exit_urls, own_ip=own_ip, verify_exit=verify_exit,
                 page_urls=page_urls,
-                shell_target_ok=shell_target_ok, retry_once=retry_once)
+                shell_target_ok=shell_target_ok, retry_once=retry_once,
+                load_proof=load_proof, load_deadline=load_deadline,
+                load_min_bytes=load_min_bytes, load_probe_url=load_probe_url,
+                page_require_body=page_require_body)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -762,7 +841,12 @@ async def test_config(cfg: dict, echo_url: str, target_url,
                       exit_urls=None, own_ip: Optional[str] = None,
                       verify_exit: bool = True, page_urls=None,
                       shell_target_ok: bool = True,
-                      retry_once: bool = False) -> dict:
+                      retry_once: bool = False,
+                      load_proof: bool = False,
+                      load_deadline: float = 9.0,
+                      load_min_bytes: int = 100000,
+                      load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
+                      page_require_body: bool = False) -> dict:
     """Run and test one config via sing-box."""
     targets = _normalize_targets(target_url)
     result = {"alive": False, "exit_ip": None, "latency": None,
@@ -813,7 +897,10 @@ async def test_config(cfg: dict, echo_url: str, target_url,
             port, echo_url, targets, timeout, target_timeout, ua, verify_ssl,
             exit_urls=exit_urls, own_ip=own_ip, verify_exit=verify_exit,
             page_urls=page_urls, shell_target_ok=shell_target_ok,
-            retry_once=retry_once)
+            retry_once=retry_once, load_proof=load_proof,
+            load_deadline=load_deadline, load_min_bytes=load_min_bytes,
+            load_probe_url=load_probe_url,
+            page_require_body=page_require_body)
     finally:
         if proc is not None and proc.returncode is None:
             proc.kill()

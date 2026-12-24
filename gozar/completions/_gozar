@@ -33,6 +33,7 @@ _gozar() {
     '-o[pool/state dir]:dir:_files -/' \
     '-v[verbose]' '-q[quiet]' \
     '--hard[filtered-line preset]' \
+    '--special[weak-line preset]' \
     '--reset[start a fresh pool]' \
     '1:command:->cmds' \
     '*::arg:->args'

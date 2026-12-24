@@ -59,7 +59,7 @@ SELECTOR_TAG = "swap"
 # ────────────────────────── config ──────────────────────────
 def build_swap_config(recs, port: int = 2080, mode: str = "proxy",
                       api_port: int = 0, api_secret: str = "",
-                      default: str = "") -> tuple[dict | None, list[dict], str]:
+                      default: str = "", quic_block: bool = False) -> tuple[dict | None, list[dict], str]:
     """(sing-box config, usable recs, selector default).
 
     The same builder is used by the tests and by the live path, so the shape of
@@ -130,6 +130,11 @@ def build_swap_config(recs, port: int = 2080, mode: str = "proxy",
         },
         "experimental": {"cache_file": {"enabled": True}},
     }
+    if quic_block and mode == "tun":
+        # QUIC (UDP/443) is silently dropped on filtered lines: browsers hang
+        # on the attempt instead of failing fast to TCP. Block it in TUN.
+        cfg["route"]["rules"] = [{"inbound": ["tun-in"], "protocol": "udp",
+                                  "port": 443, "outbound": "block"}]
     if api_port:
         cfg["experimental"]["clash_api"] = api
     return cfg, usable, default
@@ -414,7 +419,8 @@ async def run_swap(data_dir: Path, mode: str = "proxy", port: int = 2080,
                    recs=None, selected: int = 3, max_ms: int = 1500,
                    auto_failover: bool = True, keys: bool = True,
                    probe_every: float = 5.0, fail_streak: int = 2,
-                   source: str = "best", allow_no_target: bool = False):
+                   source: str = "best", allow_no_target: bool = False,
+                   quic_block: bool = False):
     """One tun = N live nodes behind a selector, tunable while it runs.
 
     `recs` may be given (the caller already picked); otherwise the pool is read
@@ -469,7 +475,8 @@ async def run_swap(data_dir: Path, mode: str = "proxy", port: int = 2080,
     api_port = pick_api_port(port)
     api_secret = os.urandom(8).hex()
     sb_cfg, usable, default = build_swap_config(
-        recs, port=port, mode=mode, api_port=api_port, api_secret=api_secret)
+        recs, port=port, mode=mode, api_port=api_port, api_secret=api_secret,
+        quic_block=quic_block)
     if sb_cfg is None or not usable:
         log.error("Could not build a swap config from the stored nodes.")
         return 2

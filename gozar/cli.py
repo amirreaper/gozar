@@ -14,7 +14,7 @@ from pathlib import Path
 from . import core_connect, core_output, core_store as store
 from . import core_test as ct
 from . import doctor
-from .config import load_config, apply_preset, HARD_MODE, resolve_data_dir
+from .config import load_config, apply_preset, HARD_MODE, SPECIAL_MODE, resolve_data_dir
 
 log = logging.getLogger("bot")
 
@@ -65,6 +65,20 @@ def apply_overrides(cfg: dict, args) -> dict:
                     cfg["probe_mode"], cfg["timeout"], cfg["target_timeout"])
         for k, (was, now) in _replaced.items():
             log.warning("  %s: %s -> %s (was in config.json)", k, was, now)
+    if g("special", False):
+        # special = weak/filtered line bundle (measured on MCI): TCP carriers
+        # only, tiny concurrency + pacing so discovery does not burn the line,
+        # body-required page proof, load proof for finalists, throughput
+        # floor, endpoint quarantine, QUIC block in TUN configs. Applied
+        # after --hard (special wins on overlaps); explicit flags still win.
+        cfg = dict(cfg)
+        cfg.update({k: v for k, v in SPECIAL_MODE.items() if k != "profiles"})
+        cfg["preset"] = "special"
+        log.warning("SPECIAL MODE — weak/filtered line preset applied "
+                    "(concurrency=%s, TCP carriers only, load proof on, "
+                    "min throughput=%s KB/s, quarantine=%ss)",
+                    cfg["test_concurrency"], cfg["min_kbps"],
+                    cfg["endpoint_quarantine_sec"])
     if getattr(args, "no_target", False):
         # explicit liveness-only mode: ignore the config's targets entirely
         cfg["targets"] = []
@@ -253,7 +267,8 @@ def _write_outputs(cfg, state, meta):
         best_recs, bak_recs, live_only, degraded = core_live.split_lists(
             state, best_n, bak_n,
             live_fallback=bool(cfg.get("list_fallback")),
-            soften=bool(cfg.get("conn_n")))
+            soften=bool(cfg.get("conn_n")),
+            max_per_subnet=int(cfg.get("max_per_subnet", 0) or 0))
     # The live pool is computed HERE, before anything is asked about it.
     # It used to be computed at the bottom, while the "0 of N passed the
     # targets" warning near the top already dereferenced it: every run whose
@@ -588,8 +603,17 @@ def cmd_run(cfg, n, mode, port, force):
                     target_timeout=test_cfg["target_timeout"],
                     startup=cfg.get("startup_delay", 1.0),
                     verify_ssl=cfg.get("verify_ssl", False),
+                    page_urls=(cfg.get("page_probe_urls") or [])
+                    if cfg.get("load_proof") else None,
+                    load_proof=bool(cfg.get("load_proof", False)),
+                    load_deadline=float(cfg.get("load_deadline_sec", 9) or 9),
+                    load_min_bytes=int(cfg.get("load_min_bytes", 100000) or 100000),
+                    load_probe_url=cfg.get("load_probe_url")
+                    or "https://en.wikipedia.org/wiki/Main_Page",
+                    page_require_body=bool(cfg.get("page_require_body", False)),
                     retry_once=True)
-                ok = r.get("alive") and (not require_target or r.get("target_ok"))
+                ok = r.get("alive") and (not require_target or r.get("target_ok")) \
+                    and r.get("load_ok") is not False
                 if ok and max_acc and (r.get("latency") or 99999) > max_acc:
                     ok = False
                 # real throughput floor, measured on the proof page: a node that
@@ -649,7 +673,8 @@ def cmd_run(cfg, n, mode, port, force):
     core_output.write_records(conn_dir, verified, [], {},
                               {"ts": int(time.time()), "mode": "run"})
     return asyncio.run(core_connect.run_connect(
-        conn_dir, mode=mode, port=port, pin_index=None, source="best", recs=verified))
+        conn_dir, mode=mode, port=port, pin_index=None, source="best", recs=verified,
+        quic_block=bool(cfg.get("quic_block", False))))
 
 
 def cmd_connect(cfg, mode, port, pin, source, pretest=True,
@@ -676,7 +701,8 @@ def cmd_connect(cfg, mode, port, pin, source, pretest=True,
     data, _ = _paths(cfg)
     return asyncio.run(core_connect.run_connect(
         data, mode=mode, port=port, pin_index=pin, source=source,
-        allow_no_target=allow_no_target))
+        allow_no_target=allow_no_target,
+        quic_block=bool(cfg.get("quic_block", False))))
 
 
 def cmd_list(cfg, pin=(), drop=(), recheck=False, fast_n=None, conn_n=None):
@@ -1497,6 +1523,14 @@ def cmd_verify(cfg, port=None, source="best", count=10, targets=None):
         target_timeout=cfg.get("target_timeout", 12),
         startup=cfg.get("startup_delay", 0.8), ua=ua, verify_ssl=verify_ssl,
         exit_urls=exit_urls, own_ip=own_ip, verify_exit=True,
+        page_urls=(cfg.get("page_probe_urls") or [])
+        if cfg.get("load_proof") else None,
+        load_proof=bool(cfg.get("load_proof", False)),
+        load_deadline=float(cfg.get("load_deadline_sec", 9) or 9),
+        load_min_bytes=int(cfg.get("load_min_bytes", 100000) or 100000),
+        load_probe_url=cfg.get("load_probe_url")
+        or "https://en.wikipedia.org/wiki/Main_Page",
+        page_require_body=bool(cfg.get("page_require_body", False)),
         retry_once=True))
 
     by_ident = {}
@@ -1911,6 +1945,7 @@ def help_text(parser, color: bool | None = None) -> str:
         "    -c, --config P    config file path       -v           verbose logging",
         "    -o, --data-dir D  override the pool dir  -q           warnings and results only",
         "    --hard            filtered/throttled line preset (any explicit flag still wins)",
+        "    --special         weak-line preset: TCP only, gentle probing, load proof, quarantine", 
         "",
         "  " + acc("three questions, three commands"),
         _diagnostics_block(),
@@ -2072,6 +2107,12 @@ def build_parser():
                         "pre-filter, smaller batches, longer timeouts, keeps going past "
                         "dead spells, wider 'keep' ceiling. Any explicit flag or "
                         "config value still overrides it.")
+    p.add_argument("--special", action="store_true",
+                   help="weak/filtered line preset: TCP carriers only, tiny "
+                        "concurrency + pacing (discovery must not burn the line), "
+                        "body-required page proof, load proof for finalists, "
+                        "throughput floor, endpoint quarantine, QUIC block in TUN. "
+                        "Any explicit flag still overrides it.")
     sub = p.add_subparsers(dest="cmd", metavar="<command>", required=False)
 
 
@@ -2428,6 +2469,9 @@ def main(argv=None):
     _hard = "--hard" in _argv
     if _hard:
         _argv = [a for a in _argv if a != "--hard"]
+    _special = "--special" in _argv
+    if _special:
+        _argv = [a for a in _argv if a != "--special"]
     # --reset is a pool-level intent, not a per-command flag: accept it before
     # the subcommand too, so `gozar --reset discover` and `gozar discover --reset`
     # mean the same thing (one was silently rejected).
@@ -2437,6 +2481,7 @@ def main(argv=None):
     args = build_parser().parse_args(_argv)
     args.quiet = _quiet or getattr(args, "quiet", False)
     args.hard = _hard or getattr(args, "hard", False)
+    args.special = _special or getattr(args, "special", False)
     args.reset = _reset or getattr(args, "reset", False)
     if getattr(args, "version", False):
         from . import APP_NAME, __version__
@@ -2498,6 +2543,7 @@ def main(argv=None):
         return asyncio.run(core_swap.run_swap(
             data, mode=mode, port=port,
             selected=standby, max_ms=int(ceiling),
+            quic_block=bool(cfg.get("quic_block", False)),
             auto_failover=not getattr(args, "swap_no_failover", False),
             keys=not getattr(args, "swap_no_keys", False),
             probe_every=float(getattr(args, "swap_probe_every", None) or 5.0),

@@ -45,7 +45,8 @@ def _persist_all(cfg: dict | None, state: dict, state_path: Path) -> None:
 
 
 def load_nodes(state: dict, require_target: bool = False,
-               include_dead: bool = True) -> list[tuple[str, dict]]:
+               include_dead: bool = True,
+               current_line: str | None = None) -> list[tuple[str, dict]]:
     """Return [(ident, rec), ...] sorted: golden first (pinned, newest pin
     first), then fast / backup / general / rest / dead by score.
 
@@ -76,7 +77,15 @@ def load_nodes(state: dict, require_target: bool = False,
         else:
             group_c.append(item)
     group_g.sort(key=lambda it: it[1].get("golden_ts", 0), reverse=True)
-    keyf = lambda it: it[1].get("score", 0)
+
+    def keyf(it):
+        r = it[1]
+        # Proven on THIS line first (same public IP), then score: a node can
+        # be solid on ADSL and blackholed on mobile CGNAT in the same hour.
+        proven = 1 if (current_line
+                       and r.get("last_line_ip") == current_line) else 0
+        return (proven, r.get("score", 0) or 0)
+
     for g in (group_a, group_b, group_gen, group_c, group_d):
         g.sort(key=keyf, reverse=True)
     out = group_g + group_a + group_b + group_gen + group_c
@@ -242,10 +251,14 @@ def _node_matches(r: dict, flt) -> bool:
         return False           # dead nodes only ever appear under the dead filter
     from .core_store import target_now
     if flt is None:
-        # default view = the nodes that passed the targets in their LAST check
-        # (golden pins always stay visible on top, whatever their state)
-        return bool(r.get("golden")) or (r.get("tier") in ("fast", "backup")
-                                         and target_now(r))
+        # default view = every node that passed the targets in its LAST check,
+        # whatever its tier (the old fast/backup-only view hid target-ok
+        # general/slow nodes: a run reporting 25 target-ok showed 3 here).
+        # A load-proof failure still hides it: the node answered a sequential
+        # probe but cannot carry a browser on this line. Golden pins always
+        # stay visible on top, whatever their state.
+        return bool(r.get("golden")) or (target_now(r)
+                                         and r.get("load_ok_now") is not False)
     if flt == "all":
         return (r.get("tier") in USABLE_TIERS or r.get("tier") == "slow"
                 or bool(r.get("golden")))
@@ -562,7 +575,12 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
     # Load every non-dead node (golden/ fast/ backup/ gen) — the VIEW decides
     # what is on screen: by default only the target-ok pool, 'gen' key shows the
     # alive-but-no-target pool, so nothing is hidden from the user.
-    nodes = load_nodes(state, require_target=False)
+    _cur_line = None
+    try:
+        _cur_line, _ = asyncio.run(_own_ip_for_verify(cfg))
+    except Exception:  # noqa: BLE001
+        _cur_line = None
+    nodes = load_nodes(state, require_target=False, current_line=_cur_line)
     if not nodes:
         log.error("No nodes in state. Run discover first.")
         return 2
@@ -620,6 +638,12 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
                 own_ip=own_ip,
                 verify_exit=verify_cfg.get("verify_exit_ip", True),
                 page_urls=verify_cfg["_page_urls"],
+                load_proof=True,
+                load_deadline=float(cfg.get("load_deadline_sec", 9) or 9),
+                load_min_bytes=int(cfg.get("load_min_bytes", 100000) or 100000),
+                load_probe_url=cfg.get("load_probe_url")
+                or "https://en.wikipedia.org/wiki/Main_Page",
+                page_require_body=bool(cfg.get("page_require_body", False)),
                 retry_once=True,
             )) if _parsed else None
             if res is not None and _parsed:
@@ -651,6 +675,14 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
                       "demotes it." if (state.get(ident) or {}).get("suspect")
                       else "")
             return 3
+        if res is not None and res.get("load_ok") is False:
+            log.error("REFUSED: %s:%s answered the handshake but FAILED the load "
+                      "proof (%s, %sB in %sms) — it cannot carry a real page on "
+                      "this line. Nothing was connected; the verdict is saved.",
+                      rec.get("server"), rec.get("server_port"),
+                      res.get("load_reason") or "load",
+                      res.get("load_bytes") or 0, res.get("load_ms"))
+            return 3
         if res is not None:
             log.info("live test OK: latency=%sms target=%s exit=%s%s",
                      res.get("latency"),
@@ -661,7 +693,8 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
     log.info("Connecting to %s:%s (%s, %s)...", rec.get("server"),
              rec.get("server_port"), rec.get("type"), _lat(rec))
     return asyncio.run(core_connect.run_connect(
-        data, mode=mode, port=port, pin_index=0, source="best", recs=[rec]))
+        data, mode=mode, port=port, pin_index=0, source="best", recs=[rec],
+        quic_block=bool(cfg.get("quic_block", False))))
 
 
 def cmd_drop(cfg, short_id: str) -> int:

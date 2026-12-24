@@ -103,6 +103,26 @@ def target_now(rec: dict) -> bool:
     return target_ok_count(rec) >= 1
 
 
+def load_now(rec: dict) -> bool | None:
+    """Did the load proof pass in the node's MOST RECENT check?
+    None = the proof did not run (unknown, not failed) — selection treats
+    it as neutral, exactly like a liveness-only target verdict."""
+    return rec.get("load_ok_now")
+
+
+def quarantined_on(rec: dict, line_ip: str | None, now: int | None = None,
+                   window_sec: int = 0) -> bool:
+    """True when this record hard-failed on THIS line inside the quarantine
+    window (the silent-blackhole pattern): re-testing it there only spends
+    the line's patience. `fail_lines` maps line IP -> last hard-fail ts."""
+    if not line_ip or not window_sec:
+        return False
+    ts = (rec.get("fail_lines") or {}).get(line_ip)
+    if not ts:
+        return False
+    return (int(time.time()) if now is None else now) - ts < window_sec
+
+
 #: consecutive failures before a proven node is demoted to `dead`
 #: (config `fail_demote_after` overrides; 1 = the pre-2026-11-14 behaviour).
 FAIL_DEMOTE_AFTER = 2
@@ -140,6 +160,12 @@ def _apply_fail(rec: dict, reason: str, leak: bool = False,
         rec["last_fail_line"] = line_ip
         if line_loc:
             rec["last_fail_line_loc"] = line_loc
+        # per-line failure memory (mirror of ok_lines): the quarantine uses
+        # this to stop re-burning endpoints this line already blackholed.
+        _fl = dict(rec.get("fail_lines") or {})
+        _fl[line_ip] = now
+        rec["fail_lines"] = dict(
+            sorted(_fl.items(), key=lambda kv: -kv[1])[:8])
     if leak:
         rec["leak"] = True
         rec["leak_seen"] = now
@@ -263,11 +289,23 @@ def upsert(state: dict, cfg: dict, result: dict, fast_thr: float,
         # different statement from "failed the target".
         rec["target_ok_now"] = (None if result.get("target_ok") is None
                                 else bool(result.get("target_ok")))
+        # load-proof freshness, same contract as target_ok_now
+        rec["load_ok_now"] = result.get("load_ok")
+        if result.get("load_ok") is not None:
+            rec["load_reason"] = result.get("load_reason")
+            rec["load_bytes"] = result.get("load_bytes") or 0
+            rec["load_ms"] = result.get("load_ms")
+            rec["load_kbps"] = result.get("load_kbps")
+            rec["load_parallel_ok"] = result.get("load_parallel_ok")
         rec["tier"] = tier_for(
             result.get("latency"), fast_thr, backup_max,
             target_ok=result.get("target_ok"),
             total_target_ok=rec["target_ok"],
         )
+        # The tunnel answers but cannot carry a browser on this line
+        # (measured on MCI): alive in the general pool, never best/bak.
+        if result.get("load_ok") is False and rec.get("tier") in ("fast", "backup"):
+            rec["tier"] = "general"
         if was_dead:
             rec["revived_ts"] = now
         if prev_tier and prev_tier != "dead" and prev_tier != rec["tier"]:

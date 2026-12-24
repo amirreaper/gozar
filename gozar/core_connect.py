@@ -32,7 +32,8 @@ async def _prepare_nodes(recs, data_dir):
 
 async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
                       pin_index: int | None = None, source: str = "best",
-                      recs=None, allow_no_target: bool = False):
+                      recs=None, allow_no_target: bool = False,
+                      quic_block: bool = False):
     if recs is None:
         state_path = data_dir / "state.json"
         state = store.load(state_path)
@@ -93,11 +94,15 @@ async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
                 ],
                 "route": {"final": "proxy", "auto_detect_interface": True},
             }
+            if quic_block and mode == "tun":
+                sb_cfg["route"]["rules"] = [{"inbound": ["tun-in"],
+                                              "protocol": "udp", "port": 443,
+                                              "outbound": "block"}]
             label = f"{cfg['type']} {chosen['server']}:{chosen['server_port']} " \
                     f"({chosen.get('latency')}ms) — {(chosen.get('tag') or '')[:40]}"
         else:
             sb_cfg = out.build_singbox_config(recs, mixed_port=port if mode != "tun" else None,
-                                              tun=(mode == "tun"))
+                                              tun=(mode == "tun"), quic_block=quic_block)
             label = f"Auto group with {len(recs)} nodes (urltest)"
 
         if sb_cfg is None:

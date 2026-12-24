@@ -116,7 +116,8 @@ def live_recs(state: dict, n: int = 200, exclude=None,
 
 
 def split_lists(state: dict, n_best: int, n_bak: int, exclude=None,
-                live_fallback: bool = False, soften: bool = False):
+                live_fallback: bool = False, soften: bool = False,
+                max_per_subnet: int = 0):
     """(best, bak, live_only) under the rule the user asked for by name:
 
         a node that misses a target does NOT belong in the list, but it must
@@ -135,11 +136,36 @@ def split_lists(state: dict, n_best: int, n_bak: int, exclude=None,
     """
     live = live_recs(state, n=0, exclude=exclude)
     # slow-but-target-OK is NOT list material (ceiling honoured) and NOT
-    # invisible either: it joins `rest`, i.e. the gen/live pool.
-    ok = [r for r in live if store.target_now(r) and r.get("tier") != "slow"]
-    rest = [r for r in live if not store.target_now(r) or r.get("tier") == "slow"]
-    best = ok[:n_best]
-    bak = ok[n_best:n_best + n_best + n_bak]
+    # invisible either: it joins `rest`, i.e. the gen/live pool. A node whose
+    # load proof FAILED is in the same boat: it answered (targets passed on a
+    # sequential probe) but cannot carry a browser on this line — gen
+    # material with the reason recorded, never best/bak.
+    ok = [r for r in live if store.target_now(r) and r.get("tier") != "slow"
+          and r.get("load_ok_now") is not False]
+    _ok_ids = {id(r) for r in ok}
+    rest = [r for r in live if id(r) not in _ok_ids]
+    if max_per_subnet and max_per_subnet > 0:
+        # One hosting cluster must not fill best with copies of itself
+        # (measured: three "different" ss nodes were one /24). Overflow
+        # stays in the ok pool for bak, in the same order.
+        def _bucket(rec):
+            srv = str(rec.get("server", ""))
+            parts = srv.split(".")
+            if len(parts) == 4 and parts[0].isdigit():
+                return ".".join(parts[:3])
+            return srv
+        best, _remain, _counts = [], [], {}
+        for r in ok:
+            bk = _bucket(r)
+            if len(best) < n_best and _counts.get(bk, 0) < max_per_subnet:
+                best.append(r)
+                _counts[bk] = _counts.get(bk, 0) + 1
+            else:
+                _remain.append(r)
+        bak = _remain[:n_bak]
+    else:
+        best = ok[:n_best]
+        bak = ok[n_best:n_best + n_best + n_bak]
     if soften:
         # `-nt` was asked for: the user said how many CONNECTED nodes they need.
         # A node that connected but missed the target still belongs in the list
@@ -177,8 +203,10 @@ def mix(state: dict, n: int, exclude=None):
     # n=0 -> the whole live pool: capping here would starve bak of exactly the
     # nodes best did not take (a 9-node pool with n=4 used to give bak=0).
     live = live_recs(state, n=0, exclude=exclude)
-    ok = [r for r in live if store.target_now(r) and r.get("tier") != "slow"]
-    rest = [r for r in live if not store.target_now(r) or r.get("tier") == "slow"]
+    ok = [r for r in live if store.target_now(r) and r.get("tier") != "slow"
+          and r.get("load_ok_now") is not False]
+    _ok_ids = {id(r) for r in ok}
+    rest = [r for r in live if id(r) not in _ok_ids]
     ordered = ok + rest
     best = ordered[:n]
     bak = ordered[n:]
