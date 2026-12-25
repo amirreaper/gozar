@@ -358,7 +358,9 @@ CONFIG_GROUPS = {
 }
 
 CONFIG_NOTES = {
-    "targets": "what a node must open to count as good; empty = liveness only",
+    "targets": "what a node must reach to count as good; a host-refusal "
+                 "answered over the tunnel (403/429/503) counts as reached; "
+                 "empty = liveness only",
     "echo_url": "the cheap canary every test starts with (204, no body)",
     "page_probe_urls": "one REAL page must open, or the node is not 'alive'",
     "protocols": "which schemes are parsed and tested at all",

@@ -270,11 +270,22 @@ def _write_outputs(cfg, state, meta):
                     "live pool because list_fallback is on. Treat them as "
                     "unproven.")
     elif not best_recs and not bak_recs and gen_recs:
-        log.warning("0 of %d alive nodes passed the targets, so best/bak are "
+        _tally: dict[str, int] = {}
+        for _r in gen_recs:
+            for _u, _v in (_r.get("targets_now") or {}).items():
+                if isinstance(_v, dict) and not _v.get("ok"):
+                    _host = _u.split("/")[2] if "://" in _u else _u
+                    _why = _v.get("security") or (
+                        f"http_{_v.get('status')}" if _v.get("status") else "error/timeout")
+                    _tally[f"{_host} ({_why})"] = _tally.get(f"{_host} ({_why})", 0) + 1
+        _top = "; ".join(f"{k} x{n}" for k, n in
+                         sorted(_tally.items(), key=lambda kv: -kv[1])[:3])
+        log.warning("0 of %d alive nodes passed every target, so best/bak are "
                     "EMPTY by design: the alive pool is in %s/gen.txt "
-                    "(connect with `--from gen`). Check whether the target is "
-                    "blocked on your line: `gozar doctor`, or `gozar config --doctor`.",
-                    len(gen_recs), data)
+                    "(connect with `--from gen`). Top target failures: %s. "
+                    "Check whether the target itself is blocked on your line: "
+                    "`gozar doctor`, or `gozar config --doctor`.",
+                    len(gen_recs), data, _top or "no per-target detail recorded")
     elif not best_recs and not bak_recs:
         log.warning("No node survived this run: 0 passed a target and 0 are "
                     "usable alive nodes. Nothing was written over your previous "

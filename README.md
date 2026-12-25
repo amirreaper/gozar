@@ -328,7 +328,11 @@ like it knows that:
   suspect, dead) that is exactly what `pick` shows. Pick's default view shows
   every target-ok node (any tier); load-proof failures
   (only recorded when the `load_proof` knob is on) are hidden there and
-  explained in gen instead.
+  explained in gen instead. A target that *refuses* the probe (403/429/503
+  answered over the tunnel — e.g. Wikimedia refusing cloud exits for our
+  probe fingerprint while a browser gets 200) counts as reached: the
+  tunnel carried the request. The run summary names the top failing
+  target instead of a bare "0 target-ok".
 * **Which line proved a node is remembered** (`ok_lines`, `last_fail_line`):
   "solid on ADSL, unreachable from this SIM right now" is a state the UI can
   express instead of a mystery. Baseline and own-IP probes also race in

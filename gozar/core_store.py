@@ -289,6 +289,16 @@ def upsert(state: dict, cfg: dict, result: dict, fast_thr: float,
         # different statement from "failed the target".
         rec["target_ok_now"] = (None if result.get("target_ok") is None
                                 else bool(result.get("target_ok")))
+        # per-target verdicts, fresh like target_ok_now. Without this the UI
+        # could only say "0 target-ok" — nobody could tell a dead node from
+        # a refused exit or a timed-out body (round 10 field report: 96
+        # nodes in gen, display said none passed, manually they all did).
+        _tg = result.get("targets") or {}
+        if _tg:
+            rec["targets_now"] = {
+                u: {"ok": bool(v.get("ok")), "status": v.get("status"),
+                    "security": v.get("security"), "ms": v.get("latency")}
+                for u, v in _tg.items() if isinstance(v, dict)}
         # load-proof freshness, same contract as target_ok_now
         rec["load_ok_now"] = result.get("load_ok")
         if result.get("load_ok") is not None:

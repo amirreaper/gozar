@@ -1489,7 +1489,7 @@ def t_target_detection() -> None:
     # the exact bug I wrote and caught: ok=True assigned before it is recomputed
     seg = runner[runner.index("rec[\"shell\"] = sec =="):]
     check("the shell override happens AFTER the plain ok is computed",
-          seg.index("rec[\"ok\"] = bool(rec[\"reached\"]") < seg.index("rec[\"shell_expected\"] = True"))
+          seg.index("rec[\"ok\"] = _target_verdict_ok(") < seg.index("rec[\"shell_expected\"] = True"))
     import gozar.config as C
     check("shell_target_ok is a documented config key",
           "shell_target_ok" in C.DEFAULTS)
@@ -1610,6 +1610,7 @@ def main() -> int:
     t_swap_mode_keeps_one_port()
     t_line_change_resilience()
     t_special_gone_and_placement()
+    t_target_verdicts()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2238,6 +2239,60 @@ def t_special_gone_and_placement():
               f"got {len(_ids)} of {len(st5)}")
     check("target-OK overflow past best+bak lands in gen",
           len(_b) + len(_bk) + len(_lo3) == len(st5))
+
+
+def t_target_verdicts():
+    """Round 10 (user field report + slow-carrier simulation): '96 nodes in
+    gen, display says 0 target-ok, manually they pass'. Locked causes:
+      * target bodies were read in FULL inside target_timeout — a 266KB
+        Wikipedia body ate 8-12s through a slow carrier and flipped good
+        nodes on timeout;
+      * Wikimedia refused cloud exits (403) for our probe fingerprint
+        while curl/browser from the same exit got 200 — one refusal
+        failed ALL targets (target_ok is all-of) and dumped the node in
+        gen even though gstatic+telegram passed;
+      * which target failed was recorded nowhere, so the run could only
+        say "0 target-ok" with no reason."""
+    from gozar.core_runner import _target_verdict_ok, TARGET_READ_CAP
+    from gozar import core_store as store
+    check("target read cap keeps shell detection possible (wall ~93KB)",
+          TARGET_READ_CAP >= 100 * 1024)
+    check("served target is ok", _target_verdict_ok(200, "ok", True, False))
+    check("canary 204 is ok", _target_verdict_ok(204, "http_204", True, True))
+    check("host refusal 403 counts as reached-ok",
+          _target_verdict_ok(403, "blocked", True, False))
+    check("cf-block refusal counts as reached-ok",
+          _target_verdict_ok(403, "cf_block", True, False))
+    check("throttle 429 counts as reached-ok",
+          _target_verdict_ok(429, "http_429", True, False))
+    check("throttle 503 counts as reached-ok",
+          _target_verdict_ok(503, "http_503", True, False))
+    check("unexpected JS shell is NOT ok",
+          not _target_verdict_ok(200, "js_shell", True, False))
+    check("cf challenge stays NOT ok (strict)",
+          not _target_verdict_ok(429, "cf_challenge", True, False))
+    check("plain 404 is NOT ok", not _target_verdict_ok(404, "http_404", True, False))
+    check("timeout/error is NOT ok",
+          not _target_verdict_ok(None, "error", False, False))
+    check("non-canary 204 without served body is NOT ok",
+          not _target_verdict_ok(204, "http_204", True, False))
+    st: dict = {}
+    r = ok_result(latency=300)
+    r["targets"] = {
+        "https://en.wikipedia.org/wiki/Main_Page":
+            {"ok": False, "status": 403, "security": "blocked", "latency": 900},
+        "https://api.telegram.org/":
+            {"ok": True, "status": 200, "security": "ok", "latency": 700}}
+    store.upsert(st, node("vless", "10.60.0.1"), r, 1200, 4000)
+    rec = next(iter(st.values()))
+    tn = rec.get("targets_now") or {}
+    check("per-target verdicts are stored fresh",
+          tn.get("https://en.wikipedia.org/wiki/Main_Page", {}).get("security") == "blocked"
+          and tn.get("https://api.telegram.org/", {}).get("ok") is True)
+    src = (ROOT / "gozar" / "core_runner.py").read_text()
+    check("target fetches use the capped read", "max_body=TARGET_READ_CAP" in src)
+    check("capped read streams instead of resp.read()",
+          "resp.content.read(65536)" in src)
 
 
 def t_line_change_resilience():

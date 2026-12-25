@@ -224,7 +224,8 @@ async def target_is_shell(url: str, ua: str, verify_ssl: bool) -> bool:
 
 
 async def _test_via_socks(local_port: int, url: str, timeout: float,
-                          ua: str, verify_ssl: bool) -> tuple[int, bytes, dict]:
+                          ua: str, verify_ssl: bool,
+                          max_body: int | None = None) -> tuple[int, bytes, dict]:
     import aiohttp
     from .checker import browser_headers
     eff_ua = DEFAULT_UA if (not ua or ua == "Mozilla/5.0") else ua
@@ -244,7 +245,22 @@ async def _test_via_socks(local_port: int, url: str, timeout: float,
         async with aiohttp.ClientSession(connector=connector, timeout=timeout_obj,
                                          headers=headers) as s:
             async with s.get(url, proxy=proxy_url, allow_redirects=True) as resp:
-                body = await resp.read()
+                if max_body:
+                    # capped read: stop after max_body bytes instead of
+                    # waiting for the WHOLE body inside the total timeout
+                    # (a browser needs headers + first bytes; see
+                    # TARGET_READ_CAP). Abandoning the stream early is fine:
+                    # the verdict never needed the tail.
+                    _chunks, _total = [], 0
+                    while _total < max_body:
+                        _chunk = await resp.content.read(65536)
+                        if not _chunk:
+                            break
+                        _chunks.append(_chunk)
+                        _total += len(_chunk)
+                    body = b"".join(_chunks)[:max_body]
+                else:
+                    body = await resp.read()
                 return resp.status, body, dict(resp.headers)
     finally:
         await connector.close()
@@ -256,6 +272,35 @@ def _normalize_targets(target_url) -> list[str]:
     if isinstance(target_url, str):
         return [target_url] if target_url.strip() else []
     return [u for u in target_url if u and str(u).strip()]
+
+
+# How much of a target body the verdict needs. The OLD probe read the FULL
+# body inside target_timeout: through a slow/filtered path (measured via
+# three slow carrier nodes chained in front of the candidates, round 10) a
+# 266KB Wikipedia body alone ate 8-12s and flipped good nodes to
+# target-fail on timeout, while a browser renders from the first bytes.
+# 128KB keeps shell classification honest (Google's JS wall is ~93KB).
+TARGET_READ_CAP = 128 * 1024
+
+
+def _target_verdict_ok(status, sec, reached, canary) -> bool:
+    """One target's verdict.
+
+    ok = the target REALLY answered over the tunnel with a usable response:
+    a served page (2xx/3xx, sec "ok"), a canary 204, or a HOST REFUSAL
+    (403/429/503 with a real server answer). A refusal is not a tunnel
+    failure: measured round 10, Wikimedia Varnish 403s cloud exits for our
+    probe's TLS fingerprint while curl/a real browser from the SAME exit
+    gets 200 — counting that as node failure failed every target at once
+    and dumped browsing-fine nodes in gen ("0 target-ok" while they pass
+    manually). Timeouts/errors and unexpected JS shells still fail.
+    """
+    if canary and status == 204:
+        return True
+    if reached and sec == "ok":
+        return True
+    return bool(reached and status in (403, 429, 503)
+                and sec in ("blocked", "cf_block", "http_429", "http_503"))
 
 
 async def _probe_exit_ip(port: int, exit_urls, timeout: float, ua: str,
@@ -454,7 +499,7 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
                     try:
                         status, body, resp_headers = await asyncio.wait_for(
                             _test_via_socks(port, turl, target_timeout, ua,
-                                            verify_ssl),
+                                            verify_ssl, max_body=TARGET_READ_CAP),
                             timeout=target_timeout + 2)
                         _fetch_err = None
                         t0 = _ta
@@ -503,8 +548,8 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
                 # IMPORTANT: this must be decided AFTER the plain `ok` line.
                 # Writing `rec["ok"] = True` before it was overwritten by the
                 # next statement is how a fix silently does nothing.
-                rec["ok"] = bool(rec["reached"] and sec == "ok") or bool(
-                    _canary_t and status == 204)
+                rec["ok"] = _target_verdict_ok(status, sec, rec["reached"], _canary_t)
+                rec["refused"] = bool(rec["ok"] and sec != "ok")
                 if (rec["shell"] and 200 <= (status or 0) < 300
                         and shell_target_ok
                         and await target_is_shell(turl, ua, verify_ssl)):
