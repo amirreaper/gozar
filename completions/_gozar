@@ -63,7 +63,9 @@ _gozar() {
             '--max-per-proto[Max initial samples per protocol (0 = unlimited)]' \
             '--max-per-subnet[Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)]' \
             '--min-speed[Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max.]' \
+            '--no-calm-retest[skip the end-of-run sequential retest of connected-but-no-target nodes]' \
             '--no-exit-proof[disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)]' \
+            '--no-mode2[skip node-in-node (۲ حالته): testing candidates through the best proven node as a carrier]' \
             '--no-probe[alias for probe off]' \
             '--no-target[liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t  .]' \
             '--no-verify-ssl[Disable TLS verification]' \

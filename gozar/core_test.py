@@ -272,6 +272,32 @@ def _drop_quarantined(cfgs, state, own_ip, window_sec):
 UDP_PROTO_NAMES = {"hysteria2", "tuic", "wireguard"}
 
 
+def transport_class(c: dict) -> str:
+    """How the candidate's first hop LOOKS on the wire (round 12 diagnosis).
+
+    reality — REALITY-wrapped (TLS-shaped, strongest survivor class)
+    tls     — TLS/TCP (trojan, TLS vless/vmess: looks like HTTPS)
+    quic    — UDP transports carrying their own crypto (hysteria2/tuic/...)
+    ws-plain— WebSocket/gRPC without TLS (handshake is visible as WS)
+    plain   — everything else, notably plain shadowsocks on odd ports,
+              the class a DPI filter fingerprints in one packet
+
+    Used for candidate ordering and for naming what survived in the logs.
+    """
+    t = c.get("type")
+    tls = c.get("tls") or {}
+    if tls.get("reality"):
+        return "reality"
+    if tls.get("enabled") or t == "trojan":
+        return "tls"
+    if t in UDP_PROTO_NAMES:
+        return "quic"
+    tr = c.get("transport") or {}
+    if tr.get("type") in ("ws", "grpc", "httpupgrade", "splithttp", "xhttp"):
+        return "ws-plain"
+    return "plain"
+
+
 def node_quality(c: dict, open_sni: set | None = None) -> float:
     """A cheap prior score used only to decide WHICH candidates get tested first.
 
@@ -345,6 +371,13 @@ def _sort_and_interleave(cfgs: list[dict], protocols: list[str],
     for p in by_proto:
         if p not in order:
             order.append(p)
+    # Round 12 (measured on a filtered mobile line): the only fast
+    # target-OK nodes were TLS-shaped on :443, while the interleave spent
+    # its early rounds on plain shadowsocks. Protocols CARRYING high-quality
+    # (REALITY/TLS) candidates go first in the round-robin — stable, so
+    # config order still breaks ties.
+    order.sort(key=lambda p: -max((node_quality(c, open_sni)
+                                   for c in by_proto[p]), default=0.0))
     out: list[dict] = []
     idx = 0
     while True:
@@ -663,7 +696,8 @@ async def prepare_exit_proof(cfg: dict) -> None:
 async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                     stop_event: asyncio.Event | None = None, start_fast: int = 0,
                     on_result=None, goal_reached=None, goal_reason=None,
-                    retry_failed_once: bool = False):
+                    retry_failed_once: bool = False,
+                    detour_port=None, detour_tag: str = "gozar-detour"):
     """Test configs with sing-box, batching many nodes per process.
     Calls `on_result(cfg, res)` immediately as each individual node completes so
     state & outputs are persisted incrementally in real time.
@@ -832,6 +866,8 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                                 "https://en.wikipedia.org/wiki/Main_Page"),
                             page_require_body=cfg_set.get(
                                 "_page_require_body", False),
+                            detour_port=detour_port,
+                            detour_tag=detour_tag,
                         )
                     except asyncio.CancelledError:
                         raise
@@ -865,6 +901,8 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                                 "https://en.wikipedia.org/wiki/Main_Page"),
                             page_require_body=cfg_set.get(
                                 "_page_require_body", False),
+                            detour_port=detour_port,
+                            detour_tag=detour_tag,
                         )
                     except asyncio.CancelledError:
                         raise
@@ -963,6 +1001,38 @@ def ui_progress(tag, best_n, echo_every=12.0):
                          "fast=%d/%d | +%ds",
                          tag, d, t, a, tok, bf, cf, best_n, int(now - t0))
     return cb
+
+
+async def calm_retest(cfgs, cfg_set, on_result=None, stop_event=None,
+                      label="calm retest"):
+    """Re-test a SMALL set sequentially (concurrency 2, one node per process).
+
+    Round-12 truth-finding: under the normal 24-way burst a filtered line
+    throttles and even good nodes time out on the heavy targets, so the run
+    cannot tell "bad node" from "bad moment". One-at-a-time retests separate
+    the two: whatever flips to target-OK here was a burst victim; whatever
+    still fails sequentially is the truth about the node/line/target path.
+
+    The shared cfg is narrowed for the duration and ALWAYS restored.
+    """
+    if not cfgs:
+        return [], 0
+    saved = {k: cfg_set.get(k)
+             for k in ("test_concurrency", "batch_size", "_load_proof")}
+    cfg_set["test_concurrency"] = 2
+    cfg_set["batch_size"] = 1
+    cfg_set["_load_proof"] = False
+    try:
+        log.info("%s: %d candidate(s) one at a time (concurrency=2)...",
+                 label, len(cfgs))
+        return await test_cfgs(cfgs, cfg_set, on_result=on_result,
+                               stop_event=stop_event, retry_failed_once=True)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                cfg_set.pop(k, None)
+            else:
+                cfg_set[k] = v
 
 
 def _update_state(state, results, fast_thr, backup_max, latency_basis="echo",
@@ -1186,7 +1256,7 @@ async def discover(cfg, state, state_path: Path):
         _ck = store.ident(_c)
         known_key.setdefault(_ck, _k)
         if (r.get("successes", 0) > 0 and _c["type"] in cfg["protocols"]
-                and _ck not in _known_seen):
+                and _ck not in _known_seen and not r.get("mode2")):
             _known_seen.add(_ck)
             known.append(_c)
 
@@ -1290,6 +1360,14 @@ async def discover(cfg, state, state_path: Path):
                       cfg.get("latency_basis", "echo"),
                       key_of=lambda _cc: known_key.get(store.ident(_cc)),
                       fail_threshold=cfg.get("fail_demote_after"))
+        # A DIRECT pass clears any second-mode flag: proven directly now,
+        # the node no longer needs its carrier (mode2 records enter this
+        # path only if some direct phase ever re-tests them).
+        if r.get("alive"):
+            _rec_now = state.get(_ukey)
+            if _rec_now is not None and _rec_now.get("mode2"):
+                _rec_now.pop("mode2", None)
+                _rec_now.pop("via", None)
         total_tested += 1
         total_alive += int(_new_alive)
         total_target_ok += int(_new_tok)
@@ -1517,6 +1595,186 @@ async def discover(cfg, state, state_path: Path):
              _counts.get("dead", 0), total_alive, total_target_ok)
     run_rows.sort(key=lambda r: (not r.get("target_ok"),
                                  r.get("latency") or 99999))
+    # ── round 12a: calm retest (truth-finding) ──────────────────────────
+    # Connected-but-no-target nodes get one sequential, unloaded retest.
+    # Flips = burst victims (the node was fine; the moment was not).
+    # No flips on a decent sample = the target path/line is sick RIGHT NOW,
+    # which is a statement about this run's targets, not about the nodes.
+    if (cfg.get("calm_retest", True) and cfg.get("targets")
+            and not stop_event.is_set()):
+        _calm_recs = [r for r in state.values()
+                      if r.get("alive_now") and not store.target_now(r)
+                      and r.get("raw") and not r.get("mode2")]
+        _calm_recs.sort(key=lambda r: (r.get("latency") or 1e9))
+        _calm_recs = _calm_recs[:max(1, int(cfg.get("calm_max", 60) or 60))]
+        _calm_cfgs = []
+        for _r in _calm_recs:
+            _c = parser.parse(_r["raw"])
+            if _c:
+                _c["_probe_ms"] = _r.get("probe_ms")
+                _calm_cfgs.append(_c)
+        if _calm_cfgs:
+            _cres, _cnf = await calm_retest(_calm_cfgs, cfg,
+                                            on_result=_on_live_result,
+                                            stop_event=stop_event)
+            _flipped = sum(1 for _c2, _r2 in _cres
+                           if _r2.get("alive") and _r2.get("target_ok"))
+            tier_stats["calm_retest"] = {"tested": len(_cres),
+                                         "flipped_target_ok": _flipped}
+            log.info("Calm retest verdict: %d/%d connected-but-no-target "
+                     "node(s) pass every target sequentially.",
+                     _flipped, len(_cres))
+            if _flipped == 0 and len(_cres) >= 5:
+                log.warning("Calm retest verdict: targets stay unreachable "
+                            "even one-at-a-time — the TARGET PATH on this "
+                            "line is the bottleneck right now, not the "
+                            "nodes. Re-running later (or `check`) is the "
+                            "honest move, not more candidates.")
+            _flush_state_and_outputs(cfg, state, state_path, baseline, fast_thr)
+
+    # ── round 12b: node-in-node (۲ حالته) ────────────────────────────────
+    # The best proven node becomes a CARRIER: candidates that could not be
+    # proven directly are tested THROUGH it. Whatever passes that way is
+    # real and usable — with the carrier as its upstream — so it is kept,
+    # flagged mode2, and listed in mode2.txt only. A through-carrier
+    # FAILURE never touches the candidate's direct record: direct truth
+    # stays direct truth.
+    if cfg.get("node_in_node", True) and not stop_event.is_set():
+        _oks = [r for r in state.values()
+                if r.get("alive_now") and store.target_now(r)
+                and not r.get("mode2") and r.get("raw")]
+        _oks.sort(key=lambda r: (r.get("tier") != "fast",
+                                 r.get("exit_verified") is not True,
+                                 r.get("latency") or 1e9))
+        _carrier = None
+        for _r in _oks:
+            _cc = parser.parse(_r["raw"])
+            if _cc and not runner.uses_endpoint(_cc):
+                _carrier = (_r, _cc)
+                break
+        if _carrier is None:
+            log.info("Node-in-node: no proven direct carrier node in the "
+                     "pool — segment skipped (it needs one target-OK node "
+                     "first).")
+        else:
+            _crec, _ccfg = _carrier
+            _via_tag = (f"{_crec.get('type')} "
+                        f"{_crec.get('server')}:{_crec.get('server_port')}")
+            _dport = runner.free_port()
+            _proc, _dport = await runner.serve_detour(_ccfg, _dport)
+            if _proc is None:
+                log.warning("Node-in-node: carrier %s did not start — "
+                            "segment skipped.", _via_tag)
+            else:
+                try:
+                    _chk = await runner.test_config(
+                        _ccfg, echo_url=cfg["echo_url"],
+                        target_url=(cfg.get("target_url")
+                                    or cfg.get("targets") or ""),
+                        timeout=cfg.get("timeout", 8),
+                        target_timeout=cfg.get("target_timeout", 12),
+                        verify_ssl=cfg.get("verify_ssl", False),
+                        own_ip=cfg.get("_own_ip"),
+                        verify_exit=cfg.get("verify_exit_ip", True))
+                    _carrier_ok = bool(_chk.get("alive")) and (
+                        bool(_chk.get("target_ok")) or not cfg.get("targets"))
+                    if not _carrier_ok:
+                        log.warning("Node-in-node: carrier %s failed its "
+                                    "self-check (alive=%s target_ok=%s) — "
+                                    "segment skipped so candidates do not "
+                                    "inherit its failure.",
+                                    _via_tag, _chk.get("alive"),
+                                    _chk.get("target_ok"))
+                    else:
+                        _m2_pairs = []
+                        for _r in state.values():
+                            if _r.get("mode2") or not _r.get("raw"):
+                                continue
+                            if (_r.get("alive_now")
+                                    and store.target_now(_r)):
+                                continue
+                            _c = parser.parse(_r["raw"])
+                            if _c and not runner.uses_endpoint(_c):
+                                _c["_probe_ms"] = _r.get("probe_ms")
+                                _m2_pairs.append((_r, _c))
+                        _m2_pairs.sort(
+                            key=lambda rc: (-node_quality(rc[1]),
+                                            rc[0].get("consecutive_fails", 0),
+                                            rc[0].get("latency") or 1e9))
+                        _m2_pairs = _m2_pairs[:max(
+                            1, int(cfg.get("mode2_max", 40) or 40))]
+                        _m2_stats = {"tested": 0, "alive": 0,
+                                     "target_ok": 0, "via": _via_tag}
+                        _m2_lastsave = [time.monotonic()]
+
+                        def _on_mode2_result(c, r):
+                            _m2_stats["tested"] += 1
+                            if r.get("alive"):
+                                _m2_stats["alive"] += 1
+                                if r.get("target_ok"):
+                                    _m2_stats["target_ok"] += 1
+                                _uk2 = known_key.get(store.ident(c),
+                                                     store.ident(c))
+                                _old = state.get(_uk2)
+                                _old_lat = (_old.get("latency")
+                                            if _old else None)
+                                store.upsert(
+                                    state, c, r, fast_thr,
+                                    cfg["backup_max_ms"],
+                                    key=known_key.get(store.ident(c)),
+                                    fail_threshold=cfg.get(
+                                        "fail_demote_after"))
+                                _rec2 = state.get(_uk2)
+                                if _rec2 is not None:
+                                    _rec2["mode2"] = True
+                                    _rec2["via"] = _via_tag
+                                    if _old_lat is not None:
+                                        _rec2.setdefault("direct_latency",
+                                                         _old_lat)
+                                if r.get("target_ok"):
+                                    log.info("  [mode2 OK] %-10s %s:%s via "
+                                             "%s | %sms (%s)",
+                                             c.get("type"), c.get("server"),
+                                             c.get("server_port"), _via_tag,
+                                             r.get("latency"),
+                                             transport_class(c))
+                            _now2 = time.monotonic()
+                            if (r.get("alive")
+                                    or (_now2 - _m2_lastsave[0] >= 3.0)):
+                                _m2_lastsave[0] = _now2
+                                _flush_state_and_outputs(
+                                    cfg, state, state_path, baseline, fast_thr)
+
+                        log.info("Node-in-node: testing %d candidate(s) "
+                                 "THROUGH carrier %s — proven ones go to "
+                                 "mode2.txt (۲ حالته), never best/bak/gen...",
+                                 len(_m2_pairs), _via_tag)
+                        _saved_cc = cfg.get("test_concurrency")
+                        cfg["test_concurrency"] = max(
+                            1, int(cfg.get("mode2_concurrency", 4) or 4))
+                        try:
+                            _mres, _mnf = await test_cfgs(
+                                [c for _, c in _m2_pairs], cfg,
+                                on_result=_on_mode2_result,
+                                stop_event=stop_event,
+                                detour_port=_dport,
+                                detour_tag="gozar-carrier")
+                        finally:
+                            if _saved_cc is None:
+                                cfg.pop("test_concurrency", None)
+                            else:
+                                cfg["test_concurrency"] = _saved_cc
+                        tier_stats["mode2"] = _m2_stats
+                        _flush_state_and_outputs(cfg, state, state_path,
+                                                 baseline, fast_thr)
+                        log.info("Node-in-node done: %d tested through %s "
+                                 "-> %d alive, %d target-OK (mode2.txt).",
+                                 _m2_stats["tested"], _via_tag,
+                                 _m2_stats["alive"],
+                                 _m2_stats["target_ok"])
+                finally:
+                    await runner.stop_detour(_proc)
+
     if LEAK_STATS["leak"]:
         log.warning("[tunnel-proof] %d node(s) rejected as LEAKED — their exit IP "
                     "was your own line IP, so the traffic never went through the "
@@ -1559,6 +1817,13 @@ async def check(cfg, state, state_path: Path):
     # Re-check every usable node across all 3 categories (fast, backup, general)
     # PLUS the ones that failed last time — they get another chance to come back.
     recs = store.all_alive(state, require_target=False, include_dead=True)
+    _m2_skip = sum(1 for r in recs if r.get("mode2"))
+    if _m2_skip:
+        # mode2 (۲ حالته) records are proven only through a carrier; a
+        # direct re-check would read their carrier-dependence as death.
+        recs = [r for r in recs if not r.get("mode2")]
+        log.info("  (%d node-in-node (mode2) record(s) skipped by direct "
+                 "check — they are only proven through a carrier)", _m2_skip)
     n_dead_in = sum(1 for r in recs
                     if r.get("alive_now") is False or r.get("tier") == "dead")
     if n_dead_in:
@@ -1566,7 +1831,8 @@ async def check(cfg, state, state_path: Path):
                  "retrying them for revival)", n_dead_in)
     have = {store.ident(r) for r in recs}
     for r in state.values():
-        if r.get("golden") and store.ident(r) not in have and r.get("raw"):
+        if (r.get("golden") and store.ident(r) not in have
+                and r.get("raw") and not r.get("mode2")):
             recs.append(r)
     _usable_in = sum(1 for r in recs
                      if not (r.get("alive_now") is False or r.get("tier") == "dead"))

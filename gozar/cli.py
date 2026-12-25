@@ -319,6 +319,8 @@ def _write_outputs(cfg, state, meta):
     core_output.write_records(data, best_recs, bak_recs, state, meta, gen_recs=gen_recs)
     core_output.write_target_list(data, [r for r in (best_recs + bak_recs)
                                          if store.target_now(r)])
+    core_output.write_mode2_list(
+        data, [r for r in state.values() if r.get("mode2")])
     return best_recs, bak_recs
 
 
@@ -438,6 +440,21 @@ def cmd_discover(cfg):
     n_ok = sum(1 for r in best + bak if store.target_now(r))
     log.info("pool now: best=%d  bak=%d  live=%d  (target-OK %d)  ·  dir: %s",
              len(best), len(bak), len(gen), n_ok, data)
+    _tiers_now = summary.get("tiers") if isinstance(summary, dict) else None
+    _m2_all = sum(1 for r in state.values() if r.get("mode2"))
+    _m2_now = (_tiers_now or {}).get("mode2")
+    if _m2_all or _m2_now:
+        _m2_ok = sum(1 for r in state.values()
+                     if r.get("mode2") and store.target_now(r))
+        log.info("node-in-node (۲ حالته): %d node(s) proven through a carrier "
+                 "(%d target-OK) in %s/mode2.txt — usable only with that "
+                 "carrier as upstream/detour.", _m2_all, _m2_ok, data)
+    _calm_now = (_tiers_now or {}).get("calm_retest")
+    if _calm_now:
+        log.info("calm retest: %d/%d previously target-less node(s) passed "
+                 "one-at-a-time (burst victims).",
+                 _calm_now.get("flipped_target_ok", 0),
+                 _calm_now.get("tested", 0))
     if n_ok and n_ok < len(best) + len(bak):
         log.info("%d of %d listed nodes passed every target; the rest are alive and "
                  "carry traffic but missed one -- best/bak rank target-OK first and "
@@ -2107,10 +2124,18 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", metavar="<command>", required=False)
 
 
-    sub.add_parser("discover", parents=[common, search],
+    _disc = sub.add_parser("discover", parents=[common, search],
                    help="Broadly gather and test until best is full",
                    description="Fetches configs from public sources, runs TCP probes, "
                                "and tests with sing-box until enough good nodes are found.")
+    _disc.add_argument("--no-calm-retest", dest="calm_retest",
+                       action="store_false", default=None,
+                       help="skip the end-of-run sequential retest of "
+                            "connected-but-no-target nodes")
+    _disc.add_argument("--no-mode2", dest="node_in_node",
+                       action="store_false", default=None,
+                       help="skip node-in-node (۲ حالته): testing candidates "
+                            "through the best proven node as a carrier")
 
     sp = sub.add_parser("check", parents=[common, search],
                         help="Re-check stored nodes and drop dead ones",
@@ -2504,6 +2529,10 @@ def main(argv=None):
         return cmd_completion(args.shell, getattr(args, "install", None))
 
     if args.cmd == "discover":
+        if getattr(args, "calm_retest", None) is not None:
+            cfg["calm_retest"] = args.calm_retest
+        if getattr(args, "node_in_node", None) is not None:
+            cfg["node_in_node"] = args.node_in_node
         cmd_discover(cfg)
     elif args.cmd == "check":
         cmd_check(cfg, drop_dead=getattr(args, "drop_dead", False))
