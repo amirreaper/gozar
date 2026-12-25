@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -353,6 +354,149 @@ def baseline_label(baseline_ms: Optional[float]) -> str:
     return f"{float(baseline_ms):.0f} ms"
 
 
+async def measure_download_kbps(urls, seconds: float = 4.0,
+                                timeout: float = 10.0):
+    """Direct (no-proxy) download throughput in KB/s over a short window.
+
+    This measures what the LINE can pull right now — the number every
+    timeout/body-cap decision should be derived from (round 13). First URL
+    that streams at least ~16KB inside the window wins; None if none can
+    (filtered probe endpoints degrade to the fixed-number fallback, never
+    to a crash)."""
+    import aiohttp
+    seconds = max(1.0, float(seconds or 4.0))
+    for url in urls or []:
+        if not url:
+            continue
+        t0 = time.monotonic()
+        total = 0
+        try:
+            to = aiohttp.ClientTimeout(total=max(seconds + 2.0, float(timeout)))
+            async with aiohttp.ClientSession(timeout=to) as s:
+                async with s.get(url) as resp:
+                    if resp.status not in (200, 206):
+                        continue
+                    async for chunk in resp.content.iter_chunked(65536):
+                        total += len(chunk)
+                        if time.monotonic() - t0 >= seconds:
+                            break
+        except Exception:  # noqa: BLE001 — next candidate / fallback numbers
+            continue
+        el = time.monotonic() - t0
+        if total >= 16 * 1024 and el > 0:
+            return round(total / 1024.0 / el, 1)
+    return None
+
+
+async def measure_line_profile(cfg, baseline_info=None) -> dict:
+    """The run's line profile: baseline ping (+jitter) and download KB/s.
+
+    `baseline_info` is measure_baseline's dict when the caller already
+    measured it (discover/check do). `throughput_kbps_override` pins the
+    download number (testing, or lines where the probe endpoints die)."""
+    cfg = cfg or {}
+    samples = []
+    base = None
+    if baseline_info:
+        base = baseline_info.get("baseline_ms")
+        samples = baseline_info.get("samples") or []
+    elif cfg.get("baseline_ms_override"):
+        base = cfg["baseline_ms_override"]
+    jitter = round(float(samples[-1] - samples[0]), 1) if len(samples) >= 2 else 0.0
+    ov = cfg.get("throughput_kbps_override") or 0
+    try:
+        ov = float(ov)
+    except (TypeError, ValueError):
+        ov = 0.0
+    if ov > 0:
+        return {"baseline_ms": base, "jitter_ms": jitter,
+                "kbps": ov, "source": "override"}
+    kbps = await measure_download_kbps(
+        cfg.get("profile_probe_urls"),
+        float(cfg.get("profile_probe_seconds", 4) or 4))
+    return {"baseline_ms": base, "jitter_ms": jitter, "kbps": kbps,
+            "source": "measured" if kbps else "unavailable"}
+
+
+def derive_line_params(profile, cfg) -> dict:
+    """Derive test parameters from the measured line (round 13).
+
+    Every value is clamped: a pathological measurement degrades to sane
+    numbers, never to zero/infinite budgets. Unmeasured (kbps None) =
+    the legacy fixed numbers, so behaviour without a probe is unchanged
+    except for the headers-verdict read itself.
+    """
+    profile = profile or {}
+    cfg = cfg or {}
+    kbps = profile.get("kbps")
+    base_ms = float(profile.get("baseline_ms") or 500.0)
+    jit_ms = float(profile.get("jitter_ms") or 0.0)
+    legacy_t = float(cfg.get("target_timeout", 12) or 12)
+    out = {
+        "target_body_cap_heavy": 128 * 1024,
+        "target_body_cap_light": 16 * 1024,
+        "target_deadline_heavy": round(legacy_t + 2, 1),
+        "target_deadline_light": round(min(legacy_t, 6.0) + 2, 1),
+        "page_body_cap": 256 * 1024,
+        "page_deadline": round(legacy_t + 2, 1),
+        "test_concurrency": int(cfg.get("test_concurrency", 24) or 24),
+        "batch_size": int(cfg.get("batch_size", 3) or 3),
+        "echo_timeout": float(cfg.get("timeout", 8) or 8),
+    }
+    if not kbps or float(kbps) <= 0:
+        return out
+    kbps = float(kbps)
+
+    def clamp(v, lo, hi):
+        return max(lo, min(hi, v))
+
+    rtt_s = base_ms / 1000.0
+    jit_s = jit_ms / 1000.0
+    # Time for HEADERS to arrive: a few RTTs of slack over the measured
+    # ping/jitter (the node path is always slower than the direct ping).
+    headers_s = clamp(6.0 + 8 * rtt_s + 3 * jit_s, 16.0, 35.0)
+    # Body evidence window: ~2.5s worth of the measured line, clamped so a
+    # slow line reads a small prefix (verdict already has the status) and a
+    # fast line keeps the full 128KB shell-detection evidence.
+    cap_h = int(clamp(kbps * 1024 * 2.5, 16 * 1024, 128 * 1024))
+    cap_l = int(clamp(kbps * 1024 * 0.5, 4 * 1024, 16 * 1024))
+    body_h_s = clamp((cap_h / 1024.0) / kbps, 1.0, 12.0)
+    out["target_body_cap_heavy"] = cap_h
+    out["target_body_cap_light"] = cap_l
+    out["target_deadline_heavy"] = round(
+        clamp(headers_s + 1.5 * body_h_s, 18.0, 50.0), 1)
+    out["target_deadline_light"] = round(
+        clamp(headers_s + 1.0, 14.0, 35.0), 1)
+    page_cap = int(clamp(kbps * 1024 * 4, 32 * 1024, 256 * 1024))
+    out["page_body_cap"] = page_cap
+    out["page_deadline"] = round(clamp(
+        headers_s + 1.5 * clamp((page_cap / 1024.0) / kbps, 2.0, 15.0),
+        16.0, 50.0), 1)
+    # Parallelism the line can actually feed: a slow line strangled by 24
+    # simultaneous tunnel tests throttles itself; a fast one is bored at 4.
+    out["test_concurrency"] = (24 if kbps >= 400 else 16 if kbps >= 150
+                               else 12 if kbps >= 60 else 8)
+    out["batch_size"] = (6 if kbps >= 150 else 4 if kbps >= 60 else 3)
+    out["echo_timeout"] = round(
+        clamp(3.0 + 6 * rtt_s + 2 * jit_s, 8.0, 15.0), 1)
+    return out
+
+
+def apply_line_params(cfg, profile, defaults) -> dict:
+    """Derive from `profile` and apply onto `cfg` where the user has NOT
+    pinned a value (cfg still equals DEFAULTS). The full derived set is
+    always stashed under cfg['_line_params'] for the runner. Returns it."""
+    derived = derive_line_params(profile, cfg)
+    for k in ("test_concurrency", "batch_size"):
+        if cfg.get(k) == defaults.get(k):
+            cfg[k] = derived[k]
+    if cfg.get("timeout") == defaults.get("timeout"):
+        cfg["timeout"] = derived["echo_timeout"]
+    cfg["_line_params"] = derived
+    cfg["_line_profile"] = profile or {}
+    return derived
+
+
 def compute_fast_threshold(baseline_ms: Optional[float], cfg: dict) -> float:
     """Return the 'fast' ceiling in ms.
 
@@ -448,7 +592,8 @@ def visible_text(html: str) -> str:
     return " ".join(txt.split())
 
 
-def classify_body(status: int, body: bytes, headers: dict | None = None) -> str:
+def classify_body(status: int, body: bytes, headers: dict | None = None,
+                  truncated: bool = False) -> str:
     # decode first: a compressed body would hide every challenge marker and let
     # a Cloudflare "Just a moment..." page be misread as a normal response
     low = decode_body(body)[:4000].lower().encode("utf-8", "ignore") if body else b""
@@ -495,11 +640,15 @@ def classify_body(status: int, body: bytes, headers: dict | None = None) -> str:
         #     misclassification blanked the default target for every node.
         #     A page whose text is in the markup has a ratio two orders of
         #     magnitude higher (0.64 measured on a real page vs 0.007 here).
+        # Structural tests (b)/(c) judge the WHOLE document; on a truncated
+        # prefix (round 13: body cap / deadline on a slow line) a real page
+        # whose text sits past the cut looks exactly like a loader — the
+        # marker test (a) stays valid on a prefix, the structural ones don't.
         if _txt and (
                 (len(_vt) < _SHELL_MAX_TEXT and _has_shell_markers(_txt))
-                or (len(body) >= _SHELL_MIN_BYTES
+                or (not truncated and len(body) >= _SHELL_MIN_BYTES
                     and len(_vt.split()) <= _SHELL_MAX_WORDS)
-                or (len(body) >= _SHELL_MIN_BYTES
+                or (not truncated and len(body) >= _SHELL_MIN_BYTES
                     and len(_vt) / max(1, len(body)) < _SHELL_MAX_TEXT_RATIO)):
             return "js_shell"
         if (b"<title>just a moment" in low

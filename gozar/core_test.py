@@ -1,7 +1,7 @@
 """Discover and check cycles with tiered cascade fetching."""
 from __future__ import annotations
 
-from .config import resolve_data_dir
+from .config import DEFAULTS, resolve_data_dir
 import asyncio
 import logging
 import random
@@ -18,6 +18,7 @@ from . import core_runner as runner
 from . import core_store as store
 from . import display
 from .checker import (measure_baseline, compute_fast_threshold,
+                      measure_line_profile, apply_line_params,
                       describe_baseline, baseline_label, tcp_ping, udp_quic_ping,
                       is_cloudflare, port_is_safe, sni_is_open, load_open_sni,
                       measure_own_ip, EXIT_PROBE_URLS)
@@ -865,6 +866,7 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                                 "https://en.wikipedia.org/wiki/Main_Page"),
                             page_require_body=cfg_set.get(
                                 "_page_require_body", False),
+                            line_params=cfg_set.get("_line_params"),
                         )
                     except asyncio.CancelledError:
                         raise
@@ -898,6 +900,7 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                                 "https://en.wikipedia.org/wiki/Main_Page"),
                             page_require_body=cfg_set.get(
                                 "_page_require_body", False),
+                            line_params=cfg_set.get("_line_params"),
                         )
                     except asyncio.CancelledError:
                         raise
@@ -997,37 +1000,6 @@ def ui_progress(tag, best_n, echo_every=12.0):
                          tag, d, t, a, tok, bf, cf, best_n, int(now - t0))
     return cb
 
-
-async def calm_retest(cfgs, cfg_set, on_result=None, stop_event=None,
-                      label="calm retest"):
-    """Re-test a SMALL set sequentially (concurrency 2, one node per process).
-
-    Round-12 truth-finding: under the normal 24-way burst a filtered line
-    throttles and even good nodes time out on the heavy targets, so the run
-    cannot tell "bad node" from "bad moment". One-at-a-time retests separate
-    the two: whatever flips to target-OK here was a burst victim; whatever
-    still fails sequentially is the truth about the node/line/target path.
-
-    The shared cfg is narrowed for the duration and ALWAYS restored.
-    """
-    if not cfgs:
-        return [], 0
-    saved = {k: cfg_set.get(k)
-             for k in ("test_concurrency", "batch_size", "_load_proof")}
-    cfg_set["test_concurrency"] = 2
-    cfg_set["batch_size"] = 1
-    cfg_set["_load_proof"] = False
-    try:
-        log.info("%s: %d candidate(s) one at a time (concurrency=2)...",
-                 label, len(cfgs))
-        return await test_cfgs(cfgs, cfg_set, on_result=on_result,
-                               stop_event=stop_event, retry_failed_once=True)
-    finally:
-        for k, v in saved.items():
-            if v is None:
-                cfg_set.pop(k, None)
-            else:
-                cfg_set[k] = v
 
 
 def _update_state(state, results, fast_thr, backup_max, latency_basis="echo",
@@ -1191,13 +1163,30 @@ async def discover(cfg, state, state_path: Path):
     run_rows = []  # every node alive in THIS run — for the final table
 
     baseline = cfg.get("baseline_ms_override")
+    _baseline_info = None
     if baseline:
         log.info("Baseline ping from config: %sms", baseline)
     else:
         bi = await measure_baseline(cfg["baseline_hosts"])
+        _baseline_info = bi
         baseline = bi["baseline_ms"]
     fast_thr = compute_fast_threshold(baseline, cfg)
     cfg["_fast_thr"] = fast_thr
+    _profile = await measure_line_profile(cfg, _baseline_info)
+    _derived = apply_line_params(cfg, _profile, DEFAULTS)
+    _kb = _profile.get("kbps")
+    log.info("line profile: ping %s | download %s (%s) -> body caps %dKB/%dKB, "
+             "target deadlines heavy %.0fs light %.0fs, concurrency %d, "
+             "batch %d (derived from your line; explicit config wins)",
+             baseline_label(baseline),
+             f"{_kb:.0f} KB/s" if _kb else "unmeasured",
+             _profile.get("source") or "-",
+             _derived["target_body_cap_heavy"] // 1024,
+             _derived["target_body_cap_light"] // 1024,
+             _derived["target_deadline_heavy"],
+             _derived["target_deadline_light"],
+             _derived["test_concurrency"], _derived["batch_size"])
+
 
     # One startup block instead of five log lines spread over the first seconds:
     # what engine, which targets, which goals, which tiers, and what "fast" means
@@ -1582,43 +1571,6 @@ async def discover(cfg, state, state_path: Path):
              _counts.get("dead", 0), total_alive, total_target_ok)
     run_rows.sort(key=lambda r: (not r.get("target_ok"),
                                  r.get("latency") or 99999))
-    # ── round 12a: calm retest (truth-finding) ──────────────────────────
-    # Connected-but-no-target nodes get one sequential, unloaded retest.
-    # Flips = burst victims (the node was fine; the moment was not).
-    # No flips on a decent sample = the target path/line is sick RIGHT NOW,
-    # which is a statement about this run's targets, not about the nodes.
-    if (cfg.get("calm_retest", True) and cfg.get("targets")
-            and not stop_event.is_set()):
-        _calm_recs = [r for r in state.values()
-                      if r.get("alive_now") and not store.target_now(r)
-                      and r.get("raw")]
-        _calm_recs.sort(key=lambda r: (r.get("latency") or 1e9))
-        _calm_recs = _calm_recs[:max(1, int(cfg.get("calm_max", 60) or 60))]
-        _calm_cfgs = []
-        for _r in _calm_recs:
-            _c = parser.parse(_r["raw"])
-            if _c:
-                _c["_probe_ms"] = _r.get("probe_ms")
-                _calm_cfgs.append(_c)
-        if _calm_cfgs:
-            _cres, _cnf = await calm_retest(_calm_cfgs, cfg,
-                                            on_result=_on_live_result,
-                                            stop_event=stop_event)
-            _flipped = sum(1 for _c2, _r2 in _cres
-                           if _r2.get("alive") and _r2.get("target_ok"))
-            tier_stats["calm_retest"] = {"tested": len(_cres),
-                                         "flipped_target_ok": _flipped}
-            log.info("Calm retest verdict: %d/%d connected-but-no-target "
-                     "node(s) pass every target sequentially.",
-                     _flipped, len(_cres))
-            if _flipped == 0 and len(_cres) >= 5:
-                log.warning("Calm retest verdict: targets stay unreachable "
-                            "even one-at-a-time — the TARGET PATH on this "
-                            "line is the bottleneck right now, not the "
-                            "nodes. Re-running later (or `check`) is the "
-                            "honest move, not more candidates.")
-            _flush_state_and_outputs(cfg, state, state_path, baseline, fast_thr)
-
     if LEAK_STATS["leak"]:
         log.warning("[tunnel-proof] %d node(s) rejected as LEAKED — their exit IP "
                     "was your own line IP, so the traffic never went through the "
@@ -1650,12 +1602,29 @@ async def check(cfg, state, state_path: Path):
     global INTERRUPTED
     INTERRUPTED = False
     baseline = cfg.get("baseline_ms_override")
+    _baseline_info = None
     if not baseline:
         bi = await measure_baseline(cfg["baseline_hosts"])
+        _baseline_info = bi
         baseline = bi["baseline_ms"]
     fast_thr = compute_fast_threshold(baseline, cfg)
     log.info("%s", describe_baseline(baseline, cfg))
     cfg["_fast_thr"] = fast_thr
+    _profile = await measure_line_profile(cfg, _baseline_info)
+    _derived = apply_line_params(cfg, _profile, DEFAULTS)
+    _kb = _profile.get("kbps")
+    log.info("line profile: ping %s | download %s (%s) -> body caps %dKB/%dKB, "
+             "target deadlines heavy %.0fs light %.0fs, concurrency %d, "
+             "batch %d (derived from your line; explicit config wins)",
+             baseline_label(baseline),
+             f"{_kb:.0f} KB/s" if _kb else "unmeasured",
+             _profile.get("source") or "-",
+             _derived["target_body_cap_heavy"] // 1024,
+             _derived["target_body_cap_light"] // 1024,
+             _derived["target_deadline_heavy"],
+             _derived["target_deadline_light"],
+             _derived["test_concurrency"], _derived["batch_size"])
+
     await prepare_exit_proof(cfg)
 
     # Re-check every usable node across all 3 categories (fast, backup, general)

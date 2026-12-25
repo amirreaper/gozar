@@ -75,7 +75,6 @@ Fetches configs from public sources, runs TCP probes, and tests with sing-box un
 | `--open-sni` | keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list) |
 | `--safe-ports` | keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083) |
 | `--domestic` | use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown |
-| `--no-calm-retest` | skip the end-of-run sequential retest of connected-but-no-target nodes |
 
 ```bash
 gozar discover -t https://example.com/ -n 20

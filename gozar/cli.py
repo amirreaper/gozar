@@ -438,13 +438,6 @@ def cmd_discover(cfg):
     n_ok = sum(1 for r in best + bak if store.target_now(r))
     log.info("pool now: best=%d  bak=%d  live=%d  (target-OK %d)  ·  dir: %s",
              len(best), len(bak), len(gen), n_ok, data)
-    _tiers_now = summary.get("tiers") if isinstance(summary, dict) else None
-    _calm_now = (_tiers_now or {}).get("calm_retest")
-    if _calm_now:
-        log.info("calm retest: %d/%d previously target-less node(s) passed "
-                 "one-at-a-time (burst victims).",
-                 _calm_now.get("flipped_target_ok", 0),
-                 _calm_now.get("tested", 0))
     if n_ok and n_ok < len(best) + len(bak):
         log.info("%d of %d listed nodes passed every target; the rest are alive and "
                  "carry traffic but missed one -- best/bak rank target-OK first and "
@@ -2114,14 +2107,10 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", metavar="<command>", required=False)
 
 
-    _disc = sub.add_parser("discover", parents=[common, search],
+    sub.add_parser("discover", parents=[common, search],
                    help="Broadly gather and test until best is full",
                    description="Fetches configs from public sources, runs TCP probes, "
                                "and tests with sing-box until enough good nodes are found.")
-    _disc.add_argument("--no-calm-retest", dest="calm_retest",
-                       action="store_false", default=None,
-                       help="skip the end-of-run sequential retest of "
-                            "connected-but-no-target nodes")
 
 
     sp = sub.add_parser("check", parents=[common, search],
@@ -2516,8 +2505,6 @@ def main(argv=None):
         return cmd_completion(args.shell, getattr(args, "install", None))
 
     if args.cmd == "discover":
-        if getattr(args, "calm_retest", None) is not None:
-            cfg["calm_retest"] = args.calm_retest
         cmd_discover(cfg)
     elif args.cmd == "check":
         cmd_check(cfg, drop_dead=getattr(args, "drop_dead", False))

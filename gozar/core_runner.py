@@ -266,6 +266,106 @@ async def _test_via_socks(local_port: int, url: str, timeout: float,
         await connector.close()
 
 
+async def _read_prefix(resp, deadline_s: float, cap: int):
+    """Read up to `cap` bytes from a response whose HEADERS have arrived.
+
+    Returns (body_prefix, complete_eof, timed_out). A stall mid-body is
+    NOT an exception: the caller already owns the status, and '200 +
+    partial body' is exactly what a slow line delivers for a healthy
+    tunnel (round 13 — the old resp.read() inside one total timeout
+    discarded the status and reported a dead target)."""
+    chunks: list[bytes] = []
+    total = 0
+    complete = False
+    timed = False
+    cap = max(0, int(cap))
+    loop = asyncio.get_running_loop()
+    end = loop.time() + max(0.0, float(deadline_s))
+    try:
+        while total < cap:
+            remain = end - loop.time()
+            if remain <= 0:
+                timed = True
+                break
+            try:
+                chunk = await asyncio.wait_for(
+                    resp.content.read(65536), timeout=remain)
+            except (asyncio.TimeoutError, TimeoutError):
+                timed = True
+                break
+            if not chunk:
+                complete = True
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+    except Exception:  # noqa: BLE001 — reset mid-body is still partial evidence
+        timed = True
+    return b"".join(chunks)[:cap], complete, timed
+
+
+async def _fetch_timed(port, url, ua, verify_ssl, total_timeout, body_cap):
+    """Verdict fetch through the local SOCKS port (port falsy = direct).
+
+    Returns dict(status, headers, body, complete, timed_out, ms_headers,
+    ms_total, error). status is not None iff the HEADERS arrived — that,
+    not a finished body, is what a target/page verdict is made of. The
+    body is read with a cap inside the same total deadline; running out
+    of deadline during the body returns the prefix with timed_out=True
+    instead of raising (see _read_prefix)."""
+    import aiohttp
+    from .checker import browser_headers
+    eff_ua = DEFAULT_UA if (not ua or ua == "Mozilla/5.0") else ua
+    start = time.monotonic()
+    out = {"status": None, "headers": {}, "body": b"", "complete": False,
+           "timed_out": False, "ms_headers": None, "ms_total": 0.0,
+           "error": None}
+    if port:
+        try:
+            from aiohttp_socks import ProxyConnector
+            connector = ProxyConnector.from_url(
+                f"socks5://127.0.0.1:{int(port)}", rdns=True,
+                ssl=verify_ssl, limit=2)
+            proxy_url = None
+        except ImportError:
+            # sing-box inbound is "mixed": native HTTP proxy works too.
+            connector = aiohttp.TCPConnector(ssl=verify_ssl, limit=2)
+            proxy_url = f"http://127.0.0.1:{int(port)}"
+    else:
+        connector = aiohttp.TCPConnector(ssl=verify_ssl, limit=2)
+        proxy_url = None
+    total_timeout = max(0.5, float(total_timeout))
+    try:
+        to = aiohttp.ClientTimeout(total=total_timeout)
+        async with aiohttp.ClientSession(
+                connector=connector, timeout=to,
+                headers=browser_headers(eff_ua)) as s:
+            async with s.get(url, proxy=proxy_url,
+                             allow_redirects=True) as resp:
+                out["status"] = resp.status
+                out["headers"] = dict(resp.headers)
+                out["ms_headers"] = (time.monotonic() - start) * 1000.0
+                remain = total_timeout - (time.monotonic() - start)
+                body, complete, timed = await _read_prefix(
+                    resp, max(0.05, remain), int(body_cap))
+                out["body"] = body
+                out["complete"] = complete
+                out["timed_out"] = timed
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        if out["status"] is None:
+            out["error"] = str(e)[:160] or type(e).__name__
+        else:
+            out["timed_out"] = True
+    finally:
+        out["ms_total"] = (time.monotonic() - start) * 1000.0
+        try:
+            await connector.close()
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
 def _normalize_targets(target_url) -> list[str]:
     if target_url is None:
         return []
@@ -301,6 +401,15 @@ def _target_verdict_ok(status, sec, reached, canary) -> bool:
         return True
     return bool(reached and status in (403, 429, 503)
                 and sec in ("blocked", "cf_block", "http_429", "http_503"))
+
+
+def _is_light_target(url: str) -> bool:
+    """Canary/light targets carry no meaningful body: 204 or nothing.
+    Their verdict is the status line alone, so they get a small body cap
+    and a short deadline; everything else is a 'heavy' target whose body
+    prefix is evidence (page content), read under the derived cap."""
+    u = url or ""
+    return ("generate_204" in u) or u.rstrip("/").endswith("/204")
 
 
 async def _probe_exit_ip(port: int, exit_urls, timeout: float, ua: str,
@@ -363,7 +472,8 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
                             load_deadline: float = 9.0,
                             load_min_bytes: int = 100000,
                             load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
-                            page_require_body: bool = False) -> dict:
+                            page_require_body: bool = False,
+                            line_params=None) -> dict:
     """Run Echo + Exit-IP-proof + Page-proof + Target HTTP checks over a live
     local SOCKS5 port.
 
@@ -380,6 +490,7 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
     loss, and re-asking the same exit changes nothing.
     """
     from .checker import _parse_ip, classify_body, decode_body
+    _lp = line_params or {}
     result = {"alive": False, "exit_ip": None, "latency": None,
               "target_ok": None, "targets": {}, "target_status": None,
               "security": None, "error": None, "leak": False,
@@ -430,143 +541,126 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
             _probe_exit_ip(port, exit_urls, timeout, ua, verify_ssl))
 
     async def _page():
-        """Open one real page through the tunnel (browser UA): status + body size.
+        """Open one real page through the tunnel (browser UA): verdict on
+        HEADERS + first bytes (round 13), body prefix capped by the line
+        profile. A page whose headers arrive but whose body crawls past
+        the deadline is REACHED with a partial body — it records
+        page_ok=False (no list membership) but does not execute the node.
 
-        Also records the page's own throughput estimate (bytes / time), which
-        --hard uses as a minimum speed gate: latency alone cannot tell a node
-        that carries 3KB/s from one that carries 3MB/s, and a node that only
-        trickles makes browsing unusable even if every target answers.
-
-        With `retry_once` the whole URL list gets a second pass: on a lossy
-        line the first pass can die on timeouts alone while the node is fine.
+        Also records the page's own throughput estimate (bytes / time).
+        With `retry_once` the whole URL list gets a second pass: on a
+        lossy line the first pass can die on timeouts alone.
         """
         nonlocal result
+        _cap = int(_lp.get("page_body_cap", 256 * 1024))
+        _dead = float(_lp.get("page_deadline", target_timeout + 2))
         for _pass in range(2 if retry_once else 1):
             for purl in (page_urls or []):
-                try:
-                    _tp = time.monotonic()
-                    st, bd, _hd = await asyncio.wait_for(
-                        _test_via_socks(port, purl, target_timeout, ua, verify_ssl),
-                        timeout=target_timeout + 2)
-                    _secs = max(0.05, time.monotonic() - _tp)
-                    size = len(bd or b"")
-                    result["page_ms"] = round(_secs * 1000, 1)
-                    result["page_kbps"] = round((size / 1024.0) / _secs, 1)
-                    result["page_status"] = st
-                    result["page_bytes"] = size
-                    result["page_url"] = purl
-                    # any 2xx/3xx with a body means a real HTTP exchange happened;
-                    # 403 from a Cloudflare edge is also proof the traffic arrived.
-                    #
-                    # A /generate_204 endpoint is the exception that used to break
-                    # this: its contract IS "204 with an empty body", so demanding a
-                    # body rejected every honest node whenever the page-proof list
-                    # started with one (the defaults do). Ask the URL what it is.
-                    _canary = ("generate_204" in purl) or purl.rstrip("/").endswith("/204")
-                    # A 4xx with a body is a REAL exchange (the tunnel worked, the
-                    # remote just said no) but it is NOT proof that the page loaded.
-                    # Keep the two apart: `page_ok` = the page really arrived,
-                    # `http_reached` = something answered at all.
-                    _loaded = bool(200 <= st < 400
-                                   and (size > 0 or st == 304 or (st == 204 and _canary)))
-                    if page_require_body and size == 0:
-                        _loaded = False
-                    result["http_reached"] = True
-                    result["page_ok"] = _loaded
-                    if _loaded:
-                        return
-                except asyncio.CancelledError:
-                    raise
-                except Exception:  # noqa: BLE001
+                _f = await _fetch_timed(port, purl, ua, verify_ssl,
+                                        _dead, _cap)
+                if _f["status"] is None:
                     continue
+                st = _f["status"]
+                size = len(_f["body"] or b"")
+                result["page_ms"] = round(_f["ms_total"], 1)
+                result["page_kbps"] = round(
+                    (size / 1024.0) / max((_f["ms_total"] or 1) / 1000.0, 0.05), 1)
+                result["page_status"] = st
+                result["page_bytes"] = size
+                result["page_url"] = purl
+                _canary = _is_light_target(purl)
+                # A 4xx with a body is a REAL exchange (the tunnel worked)
+                # but it is NOT proof that the page loaded: `page_ok` =
+                # the page really arrived, `http_reached` = something
+                # answered at all. A generate_204 endpoint's contract IS
+                # "204 with an empty body", so canaries pass on status.
+                _loaded = bool(200 <= st < 400
+                               and (size > 0 or st == 304
+                                    or (st == 204 and _canary)))
+                if page_require_body and size == 0:
+                    _loaded = False
+                result["http_reached"] = True
+                result["page_ok"] = _loaded
+                if _loaded:
+                    return
             if _pass == 0 and retry_once:
                 result["page_retried"] = True
                 await asyncio.sleep(0.5)
         result["page_ok"] = False
 
     async def _targets():
+        # Round 13: the verdict is made of HEADERS (+ a capped body prefix
+        # for classification), never of a finished body download. Per-target
+        # caps/deadlines come from the line profile when present (light
+        # canaries vs heavy pages get different budgets); without a profile
+        # the legacy fixed numbers apply. `latency` per target is now
+        # ms-to-headers (TTFB) — what a browser feels first; `body_ms`
+        # keeps the full prefix-read time as evidence.
         all_ok = True
         all_reached = True          # did ANY answer come back (2xx..4xx)?
         throttled_any = False
         for turl in targets:
             rec = {"status": None, "security": None, "ok": False}
-            try:
-                t0 = time.monotonic()
-                status = body = resp_headers = None
-                _fetch_err = None
-                for _attempt in range(2 if retry_once else 1):
-                    _ta = time.monotonic()
-                    try:
-                        status, body, resp_headers = await asyncio.wait_for(
-                            _test_via_socks(port, turl, target_timeout, ua,
-                                            verify_ssl, max_body=TARGET_READ_CAP),
-                            timeout=target_timeout + 2)
-                        _fetch_err = None
-                        t0 = _ta
-                        break
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as _fe:  # noqa: BLE001
-                        _fetch_err = _fe
-                        if _attempt + 1 < (2 if retry_once else 1):
-                            await asyncio.sleep(0.5)
-                if _fetch_err is not None:
-                    raise _fetch_err
-                rec["latency"] = round((time.monotonic() - t0) * 1000, 1)
-                sec = classify_body(status, body, resp_headers)
-                rec["status"] = status
-                rec["security"] = sec
-                # `ok`   = the target really served this node (2xx/3xx, or 204
-                #          for a canary URL)
-                # `reached` = the target answered at all (incl. 403/429). This is
-                #          the "usable" signal the default list mode asks about:
-                #          a Google/Cloudflare 429 against a datacenter exit IP
-                #          proves the tunnel carried the request, and is NOT the
-                #          node's fault.
-                _canary_t = ("generate_204" in turl) or turl.rstrip("/").endswith("/204")
-                # "reached" = the host ANSWERED over the tunnel. It used to
-                # exclude a 2xx whose body was a shell, which made a JS-walled
-                # or framework target report reached=False for every node — the
-                # reason a perfectly good target looked unreachable. What the
-                # answer MEANS is `sec` (ok / js_shell / http_429 / blocked);
-                # whether the tunnel worked is this flag.
-                rec["reached"] = bool(
-                    status is not None and (
-                        (200 <= status < 400) or (400 <= status < 500)
-                        or status == 503 or (_canary_t and status == 204)))
-                rec["throttled"] = status in (429, 503)
-                # a 2xx whose body is a JavaScript bootstrap document: the
-                # node reached the host, but the page did not "load" for a
-                # plain HTTP client. Recorded so the answer to "did we really
-                # open the page?" is evidence, not a byte count.
-                rec["shell"] = sec == "js_shell"
-                if body:
-                    rec["bytes"] = len(body)
-                # A shell that the target serves to EVERY client says nothing
-                # about this node: count it as served, but keep the flag so the
-                # pool still knows the page proof was structural, not visual.
-                # IMPORTANT: this must be decided AFTER the plain `ok` line.
-                # Writing `rec["ok"] = True` before it was overwritten by the
-                # next statement is how a fix silently does nothing.
-                rec["ok"] = _target_verdict_ok(status, sec, rec["reached"], _canary_t)
-                rec["refused"] = bool(rec["ok"] and sec != "ok")
-                if (rec["shell"] and 200 <= (status or 0) < 300
-                        and shell_target_ok
-                        and await target_is_shell(turl, ua, verify_ssl)):
-                    rec["shell_expected"] = True
-                    rec["ok"] = True
-                if not rec["ok"]:
-                    all_ok = False
-                if not rec["reached"]:
-                    all_reached = False
-                if rec["throttled"]:
-                    throttled_any = True
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:  # noqa: BLE001
+            _light = _is_light_target(turl)
+            _cap = int(_lp.get("target_body_cap_light" if _light
+                               else "target_body_cap_heavy", TARGET_READ_CAP))
+            _dead = float(_lp.get("target_deadline_light" if _light
+                                  else "target_deadline_heavy",
+                                  target_timeout + 2))
+            _f = await _fetch_timed(port, turl, ua, verify_ssl, _dead, _cap)
+            for _attempt in range(1, 2 if retry_once else 1):
+                if _f["status"] is not None:
+                    break
+                await asyncio.sleep(0.5)
+                _f = await _fetch_timed(port, turl, ua, verify_ssl,
+                                        _dead, _cap)
+            if _f["status"] is None:
+                # headers never arrived: connect/TLS/timeout before the
+                # first byte of answer. THAT is a target failure.
                 rec["security"] = "error"
-                rec["error"] = str(e)[:120]
+                rec["error"] = _f["error"] or "no answer"
+                rec["latency"] = round(_f["ms_total"], 1)
+                result["targets"][turl] = rec
                 all_ok = False
+                all_reached = False
+                continue
+            status = _f["status"]
+            body = _f["body"] or b""
+            sec = classify_body(status, body, _f["headers"],
+                                truncated=not _f["complete"])
+            rec["status"] = status
+            rec["security"] = sec
+            rec["latency"] = round(_f["ms_headers"] or 0.0, 1)
+            rec["body_ms"] = round(_f["ms_total"], 1)
+            rec["bytes"] = len(body)
+            rec["complete"] = bool(_f["complete"])
+            rec["timed_out"] = bool(_f["timed_out"])
+            # `reached` = the host ANSWERED over the tunnel (headers in
+            # hand). What the answer MEANS is `sec` (ok / js_shell /
+            # http_429 / blocked); whether the tunnel worked is this flag.
+            rec["reached"] = bool(
+                status is not None and (
+                    (200 <= status < 400) or (400 <= status < 500)
+                    or status == 503))
+            rec["throttled"] = status in (429, 503)
+            # a 2xx whose body prefix is a JavaScript bootstrap document:
+            # the node reached the host, but the page did not "load" for a
+            # plain HTTP client. Evidence, not a byte count.
+            rec["shell"] = sec == "js_shell"
+            rec["ok"] = _target_verdict_ok(status, sec, rec["reached"],
+                                           _light)
+            rec["refused"] = bool(rec["ok"] and sec != "ok")
+            if (rec["shell"] and 200 <= (status or 0) < 300
+                    and shell_target_ok
+                    and await target_is_shell(turl, ua, verify_ssl)):
+                rec["shell_expected"] = True
+                rec["ok"] = True
+            if not rec["ok"]:
+                all_ok = False
+            if not rec["reached"]:
+                all_reached = False
+            if rec["throttled"]:
+                throttled_any = True
             result["targets"][turl] = rec
         if result["targets"]:
             first = result["targets"][targets[0]]
@@ -574,8 +668,9 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
             result["security"] = first["security"]
             result["target_ok"] = all_ok
             # "usable": the target answered, even if it said 429/403. Kept
-            # separate from target_ok so the list can be strict while the live
-            # pool is not (that distinction is the whole point of list_mode).
+            # separate from target_ok so the list can be strict while the
+            # live pool is not (that distinction is the whole point of
+            # list_mode).
             result["target_reached"] = all_reached
             result["target_throttled"] = throttled_any
             _t0 = result["targets"][targets[0]]
@@ -682,9 +777,14 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
             #   403         a plain block/challenge (Cloudflare). Traffic did
             #               arrive; keep it as evidence, not as proof.
             #   none        the request produced nothing at all -> dead.
+            #   round 13: HEADERS arrived (any status) = the tunnel carried
+            #   HTTP both ways, even if the body then stalled past the
+            #   deadline. The old gate executed such nodes as "dead" on
+            #   slow lines; now page_ok=False keeps them out of the lists
+            #   (verdict() = no_page) while alive stays honest.
             _throttled = st in (429, 503)
             result["page_throttled"] = bool(_throttled)
-            if not (_throttled or st == 403):
+            if not result.get("http_reached"):
                 result["alive"] = False
                 result["target_ok"] = False
                 result["security"] = "no_page"
@@ -760,6 +860,7 @@ async def test_configs_batch(
     load_min_bytes: int = 100000,
     load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
     page_require_body: bool = False,
+    line_params=None,
 ) -> list[tuple[dict, dict]]:
     """Test a batch of configs concurrently inside ONE sing-box process.
     Calls `await on_one_done(cfg, res)` as each individual config completes so
@@ -821,6 +922,7 @@ async def test_configs_batch(
                 load_proof=load_proof, load_deadline=load_deadline,
                 load_min_bytes=load_min_bytes, load_probe_url=load_probe_url,
                 page_require_body=page_require_body,
+                line_params=line_params,
             )
             out_pairs.append((c, r))
             if on_one_done:
@@ -843,7 +945,8 @@ async def test_configs_batch(
                 shell_target_ok=shell_target_ok, retry_once=retry_once,
                 load_proof=load_proof, load_deadline=load_deadline,
                 load_min_bytes=load_min_bytes, load_probe_url=load_probe_url,
-                page_require_body=page_require_body)
+                page_require_body=page_require_body,
+                line_params=line_params)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -891,7 +994,8 @@ async def test_config(cfg: dict, echo_url: str, target_url,
                       load_deadline: float = 9.0,
                       load_min_bytes: int = 100000,
                       load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
-                      page_require_body: bool = False) -> dict:
+                      page_require_body: bool = False,
+                      line_params=None) -> dict:
     """Run and test one config via sing-box."""
     targets = _normalize_targets(target_url)
     result = {"alive": False, "exit_ip": None, "latency": None,
@@ -945,7 +1049,8 @@ async def test_config(cfg: dict, echo_url: str, target_url,
             retry_once=retry_once, load_proof=load_proof,
             load_deadline=load_deadline, load_min_bytes=load_min_bytes,
             load_probe_url=load_probe_url,
-            page_require_body=page_require_body)
+            page_require_body=page_require_body,
+            line_params=line_params)
     finally:
         if proc is not None and proc.returncode is None:
             proc.kill()

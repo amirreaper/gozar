@@ -199,12 +199,20 @@ DEFAULTS = {
     "test_pace_ms": 50,
     "test_breaker_streak": 25,
 
-    # round-12 truth-finding (discover tail; default ON):
-    # calm_retest re-tests connected-but-no-target nodes ONE BY ONE at the
-    # end of a run, so burst victims (throttled under 24-way concurrency)
-    # flip to target-OK instead of being written off as bad nodes.
-    "calm_retest": True,
-    "calm_max": 60,
+    # line-profile calibration (round 13): at the start of discover/check
+    # the tool measures ping+jitter (the baseline) plus a few seconds of
+    # DIRECT download throughput, then DERIVES body caps, per-target
+    # deadlines, concurrency and batch size from the measured line —
+    # clamped to sane ranges, falling back to the fixed numbers above when
+    # the probe cannot measure. Explicit config values always win.
+    "profile_probe_urls": [
+        "https://speed.cloudflare.com/__down?bytes=3000000",
+        "https://proof.ovh.net/files/10Mb.dat",
+    ],
+    "profile_probe_seconds": 4,
+    # pin the download measurement (KB/s) instead of probing; 0 = auto.
+    # Useful on lines where the probe endpoints themselves are filtered.
+    "throughput_kbps_override": 0,
 
     # latency basis for ranking (default target): download time of the first
     # successful target — closest to real UX; falls back to echo when no
@@ -393,6 +401,9 @@ CONFIG_NOTES = {
     "probe_mode": "auto|on|off — TCP pre-filter before the expensive test",
     "probe_timeout": "seconds a TCP probe waits for a connect",
     "test_breaker_streak": "consecutive test fails before the breaker backs off",
+    "profile_probe_urls": "direct-download endpoints for the line-profile probe",
+    "profile_probe_seconds": "how long the throughput probe measures (seconds)",
+    "throughput_kbps_override": "pin the measured download speed (KB/s); 0 = auto-probe",
     "probe_breaker_window": "dead probes in a row before a pause",
     "probe_breaker_pause_s": "how long that pause lasts",
     "verify_exit_ip": "reject a node whose exit IP is your own line (a leak)",

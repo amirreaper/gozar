@@ -102,15 +102,24 @@ def t_liveness_gate() -> None:
     print("\n2) alive = echo + exit-IP proof + one real page")
 
     async def run() -> None:
-        # a node that answers echo but carries no page must NOT be alive
-        res = {"alive": True, "page_ok": False, "page_status": 204, "page_bytes": 0}
-        # simulate the gate exactly as _probe_socks_port applies it
-        if res.get("alive") and ["x"]:
-            if not res.get("page_ok"):
-                res["alive"] = False
-                res["security"] = "no_page"
-        check("echo=204/0B with no page -> dead", res["alive"] is False
-              and res["security"] == "no_page")
+        # round-13 gate: HEADERS arriving (any status) means the tunnel
+        # carried HTTP — even if the body stalls. No headers at all = dead.
+        # page_ok=False still keeps the node out of the lists (verdict()).
+        def _gate(r):
+            if r.get("alive") and ["x"]:
+                if not r.get("page_ok") and not r.get("http_reached"):
+                    r["alive"] = False
+                    r["security"] = "no_page"
+            return r
+
+        res = _gate({"alive": True, "page_ok": False, "page_status": 200,
+                     "page_bytes": 0, "http_reached": True})
+        check("page headers arrived, body stalled -> reached, stays alive",
+              res["alive"] is True)
+        res2 = _gate({"alive": True, "page_ok": False, "page_status": None,
+                      "page_bytes": 0})
+        check("no page headers at all -> dead",
+              res2["alive"] is False and res2["security"] == "no_page")
 
         # the real function must expose the fields (no silent None).
         # A machine without sing-box must still be able to run this suite.
@@ -769,24 +778,27 @@ def t_engine_install_flags() -> None:
 
 # ─────────────── 29) doctor without an engine ───────────────
 
-def t_calm_and_transport():
-    """Round 12/12.1: calm-retest plumbing + transport-first ordering.
+def t_transport_and_profile():
+    """Round 12/13: transport ranking + line-profile calibration +
+    headers-verdict fetch.
 
-    (node-in-node/mode2 shipped in 2.5.0 and was removed in 2.5.1 on the
-    user's instruction, before the stepwise validation redesign; the
-    pieces that belong to validation truth-finding stay.)
-
-    (a) calm_retest narrows the SHARED cfg for its sequential run and must
-        restore it exactly — leaking concurrency=2 would cripple every
-        later batch of the run.
-    (b) transport_class naming (reality/tls/quic/ws-plain/plain).
-    (c) transport ranking: REALITY candidates are interleaved before plain
-        shadowsocks even when the plain node's probe was far faster.
+    (a) transport_class naming (reality/tls/quic/ws-plain/plain) and the
+        interleave putting REALITY candidates first.
+    (b) derive_line_params: fast line keeps legacy generosity, slow line
+        shrinks the body cap to ~2.5s of throughput and lowers
+        concurrency; unmeasured line = legacy numbers exactly.
+    (c) apply_line_params: derived values replace untouched defaults but
+        never an explicit config value.
+    (d) _read_prefix/_fetch_timed against a local server: headers are the
+        verdict — a stalled body returns status+prefix (timed_out), a
+        headers timeout returns status=None (the only true failure).
     """
     import asyncio as _aio
 
-    from gozar.core_test import (transport_class, calm_retest,
-                                 _sort_and_interleave)
+    from gozar.core_test import transport_class, _sort_and_interleave
+    from gozar.checker import (classify_body, derive_line_params,
+                              apply_line_params)
+    from gozar import core_runner as _fr
 
     check("transport reality",
           transport_class({"type": "vless",
@@ -802,13 +814,6 @@ def t_calm_and_transport():
     check("transport plain ss",
           transport_class({"type": "shadowsocks"}) == "plain")
 
-    _cfg = {"test_concurrency": 24, "batch_size": 6, "_load_proof": True}
-    _res, _nf = _aio.run(calm_retest([], dict(_cfg)))
-    check("calm empty run", _res == [] and _nf == 0)
-    _cfg2 = dict(_cfg)
-    _aio.run(calm_retest([], _cfg2))
-    check("calm restores shared cfg", _cfg2 == _cfg)
-
     _plain = {"type": "shadowsocks", "server_port": 9999, "_probe_ms": 5}
     _real = {"type": "vless", "server_port": 443, "_probe_ms": 9000,
              "tls": {"reality": {"enabled": True}}}
@@ -816,6 +821,113 @@ def t_calm_and_transport():
                                 ["shadowsocks", "vless"], set())
     check("reality tested before plain ss",
           bool(_out) and _out[0] is _real)
+
+    _fast = derive_line_params({"baseline_ms": 40, "jitter_ms": 10,
+                                "kbps": 3000}, {})
+    check("fast line keeps full cap + concurrency",
+          _fast["target_body_cap_heavy"] == 128 * 1024
+          and _fast["test_concurrency"] == 24)
+    _slow = derive_line_params({"baseline_ms": 600, "jitter_ms": 300,
+                                "kbps": 10}, {})
+    check("slow line body cap ~= 2.5s of throughput",
+          _slow["target_body_cap_heavy"] == 25 * 1024)
+    check("slow line lowers concurrency/batch (floors keep wall time sane)",
+          _slow["test_concurrency"] == 8 and _slow["batch_size"] == 3)
+    check("slow line keeps a humane deadline",
+          _slow["target_deadline_heavy"] >= 9)
+    check("caps shrink monotonically with line speed",
+          _slow["target_body_cap_heavy"] < _fast["target_body_cap_heavy"])
+    _none = derive_line_params({"baseline_ms": 300, "jitter_ms": 0,
+                                "kbps": None}, {})
+    check("unmeasured line falls back to legacy numbers",
+          _none["target_body_cap_heavy"] == 128 * 1024
+          and _none["target_deadline_heavy"] == 14.0)
+
+    _cfg = {"test_concurrency": 24, "batch_size": 3, "timeout": 8}
+    _defs = dict(_cfg)
+    apply_line_params(_cfg, {"baseline_ms": 600, "jitter_ms": 300,
+                             "kbps": 10}, _defs)
+    check("derived params apply over untouched defaults",
+          _cfg["test_concurrency"] == 8 and _cfg["timeout"] == 8.0
+          and "_line_params" in _cfg)
+    _cfg2 = {"test_concurrency": 99, "batch_size": 3, "timeout": 8}
+    apply_line_params(_cfg2, {"baseline_ms": 600, "jitter_ms": 300,
+                              "kbps": 10}, _defs)
+    check("explicit config pin wins over derivation",
+          _cfg2["test_concurrency"] == 99
+          and _cfg2["_line_params"]["test_concurrency"] == 8)
+
+    class _StubContent:
+        def __init__(self, chunks, delay):
+            self._chunks = list(chunks)
+            self._delay = delay
+
+        async def read(self, n):
+            await _aio.sleep(self._delay)
+            return self._chunks.pop(0) if self._chunks else b""
+
+    class _StubResp:
+        def __init__(self, chunks, delay):
+            self.content = _StubContent(chunks, delay)
+
+    _body, _complete, _timed = _aio.run(_fr._read_prefix(
+        _StubResp([b"a" * 10, b"b" * 10, b"c" * 10], 0.2), 0.5, 100))
+    check("read_prefix stops at deadline with partial body",
+          _timed and not _complete and len(_body) == 20)
+    _almost_shell = (b"<html><head>" + b"<script>x=1;</script>" * 3000
+                     + b"</head><body></body></html>")
+    check("structural shell test needs a complete body (prefix-safe)",
+          classify_body(200, _almost_shell) == "js_shell"
+          and classify_body(200, _almost_shell, truncated=True) == "ok")
+
+    async def _fetch_checks():
+        from aiohttp import web
+
+        async def _ok(request):
+            return web.Response(text="hello world")
+
+        async def _slow(request):
+            resp = web.StreamResponse(status=200)
+            await resp.prepare(request)
+            await resp.write(b"<html>first-chunk")
+            await _aio.sleep(2.0)
+            await resp.write(b"-second-chunk</html>")
+            return resp
+
+        async def _hang(request):
+            await _aio.sleep(3.0)
+            return web.Response(text="late")
+
+        app = web.Application()
+        app.router.add_get("/ok", _ok)
+        app.router.add_get("/slow", _slow)
+        app.router.add_get("/hang", _hang)
+        srv = web.AppRunner(app)
+        await srv.setup()
+        site = web.TCPSite(srv, "127.0.0.1", 0)
+        await site.start()
+        port_no = site._server.sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port_no}"
+        try:
+            f = await _fr._fetch_timed(None, base + "/ok", "UA", False,
+                                       5.0, 4096)
+            check("fetch_timed complete path",
+                  f["status"] == 200 and f["body"] == b"hello world"
+                  and f["complete"])
+            f = await _fr._fetch_timed(None, base + "/slow", "UA", False,
+                                       1.0, 4096)
+            check("fetch_timed keeps status+prefix when body stalls",
+                  f["status"] == 200 and f["timed_out"]
+                  and f["body"].startswith(b"<html>first-chunk")
+                  and (f["ms_headers"] or 1e9) < f["ms_total"])
+            f = await _fr._fetch_timed(None, base + "/hang", "UA", False,
+                                       0.8, 4096)
+            check("fetch_timed headers timeout -> status None + error",
+                  f["status"] is None and bool(f["error"]))
+        finally:
+            await srv.cleanup()
+
+    _aio.run(_fetch_checks())
 
 
 def t_engine_latest_fallback():
@@ -1552,7 +1664,8 @@ def t_target_detection() -> None:
 
     runner = (ROOT / "gozar" / "core_runner.py").read_text()
     check("a 2xx shell still counts as REACHED (the tunnel worked)",
-          'rec["reached"] = bool(\n                    status is not None and (' in runner)
+          'rec["reached"] = bool(' in runner
+          and "ANSWERED over the tunnel" in runner)
     check("shell_target_ok is honoured", "shell_target_ok" in runner)
     check("the target is profiled with a direct fetch",
           "async def target_is_shell" in runner)
@@ -1660,7 +1773,7 @@ def main() -> int:
     t_install_paths()
     t_engine_install_flags()
     t_engine_latest_fallback()
-    t_calm_and_transport()
+    t_transport_and_profile()
     t_modularity()
     t_doctor_without_engine()
     t_release_workflow()
@@ -2362,7 +2475,8 @@ def t_target_verdicts():
           tn.get("https://en.wikipedia.org/wiki/Main_Page", {}).get("security") == "blocked"
           and tn.get("https://api.telegram.org/", {}).get("ok") is True)
     src = (ROOT / "gozar" / "core_runner.py").read_text()
-    check("target fetches use the capped read", "max_body=TARGET_READ_CAP" in src)
+    check("target fetches use the capped verdict read",
+          "_fetch_timed(" in src and "target_body_cap_heavy" in src)
     check("capped read streams instead of resp.read()",
           "resp.content.read(65536)" in src)
 
@@ -2526,6 +2640,15 @@ def t_line_change_resilience():
                 return 204, b"", {}
             return 200, b"<html>real page content here</html>", {}
         runner._test_via_socks = flaky
+        _orig_fetch = runner._fetch_timed
+
+        async def flaky_fetch(port, url, ua, ssl, total_timeout, body_cap):
+            return {"status": 200, "headers": {},
+                    "body": b"<html>real page content here</html>",
+                    "complete": True, "timed_out": False,
+                    "ms_headers": 10.0, "ms_total": 12.0, "error": None}
+
+        runner._fetch_timed = flaky_fetch
         try:
             args = dict(exit_urls=[], verify_exit=False,
                         page_urls=["https://example.com/"])
@@ -2542,6 +2665,7 @@ def t_line_change_resilience():
                   r2["alive"] is False)
         finally:
             runner._test_via_socks = orig
+            runner._fetch_timed = _orig_fetch
     asyncio.run(_runner_retry())
 
     # ── baseline: unreachable hosts degrade, never crash ──
@@ -2567,7 +2691,7 @@ def t_line_change_resilience():
           'f"{baseline:.0f}' not in src)
     rsrc = (ROOT / "gozar" / "core_runner.py").read_text()
     check("HTTP answers are not retried (only transport failures)",
-          "_fetch_err" in rsrc and "retry_once" in rsrc)
+          "_f[\"status\"] is None" in rsrc and "retry_once" in rsrc)
     psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
     check("pick persists its verify verdict (no stale refusals)",
           "retry_once=True" in psrc and "_update_state(state, [(_parsed, res)]" in psrc)
