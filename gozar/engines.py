@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import stat
 import sys
@@ -205,6 +206,34 @@ def confirm_install(assume_yes: bool = False) -> bool:
     return ans.strip().lower() in ("", "y", "yes")
 
 
+_LATEST_PAGE = "https://github.com/SagerNet/sing-box/releases/latest"
+
+
+def _asset_url(tag: str, os_name: str, arch: str) -> str:
+    return (f"https://github.com/SagerNet/sing-box/releases/download/"
+            f"v{tag}/sing-box-{tag}-{os_name}-{arch}.tar.gz")
+
+
+def _tag_from_url(url: str) -> str | None:
+    m = re.search(r"/releases/tag/v?([0-9][0-9A-Za-z.\-]*)", url or "")
+    return m.group(1) if m else None
+
+
+def _latest_tag_via_redirect() -> str | None:
+    """The tag behind releases/latest, without the API (rate-limit proof)."""
+    for method in ("HEAD", "GET"):
+        try:
+            req = urllib.request.Request(_LATEST_PAGE, method=method,
+                                         headers={"User-Agent": "gozar"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                tag = _tag_from_url(r.geturl())
+            if tag:
+                return tag
+        except Exception:                                    # noqa: BLE001
+            continue
+    return None
+
+
 def install_official(target_dir: Path | None = None, quiet: bool = False) -> Path:
     """Download the official sing-box release into the gozar engines dir.
 
@@ -228,22 +257,38 @@ def install_official(target_dir: Path | None = None, quiet: bool = False) -> Pat
             print(msg, flush=True)
 
     say("looking up the latest sing-box release ...")
+    tag = asset_url = asset_name = None
+    asset_size = None
     try:
         with urllib.request.urlopen(_API, timeout=20) as r:
             rel = json.load(r)
-    except Exception as e:                                   # noqa: BLE001
-        raise SystemExit(f"gozar: could not reach GitHub to find the release: {e}\n\n"
-                         + INSTALL_HINTS)
-    tag = rel.get("tag_name", "").lstrip("v")
-    asset = next((a for a in rel.get("assets", [])
-                  if f"-{os_name}-{arch}." in a["name"]), None)
-    if not asset:
-        raise SystemExit(f"gozar: release {tag} has no {os_name}-{arch} build.\n\n"
-                         + INSTALL_HINTS)
-    say(f"downloading {asset['name']} ({asset['size'] / 1e6:.1f}MB) ...")
+        tag = rel.get("tag_name", "").lstrip("v") or None
+        asset = next((a for a in rel.get("assets", [])
+                      if f"-{os_name}-{arch}." in a["name"]), None)
+        if asset:
+            asset_url = asset["browser_download_url"]
+            asset_name = asset["name"]
+            asset_size = asset.get("size")
+    except Exception:                                        # noqa: BLE001
+        asset = None
+    if not asset_url:
+        # The unauthenticated API lookup rate-limits shared egress IPs
+        # (HTTP 403 — hit in the round-11 venv clean-room test). The
+        # release page's /latest redirect carries the same tag with no
+        # API budget; the asset URL is then plain download arithmetic.
+        tag = _latest_tag_via_redirect()
+        if tag:
+            asset_url = _asset_url(tag, os_name, arch)
+            asset_name = Path(asset_url).name
+    if not asset_url:
+        raise SystemExit("gozar: could not reach GitHub to find the release "
+                         "(API lookup failed and the latest-release page was "
+                         "unreachable too).\n\n" + INSTALL_HINTS)
+    say(f"downloading {asset_name}" +
+        (f" ({asset_size / 1e6:.1f}MB) ..." if asset_size else " ..."))
     with tempfile.TemporaryDirectory() as tmp:
         tgz = Path(tmp) / "sb.tar.gz"
-        urllib.request.urlretrieve(asset["browser_download_url"], tgz)
+        urllib.request.urlretrieve(asset_url, tgz)
         with tarfile.open(tgz) as tf:
             member = next((m for m in tf.getmembers()
                            if m.name.endswith("/sing-box") or m.name == "sing-box"), None)

@@ -768,6 +768,27 @@ def t_engine_install_flags() -> None:
 
 
 # ─────────────── 29) doctor without an engine ───────────────
+
+def t_engine_latest_fallback():
+    """Round 11 (venv clean-room test): `gozar engine install` died on the
+    GitHub API rate limit (403 from a shared egress IP) although the
+    release itself was downloadable. The /releases/latest redirect carries
+    the tag with no API budget; the installer must fall back to it and
+    build the direct asset URL."""
+    from gozar.engines import _tag_from_url, _asset_url
+    check("tag parsed from a release URL",
+          _tag_from_url("https://github.com/SagerNet/sing-box/releases/tag/v1.12.3") == "1.12.3")
+    check("tag parsed without the v prefix too",
+          _tag_from_url("https://github.com/SagerNet/sing-box/releases/tag/1.12.3") == "1.12.3")
+    check("no tag in an unrelated URL", _tag_from_url("https://example.com/x") is None)
+    check("asset URL is the direct release download",
+          _asset_url("1.12.3", "linux", "amd64") ==
+          "https://github.com/SagerNet/sing-box/releases/download/v1.12.3/"
+          "sing-box-1.12.3-linux-amd64.tar.gz")
+    src = (ROOT / "gozar" / "engines.py").read_text()
+    check("installer falls back to the redirect when the API fails",
+          "_latest_tag_via_redirect" in src and "urlretrieve(asset_url" in src)
+
 def t_doctor_without_engine() -> None:
     """A missing engine is an answer, not a traceback (reported 2026-11-27)."""
     print("\n29) doctor survives a missing engine and says one useful thing")
@@ -1589,6 +1610,7 @@ def main() -> int:
     t_sigint_is_bounded()
     t_install_paths()
     t_engine_install_flags()
+    t_engine_latest_fallback()
     t_modularity()
     t_doctor_without_engine()
     t_release_workflow()
