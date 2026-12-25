@@ -1424,7 +1424,7 @@ def t_crash_regressions() -> None:
     print("\n24) empty list and Ctrl+C end cleanly")
     src = (ROOT / "gozar" / "cli.py").read_text()
     check("gen_recs is computed before the empty-list warning",
-          src.index("gen_recs = (live_only") < src.index("0 of %d alive nodes"),
+          src.index("gen_recs = core_live.live_recs(state, 0, exclude=used0)") < src.index("0 of %d alive nodes"),
           "warning dereferences gen_recs before it exists")
 
     # Drive _write_outputs directly with an empty pool: this is the exact call
@@ -1609,7 +1609,7 @@ def main() -> int:
     t_goals_stop_the_hunt()
     t_swap_mode_keeps_one_port()
     t_line_change_resilience()
-    t_special_line()
+    t_special_gone_and_placement()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2134,24 +2134,23 @@ def t_swap_mode_keeps_one_port():
           args.swap_no_failover and args.swap_no_keys and args.swap_min_ms == 900)
 
 
-def t_special_line():
-    """Round 8 (2026-12-24): weak/filtered lines — load proof, pick default
-    view, per-line quarantine, subnet diversity, --special preset.
-    Field evidence: on MCI, best-list nodes answered sequential probes but
-    browsers hung mid-body; on TCI the same shape carried 258KB in ~5s."""
+def t_special_gone_and_placement():
+    """Round 8 load/subnet/quarantine machinery stays, but the `--special`
+    preset that exposed it is DELETED (round 9, user verdict: it made
+    finding far slower and found fewer servers). Also locked here: the
+    placement partition — every usable node sits in exactly one of
+    best/bak/gen; target-OK overflow past best+bak lands in gen, never
+    nowhere (the leak masked as "target-ok nodes sitting in gen / lost")."""
     from gozar import core_store as store
     from gozar import core_live as L
     from gozar import ui_pick as U
-    from gozar.config import SPECIAL_MODE, PRESETS
+    from gozar.config import PRESETS as _PRESETS
+    from gozar.cli import build_parser as _bp
 
-    check("special preset is registered", PRESETS.get("special") is SPECIAL_MODE)
-    check("special is TCP-carriers only",
-          not ({"hysteria2", "tuic", "wireguard"} & set(SPECIAL_MODE["protocols"])))
-    check("special turns the load proof on", SPECIAL_MODE.get("load_proof") is True)
-    check("special sets a throughput floor", (SPECIAL_MODE.get("min_kbps") or 0) > 0)
-    check("special blocks QUIC in TUN", SPECIAL_MODE.get("quic_block") is True)
-    check("special page proof needs a body",
-          SPECIAL_MODE.get("page_require_body") is True)
+    check("--special preset is gone (round 9 user verdict)",
+          "special" not in _PRESETS)
+    _opts = {o for a in _bp()._actions for o in a.option_strings}
+    check("--special flag is gone from the parser", "--special" not in _opts)
 
     def res(**kw):
         r = ok_result(latency=kw.pop("latency", 300))
@@ -2223,6 +2222,22 @@ def t_special_line():
     check("node proven on this line ranks first in pick",
           bool(ordered) and ordered[0][1]["server"] == "10.44.0.1",
           f"first={ordered[0][1]['server'] if ordered else None}")
+
+    # placement partition: best + bak + gen == the whole usable pool,
+    # each node exactly once, with and without the subnet cap.
+    st5: dict = {}
+    for i in range(1, 8):
+        store.upsert(st5, node("vless", f"10.50.{i}.1"),
+                     res(latency=200 + i * 100), 1200, 4000)
+    for _mps in (0, 2, 6):
+        _b, _bk, _lo3, _dd3 = L.split_lists(st5, 2, 2, max_per_subnet=_mps)
+        _ids = [store.ident(r) for r in _b + _bk + _lo3]
+        check(f"placement partitions the pool (max_per_subnet={_mps})",
+              sorted(_ids) == sorted(store.ident(r) for r in st5.values())
+              and len(_ids) == len(set(_ids)),
+              f"got {len(_ids)} of {len(st5)}")
+    check("target-OK overflow past best+bak lands in gen",
+          len(_b) + len(_bk) + len(_lo3) == len(st5))
 
 
 def t_line_change_resilience():

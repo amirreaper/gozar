@@ -125,7 +125,8 @@ def split_lists(state: dict, n_best: int, n_bak: int, exclude=None,
         connected to (`--from gen`).
 
     best  = target-OK, fastest first (<= n_best)
-    bak   = the remaining target-OK nodes (<= n_bak)
+    bak   = the remaining target-OK nodes (<= n_bak + n_best)
+    gen   = everything usable that is not above (rest + ok overflow)
     live  = alive and usable but short of a target: listed nowhere, still kept
 
     `live_fallback` (off by default) is the escape hatch: if NOT ONE node passed
@@ -162,10 +163,14 @@ def split_lists(state: dict, n_best: int, n_bak: int, exclude=None,
                 _counts[bk] = _counts.get(bk, 0) + 1
             else:
                 _remain.append(r)
-        bak = _remain[:n_bak]
+        bak = _remain[:n_bak + n_best]
+        # target-OK overflow past best+bak belongs in gen (ahead of the
+        # no-target rest) — never nowhere (the 2026-12-25 leak).
+        rest = _remain[n_bak + n_best:] + rest
     else:
         best = ok[:n_best]
         bak = ok[n_best:n_best + n_best + n_bak]
+        rest = ok[n_best + n_best + n_bak:] + rest
     if soften:
         # `-nt` was asked for: the user said how many CONNECTED nodes they need.
         # A node that connected but missed the target still belongs in the list
@@ -182,9 +187,9 @@ def split_lists(state: dict, n_best: int, n_bak: int, exclude=None,
             rest = rest[short_bak:]
     degraded = False
     if not best and not bak and live and live_fallback:
-        best, bak = live[:n_best], live[n_best:n_best + n_bak]
+        best, bak = live[:n_best], live[n_best:n_best + n_best + n_bak]
         degraded = True
-        rest = []
+        rest = live[n_best + n_best + n_bak:]
     return best, bak, rest, degraded
 
 

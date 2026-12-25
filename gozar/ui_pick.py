@@ -638,7 +638,7 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
                 own_ip=own_ip,
                 verify_exit=verify_cfg.get("verify_exit_ip", True),
                 page_urls=verify_cfg["_page_urls"],
-                load_proof=True,
+                load_proof=bool(cfg.get("load_proof", False)),
                 load_deadline=float(cfg.get("load_deadline_sec", 9) or 9),
                 load_min_bytes=int(cfg.get("load_min_bytes", 100000) or 100000),
                 load_probe_url=cfg.get("load_probe_url")

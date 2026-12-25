@@ -11,10 +11,10 @@ import sys
 import time
 from pathlib import Path
 
-from . import core_connect, core_output, core_store as store
+from . import core_connect, core_live, core_output, core_store as store
 from . import core_test as ct
 from . import doctor
-from .config import load_config, apply_preset, HARD_MODE, SPECIAL_MODE, resolve_data_dir
+from .config import load_config, apply_preset, HARD_MODE, resolve_data_dir
 
 log = logging.getLogger("bot")
 
@@ -65,20 +65,6 @@ def apply_overrides(cfg: dict, args) -> dict:
                     cfg["probe_mode"], cfg["timeout"], cfg["target_timeout"])
         for k, (was, now) in _replaced.items():
             log.warning("  %s: %s -> %s (was in config.json)", k, was, now)
-    if g("special", False):
-        # special = weak/filtered line bundle (measured on MCI): TCP carriers
-        # only, tiny concurrency + pacing so discovery does not burn the line,
-        # body-required page proof, load proof for finalists, throughput
-        # floor, endpoint quarantine, QUIC block in TUN configs. Applied
-        # after --hard (special wins on overlaps); explicit flags still win.
-        cfg = dict(cfg)
-        cfg.update({k: v for k, v in SPECIAL_MODE.items() if k != "profiles"})
-        cfg["preset"] = "special"
-        log.warning("SPECIAL MODE — weak/filtered line preset applied "
-                    "(concurrency=%s, TCP carriers only, load proof on, "
-                    "min throughput=%s KB/s, quarantine=%ss)",
-                    cfg["test_concurrency"], cfg["min_kbps"],
-                    cfg["endpoint_quarantine_sec"])
     if getattr(args, "no_target", False):
         # explicit liveness-only mode: ignore the config's targets entirely
         cfg["targets"] = []
@@ -254,7 +240,6 @@ def _write_outputs(cfg, state, meta):
     min_kbps = cfg.get("min_kbps")
     best_n = cfg["best_n"]
     bak_n = cfg["bak_n"]
-    gen_n = cfg.get("gen_n", 100)
     strict = bool(cfg.get("require_target"))      # opt-in, never implicit
 
     if cfg.get("list_mode", "target") == "live":
@@ -278,7 +263,7 @@ def _write_outputs(cfg, state, meta):
     # masked the real event (no target-OK node) behind a traceback, and it is
     # what "exit does not happen / crash" looked like from outside.
     used0 = {store.ident(r) for r in best_recs} | {store.ident(r) for r in bak_recs}
-    gen_recs = (live_only or core_live.live_recs(state, gen_n, exclude=used0))[:gen_n]
+    gen_recs = core_live.live_recs(state, 0, exclude=used0)
 
     if degraded:
         log.warning("No node passed every target — best/bak were filled from the "
@@ -313,8 +298,10 @@ def _write_outputs(cfg, state, meta):
     # gen = alive and usable but not in the list: the "still alive" pool.
     # Recomputed after strict/speed filtering so a node dropped by a filter
     # lands in gen instead of vanishing from every file.
-    if used != used0:
-        gen_recs = (live_only or core_live.live_recs(state, gen_n, exclude=used))[:gen_n]
+    # gen = EVERY remaining usable node (no gen_n cap on the file: an alive
+    # node must never vanish for a size knob — target-OK overflow past
+    # best/bak and speed-filtered nodes land here too).
+    gen_recs = core_live.live_recs(state, 0, exclude=used)
     meta = dict(meta or {})
     if degraded:
         meta["best_degraded"] = True
@@ -436,7 +423,7 @@ def cmd_discover(cfg):
     best, bak = _write_outputs(cfg, state, {"ts": int(time.time()),
                                             "mode": "discover", **summary})
     used = {store.ident(r) for r in best} | {store.ident(r) for r in bak}
-    gen = store.general(state, cfg.get("gen_n", 100), exclude=used)
+    gen = core_live.live_recs(state, 0, exclude=used)
     n_ok = sum(1 for r in best + bak if store.target_now(r))
     log.info("pool now: best=%d  bak=%d  live=%d  (target-OK %d)  ·  dir: %s",
              len(best), len(bak), len(gen), n_ok, data)
@@ -478,7 +465,7 @@ def cmd_check(cfg, drop_dead=False):
     best, bak = _write_outputs(cfg, state, {"ts": int(time.time()),
                                             "mode": "check", **summary})
     used = {store.ident(r) for r in best} | {store.ident(r) for r in bak}
-    gen = store.general(state, cfg.get("gen_n", 100), exclude=used)
+    gen = core_live.live_recs(state, 0, exclude=used)
     log.info("Check done: best=%d  bak=%d  gen=%d  removed=%d",
              len(best), len(bak), len(gen), summary.get("removed", 0))
     counts = store.tier_counts(state)
@@ -694,7 +681,7 @@ def cmd_connect(cfg, mode, port, pin, source, pretest=True,
                                              {"ts": int(time.time()),
                                               "mode": "connect-pretest"})
         used = {store.ident(r) for r in best_recs} | {store.ident(r) for r in bak_recs}
-        gen_recs = store.general(state, cfg.get("gen_n", 100), exclude=used)
+        gen_recs = core_live.live_recs(state, 0, exclude=used)
         log.info("pre-test: %d usable node(s) (%d best, %d bak, %d gen) — connecting",
                  len(best_recs) + len(bak_recs) + len(gen_recs),
                  len(best_recs), len(bak_recs), len(gen_recs))
@@ -1945,7 +1932,6 @@ def help_text(parser, color: bool | None = None) -> str:
         "    -c, --config P    config file path       -v           verbose logging",
         "    -o, --data-dir D  override the pool dir  -q           warnings and results only",
         "    --hard            filtered/throttled line preset (any explicit flag still wins)",
-        "    --special         weak-line preset: TCP only, gentle probing, load proof, quarantine", 
         "",
         "  " + acc("three questions, three commands"),
         _diagnostics_block(),
@@ -2107,12 +2093,6 @@ def build_parser():
                         "pre-filter, smaller batches, longer timeouts, keeps going past "
                         "dead spells, wider 'keep' ceiling. Any explicit flag or "
                         "config value still overrides it.")
-    p.add_argument("--special", action="store_true",
-                   help="weak/filtered line preset: TCP carriers only, tiny "
-                        "concurrency + pacing (discovery must not burn the line), "
-                        "body-required page proof, load proof for finalists, "
-                        "throughput floor, endpoint quarantine, QUIC block in TUN. "
-                        "Any explicit flag still overrides it.")
     sub = p.add_subparsers(dest="cmd", metavar="<command>", required=False)
 
 
@@ -2469,9 +2449,6 @@ def main(argv=None):
     _hard = "--hard" in _argv
     if _hard:
         _argv = [a for a in _argv if a != "--hard"]
-    _special = "--special" in _argv
-    if _special:
-        _argv = [a for a in _argv if a != "--special"]
     # --reset is a pool-level intent, not a per-command flag: accept it before
     # the subcommand too, so `gozar --reset discover` and `gozar discover --reset`
     # mean the same thing (one was silently rejected).
@@ -2481,7 +2458,6 @@ def main(argv=None):
     args = build_parser().parse_args(_argv)
     args.quiet = _quiet or getattr(args, "quiet", False)
     args.hard = _hard or getattr(args, "hard", False)
-    args.special = _special or getattr(args, "special", False)
     args.reset = _reset or getattr(args, "reset", False)
     if getattr(args, "version", False):
         from . import APP_NAME, __version__

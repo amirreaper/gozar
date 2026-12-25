@@ -58,8 +58,8 @@ DEFAULTS = {
     # tests. Measured 2026-12-24 on MCI vs TCI: nodes that passed every
     # target hung mid-page in the browser on MCI (body never completed), while
     # on TCI the same shape passed at ~48KB/s. Off by default (it costs a few
-    # seconds per finalist); the `special` preset and pick's live verify turn
-    # it on. A load failure is NOT death: the node stays alive in gen with
+    # seconds per finalist); an explicit `load_proof` config turns
+    # it on (default off). A load failure is NOT death: the node stays alive in gen with
     # load_ok_now=False and the reason recorded.
     "load_proof": False,
     "load_deadline_sec": 9,
@@ -71,7 +71,7 @@ DEFAULTS = {
     # instead of hanging on a silently-dropped QUIC attempt
     "quic_block": False,
     # seconds a stored endpoint stays quarantined on a line where it hard-
-    # failed (silent blackhole pattern); 0 = off. Set by the special preset.
+    # failed (silent blackhole pattern); 0 = off.
     "endpoint_quarantine_sec": 0,
 
     # What the LISTS mean.
@@ -280,56 +280,7 @@ HARD_MODE = {
     "profiles": {"calibrate": "conservative"},
 }
 
-# "special" = a line where the FILTER ITSELF kills sustained flows (measured
-# 2026-12-24: MCI blackholes graylisted endpoints after the discovery burst
-# and stalls tunnel bodies mid-transfer, while sequential probes still pass).
-# Everything here is about not burning the line and not lying about payloads:
-#   * TCP-carried transports only (QUIC/UDP families are dead on such lines and
-#     testing them only spends the line's patience)
-#   * very low concurrency + pacing: parallel probing is what trips the
-#     volume-based blocking on these lines
-#   * page proof must carry a REAL body; a 204 canary never counts
-#   * load proof for finalists (see DEFAULTS): 256KB inside ~9s + parallel
-#     small requests — the exact shape that separated working nodes (TCI,
-#     258KB in 5.3s) from browser-hanging ones (MCI, body never completed)
-#   * a throughput floor a real browser can live with (25KB/s is below every
-#     working node measured on TCI, above trickle-dead ones)
-#   * at most 2 nodes per /24 in best: three "different" ss nodes turned out
-#     to be one hosting cluster counted three times
-#   * QUIC blocked in TUN configs + endpoint quarantine after hard failures
-SPECIAL_MODE = {
-    "probe_mode": "on",
-    "probe_retries": 2,
-    "fail_demote_after": 3,
-    "test_concurrency": 2,
-    "probe_concurrency": 40,
-    "batch_size": 2,
-    "startup_delay": 1.2,
-    "timeout": 12,
-    "target_timeout": 18,
-    "test_pace_ms": 250,
-    "probe_pace_ms": 60,
-    "test_breaker_streak": 40,
-    "probe_breaker_window": 600,
-    "backup_max_ms": 6000,
-    "best_n": 30,
-    "bak_n": 60,
-    "strict_exit_proof": False,
-    "protocols": ["vless", "trojan", "vmess", "shadowsocks"],
-    "page_probe_urls": ["https://en.wikipedia.org/wiki/Main_Page",
-                        "https://example.com/"],
-    "page_require_body": True,
-    "load_proof": True,
-    "load_deadline_sec": 9,
-    "load_min_bytes": 100000,
-    "min_kbps": 25,
-    "quic_block": True,
-    "endpoint_quarantine_sec": 3600,
-    "max_per_subnet": 2,
-    "profiles": {"calibrate": "conservative"},
-}
-
-PRESETS = {"hard": HARD_MODE, "special": SPECIAL_MODE}
+PRESETS = {"hard": HARD_MODE}
 
 
 def apply_preset(cfg: dict, name: str) -> dict:
@@ -418,7 +369,8 @@ CONFIG_NOTES = {
     "backup_max_ms": "slower than this is not stored at all",
     "best_n": "how many nodes best.txt holds",
     "bak_n": "how many nodes bak.txt holds",
-    "gen_n": "how many alive-but-target-less nodes gen.txt holds",
+    "gen_n": "legacy size knob; gen.txt ALWAYS holds the whole remaining "
+                 "live pool — no alive node is dropped for a cap",
     "max_per_endpoint": "max nodes per IP:port (one port cannot own best)",
     "max_per_proto": "max samples per protocol in the first pass (0 = all)",
     "test_concurrency": "parallel sing-box tests; lower it on a fragile line",

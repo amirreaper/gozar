@@ -180,7 +180,10 @@ def write_files(out_dir: Path, state: dict, n_best: int, n_bak: int,
     bak_recs = store.backup(state, n_bak, require_target=require_target,
                             exclude=best_ids, tiers=bak_tiers)
     used_ids = best_ids | {store.ident(r) for r in bak_recs}
-    gen_recs = store.general(state, n_gen, exclude=used_ids)
+    # gen holds EVERY remaining usable node — n_gen no longer caps the
+    # file (an alive node dropped for a size knob was the 2026-12-25 bug).
+    from . import core_live as _live_mod
+    gen_recs = _live_mod.live_recs(state, 0, exclude=used_ids)
     return _write(out_dir, best_recs, bak_recs, state, meta, gen_recs=gen_recs)
 
 

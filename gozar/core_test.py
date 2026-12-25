@@ -1012,8 +1012,7 @@ def _flush_state_and_outputs(cfg: dict, state: dict, state_path: Path,
             best_recs = [r for r in best_recs if store.target_now(r)]
             bak_recs = [r for r in bak_recs if store.target_now(r)]
         used = {store.ident(r) for r in best_recs + bak_recs}
-        _gen = (_lo or core_live.live_recs(state, cfg.get("gen_n", 100),
-                                           exclude=used))[:cfg.get("gen_n", 100)]
+        _gen = core_live.live_recs(state, 0, exclude=used)
         output.write_records(
             out_dir, best_recs, bak_recs, state,
             {
