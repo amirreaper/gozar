@@ -769,29 +769,24 @@ def t_engine_install_flags() -> None:
 
 # ─────────────── 29) doctor without an engine ───────────────
 
-def t_mode2_and_calm():
-    """Round 12 truth-finding segments.
+def t_calm_and_transport():
+    """Round 12/12.1: calm-retest plumbing + transport-first ordering.
+
+    (node-in-node/mode2 shipped in 2.5.0 and was removed in 2.5.1 on the
+    user's instruction, before the stepwise validation redesign; the
+    pieces that belong to validation truth-finding stay.)
 
     (a) calm_retest narrows the SHARED cfg for its sequential run and must
         restore it exactly — leaking concurrency=2 would cripple every
         later batch of the run.
-    (b) node-in-node wiring: a detour port puts a socks carrier outbound
-        first and sets `detour` on the candidate; without it nothing
-        changes. Second-mode records never enter live_recs (the pool
-        behind best/bak/gen) and mode2.txt holds exactly the flagged set.
+    (b) transport_class naming (reality/tls/quic/ws-plain/plain).
     (c) transport ranking: REALITY candidates are interleaved before plain
         shadowsocks even when the plain node's probe was far faster.
-    (d) transport_class naming (reality/tls/quic/ws-plain/plain).
     """
     import asyncio as _aio
-    import base64 as _b64
-    import tempfile
-    from pathlib import Path as _P
 
     from gozar.core_test import (transport_class, calm_retest,
                                  _sort_and_interleave)
-    from gozar import core_runner as _cr, core_live as _cl, core_output as _co
-    from gozar.core_parser import parse as _parse
 
     check("transport reality",
           transport_class({"type": "vless",
@@ -813,49 +808,6 @@ def t_mode2_and_calm():
     _cfg2 = dict(_cfg)
     _aio.run(calm_retest([], _cfg2))
     check("calm restores shared cfg", _cfg2 == _cfg)
-
-    _ui = _b64.b64encode(b"aes-256-gcm:pw").decode().rstrip("=")
-    _ss = _parse(f"ss://{_ui}@127.0.0.1:8388#t")
-    check("ss parses for detour test", _ss is not None)
-    if _ss:
-        _conf = _cr.build_batch_config([_ss], [18099], detour_port=18098,
-                                       detour_tag="gozar-carrier")
-        _obs = {o.get("tag"): o for o in _conf.get("outbounds", [])}
-        check("detour carrier outbound present",
-              _obs.get("gozar-carrier", {}).get("type") == "socks"
-              and _obs["gozar-carrier"].get("server_port") == 18098)
-        check("candidate detours via carrier",
-              _obs.get("out-0", {}).get("detour") == "gozar-carrier")
-        _conf2 = _cr.build_batch_config([_ss], [18099])
-        check("no detour by default",
-              all("detour" not in o for o in _conf2.get("outbounds", [])))
-        _ssc = _cr.build_config(_ss, 18100, detour_port=18098,
-                                detour_tag="gozar-carrier")
-        _tags2 = [o.get("tag") for o in _ssc.get("outbounds", [])]
-        check("single-config detour wired",
-              "gozar-carrier" in _tags2
-              and _ssc["outbounds"][1].get("detour") == "gozar-carrier")
-
-    def _rec(server, mode2=False):
-        r = {"type": "shadowsocks", "server": server, "server_port": 8388,
-             "raw": "ss://x", "alive_now": True, "successes": 2,
-             "tier": "bak", "latency": 120, "target_ok_now": True}
-        if mode2:
-            r["mode2"] = True
-            r["via"] = "vless 9.9.9.9:443"
-        return r
-
-    _st = {"a": _rec("1.1.1.1"), "b": _rec("2.2.2.2", mode2=True)}
-    _live = _cl.live_recs(_st, 0)
-    check("mode2 excluded from live pool",
-          [r["server"] for r in _live] == ["1.1.1.1"])
-    with tempfile.TemporaryDirectory() as _td:
-        _n = _co.write_mode2_list(_P(_td), list(_st.values()))
-        _txt = (_P(_td) / "mode2.txt").read_text(encoding="utf-8")
-        check("mode2.txt holds only flagged nodes",
-              _n == 1 and "ss://x" in _txt
-              and (_P(_td) / "mode2.summary.txt").exists()
-              and (_P(_td) / "mode2.json").exists())
 
     _plain = {"type": "shadowsocks", "server_port": 9999, "_probe_ms": 5}
     _real = {"type": "vless", "server_port": 443, "_probe_ms": 9000,
@@ -1708,7 +1660,7 @@ def main() -> int:
     t_install_paths()
     t_engine_install_flags()
     t_engine_latest_fallback()
-    t_mode2_and_calm()
+    t_calm_and_transport()
     t_modularity()
     t_doctor_without_engine()
     t_release_workflow()

@@ -13,8 +13,7 @@ def _write(out_dir: Path, best_recs, bak_recs, state: dict, meta: dict,
     out_dir.mkdir(parents=True, exist_ok=True)
     if gen_recs is None:
         used = {store.ident(r) for r in best_recs} | {store.ident(r) for r in bak_recs}
-        gen_recs = ([r for r in store.general(state, 100, exclude=used)
-                     if not r.get("mode2")] if state else [])
+        gen_recs = store.general(state, 100, exclude=used) if state else []
 
     # Raw links (ready for any client — trailing newline ensures POSIX tools like cat work cleanly)
     def _join_raw(recs):
@@ -44,12 +43,11 @@ def _write(out_dir: Path, best_recs, bak_recs, state: dict, meta: dict,
                 ex += " LEAK!"
             elif r.get("exit_verified") is False and r.get("exit_ip") is None:
                 ex += " unverified"
-            _via = f" via={r['via']}" if r.get("via") else ""
             lines.append(
                 f"{r['type']:<11} {(r.get('latency') or 0):>7}ms  "
                 f"probe={(r.get('probe_ms') or 0):>6}ms  score={r.get('score',0):<6} "
                 f"stab={r.get('stability',0):<4} {r['server']}:{r['server_port']}  "
-                f"exit={ex:<24} {(r.get('tag') or '')[:36]}{_via}")
+                f"exit={ex:<24} {(r.get('tag') or '')[:36]}")
         return "\n".join(lines)
 
     (out_dir / "best.summary.txt").write_text(
@@ -68,45 +66,6 @@ def _write(out_dir: Path, best_recs, bak_recs, state: dict, meta: dict,
     (out_dir / "meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return best_recs, bak_recs
-
-
-def write_mode2_list(out_dir: Path, recs) -> int:
-    """`mode2.txt` — node-in-node finds (۲ حالته), round 12.
-
-    These nodes were proven ONLY through a carrier node: direct from this
-    line they failed (dead, suspect, or target-less), but through the
-    carrier they carried traffic and passed the targets. They are usable
-    only with their carrier as upstream/detour, so they live in their own
-    list — never mixed into best/bak/gen, where they would silently break
-    the moment the carrier dies. Always written, even when empty.
-    """
-    out_dir.mkdir(parents=True, exist_ok=True)
-    rows = [r for r in (recs or []) if r.get("mode2") and r.get("raw")]
-    rows.sort(key=lambda r: (not store.target_now(r),
-                             r.get("latency") or 1e9))
-
-    def _join_raw(rs):
-        lines = [r["raw"] for r in rs if r.get("raw")]
-        return ("\n".join(lines) + "\n") if lines else ""
-
-    (out_dir / "mode2.txt").write_text(_join_raw(rows), encoding="utf-8")
-    (out_dir / "mode2.json").write_text(
-        json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
-
-    def fmt2(rs):
-        lines = [f"# MODE2 NODE-IN-NODE (۲ حالته) - {len(rs)} nodes",
-                 "# proven THROUGH a carrier only — use the carrier as"
-                 " upstream/detour"]
-        for r in rs:
-            lines.append(
-                f"{(r.get('type') or ''):<11} {(r.get('latency') or 0):>7}ms  "
-                f"{r.get('server')}:{r.get('server_port')}  "
-                f"target_ok={bool(store.target_now(r))}  "
-                f"via={r.get('via') or '-'}  {(r.get('tag') or '')[:36]}")
-        return "\n".join(lines)
-
-    (out_dir / "mode2.summary.txt").write_text(fmt2(rows), encoding="utf-8")
-    return len(rows)
 
 
 def write_target_list(out_dir: Path, ok_recs) -> int:

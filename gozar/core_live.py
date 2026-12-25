@@ -106,11 +106,6 @@ def live_recs(state: dict, n: int = 200, exclude=None,
     for r in state.values():
         if store.ident(r) in exclude:
             continue
-        if r.get("mode2"):
-            # node-in-node finds (round 12): proven only THROUGH a carrier,
-            # so they do not belong to the direct live pool that feeds
-            # best/bak/gen — mode2.txt is their list.
-            continue
         if not is_usable(r, allow_slow=include_slow):
             continue
         if require_target and not store.target_now(r):

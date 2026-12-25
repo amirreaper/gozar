@@ -69,7 +69,6 @@ complete -c gozar -n "__fish_seen_subcommand_from discover" -l open-sni -d "keep
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l safe-ports -d "keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l domestic -d "use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l no-calm-retest -d "skip the end-of-run sequential retest of connected-but-no-target nodes"
-complete -c gozar -n "__fish_seen_subcommand_from discover" -l no-mode2 -d "skip node-in-node (۲ حالته): testing candidates through the best proven node as a carrier"
 
 # check
 complete -c gozar -n "__fish_seen_subcommand_from check" -s c -l config -r -F -d "Config file path (default: config.json)"

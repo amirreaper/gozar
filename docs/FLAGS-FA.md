@@ -76,7 +76,6 @@ Fetches configs from public sources, runs TCP probes, and tests with sing-box un
 | `--safe-ports` | keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083) |
 | `--domestic` | use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown |
 | `--no-calm-retest` | skip the end-of-run sequential retest of connected-but-no-target nodes |
-| `--no-mode2` | skip node-in-node (۲ حالته): testing candidates through the best proven node as a carrier |
 
 ```bash
 gozar discover -t https://example.com/ -n 20

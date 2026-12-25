@@ -199,19 +199,12 @@ DEFAULTS = {
     "test_pace_ms": 50,
     "test_breaker_streak": 25,
 
-    # round-12 truth-finding segments (discover tail; both default ON):
+    # round-12 truth-finding (discover tail; default ON):
     # calm_retest re-tests connected-but-no-target nodes ONE BY ONE at the
     # end of a run, so burst victims (throttled under 24-way concurrency)
     # flip to target-OK instead of being written off as bad nodes.
-    # node_in_node then takes the best proven node as a CARRIER and tests
-    # not-yet-proven candidates THROUGH it; whatever passes only that way
-    # is stored flagged `mode2` and listed separately in mode2.txt
-    # (۲ حالته) — never in best/bak/gen, never counted as direct proof.
     "calm_retest": True,
     "calm_max": 60,
-    "node_in_node": True,
-    "mode2_max": 40,
-    "mode2_concurrency": 4,
 
     # latency basis for ranking (default target): download time of the first
     # successful target — closest to real UX; falls back to echo when no

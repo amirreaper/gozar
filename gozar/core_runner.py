@@ -143,8 +143,7 @@ def build_outbound(cfg: dict, tag: str = "proxy") -> dict:
     return out
 
 
-def build_config(cfg: dict, local_port: int, detour_port=None,
-                 detour_tag: str = "gozar-detour") -> dict:
+def build_config(cfg: dict, local_port: int) -> dict:
     """Full sing-box config for testing a single entry."""
     inbound = {"type": "mixed", "tag": "in",
                "listen": "127.0.0.1", "listen_port": local_port}
@@ -157,18 +156,10 @@ def build_config(cfg: dict, local_port: int, detour_port=None,
             "route": {"final": "target"},
         }
     out = build_outbound(cfg, "target")
-    outbounds = [out, {"type": "direct", "tag": "direct"}]
-    if detour_port:
-        # node-in-node: reach THIS node through a carrier (local SOCKS).
-        # The carrier outbound itself must never detour (no loops).
-        out["detour"] = detour_tag
-        outbounds.insert(0, {"type": "socks", "tag": detour_tag,
-                             "server": "127.0.0.1",
-                             "server_port": int(detour_port)})
     return {
         "log": {"disabled": True, "timestamp": False},
         "inbounds": [inbound],
-        "outbounds": outbounds,
+        "outbounds": [out, {"type": "direct", "tag": "direct"}],
         "route": {"final": "target"},
     }
 
@@ -715,9 +706,7 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
     return result
 
 
-def build_batch_config(cfgs: list[dict], ports: list[int],
-                       detour_port=None,
-                       detour_tag: str = "gozar-detour") -> dict:
+def build_batch_config(cfgs: list[dict], ports: list[int]) -> dict:
     """Build a single multi-inbound sing-box config to test N nodes in one process."""
     inbounds = []
     outbounds = []
@@ -737,16 +726,6 @@ def build_batch_config(cfgs: list[dict], ports: list[int],
         else:
             outbounds.append(build_outbound(cfg, out_tag))
         rules.append({"inbound": [in_tag], "outbound": out_tag})
-    if detour_port:
-        # node-in-node (round 12): every batch outbound detours through the
-        # carrier's local SOCKS. WireGuard ENDPOINTS are skipped on purpose
-        # (v1): endpoint detour semantics differ per version; candidates of
-        # that kind are excluded from mode2 testing upstream instead.
-        outbounds.insert(0, {"type": "socks", "tag": detour_tag,
-                             "server": "127.0.0.1",
-                             "server_port": int(detour_port)})
-        for _ob in outbounds[1:]:
-            _ob["detour"] = detour_tag
     outbounds.append({"type": "direct", "tag": "direct"})
     conf = {
         "log": {"disabled": True, "timestamp": False},
@@ -757,48 +736,6 @@ def build_batch_config(cfgs: list[dict], ports: list[int],
     if endpoints:
         conf["endpoints"] = endpoints
     return conf
-
-
-async def serve_detour(carrier_cfg: dict, port: int | None = None,
-                       startup: float = 1.2):
-    """Run ONE node as a standalone local SOCKS (the node-in-node carrier).
-
-    Returns (proc, port) on success, (None, port) if it never listened.
-    WireGuard-endpoint carriers are refused in v1 (see build_batch_config).
-    """
-    if uses_endpoint(carrier_cfg):
-        return None, None
-    sb = singbox_path()
-    if not sb.exists():
-        return None, None
-    port = int(port or free_port())
-    workdir = Path("/tmp/sbtest")
-    workdir.mkdir(parents=True, exist_ok=True)
-    cfg_file = workdir / f"detour-{port}.json"
-    cfg_file.write_text(json.dumps(build_config(carrier_cfg, port)),
-                        encoding="utf-8")
-    proc = await asyncio.create_subprocess_exec(
-        str(sb), "run", "-c", str(cfg_file),
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    ready = await _wait_port_ready(port, proc, max_wait=max(1.0, startup * 1.5))
-    if not ready or proc.returncode is not None:
-        await stop_detour(proc)
-        return None, port
-    return proc, port
-
-
-async def stop_detour(proc) -> None:
-    """Terminate a serve_detour process (best-effort, never raises)."""
-    if proc is None or proc.returncode is not None:
-        return
-    try:
-        proc.kill()
-    except Exception:  # noqa: BLE001
-        return
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=3)
-    except Exception:  # noqa: BLE001
-        pass
 
 
 async def test_configs_batch(
@@ -823,7 +760,6 @@ async def test_configs_batch(
     load_min_bytes: int = 100000,
     load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
     page_require_body: bool = False,
-    detour_port=None, detour_tag: str = "gozar-detour",
 ) -> list[tuple[dict, dict]]:
     """Test a batch of configs concurrently inside ONE sing-box process.
     Calls `await on_one_done(cfg, res)` as each individual config completes so
@@ -848,8 +784,7 @@ async def test_configs_batch(
                 p = free_port()
             used_ports.add(p)
             ports.append(p)
-        sb_cfg = build_batch_config(cfgs, ports, detour_port=detour_port,
-                                    detour_tag=detour_tag)
+        sb_cfg = build_batch_config(cfgs, ports)
         cfg_file = workdir / f"batch-{ports[0]}-{len(cfgs)}.json"
         cfg_file.write_text(json.dumps(sb_cfg), encoding="utf-8")
         proc = await asyncio.create_subprocess_exec(
@@ -956,8 +891,7 @@ async def test_config(cfg: dict, echo_url: str, target_url,
                       load_deadline: float = 9.0,
                       load_min_bytes: int = 100000,
                       load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
-                      page_require_body: bool = False,
-                      detour_port=None, detour_tag: str = "gozar-detour") -> dict:
+                      page_require_body: bool = False) -> dict:
     """Run and test one config via sing-box."""
     targets = _normalize_targets(target_url)
     result = {"alive": False, "exit_ip": None, "latency": None,
@@ -976,8 +910,7 @@ async def test_config(cfg: dict, echo_url: str, target_url,
     eff_cfg = cfg
     for attempt in range(2):
         port = free_port()
-        sb_cfg = build_config(eff_cfg, port, detour_port=detour_port,
-                              detour_tag=detour_tag)
+        sb_cfg = build_config(eff_cfg, port)
         cfg_file = workdir / f"cfg-{port}.json"
         cfg_file.write_text(json.dumps(sb_cfg), encoding="utf-8")
 

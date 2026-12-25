@@ -696,8 +696,7 @@ async def prepare_exit_proof(cfg: dict) -> None:
 async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                     stop_event: asyncio.Event | None = None, start_fast: int = 0,
                     on_result=None, goal_reached=None, goal_reason=None,
-                    retry_failed_once: bool = False,
-                    detour_port=None, detour_tag: str = "gozar-detour"):
+                    retry_failed_once: bool = False):
     """Test configs with sing-box, batching many nodes per process.
     Calls `on_result(cfg, res)` immediately as each individual node completes so
     state & outputs are persisted incrementally in real time.
@@ -866,8 +865,6 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                                 "https://en.wikipedia.org/wiki/Main_Page"),
                             page_require_body=cfg_set.get(
                                 "_page_require_body", False),
-                            detour_port=detour_port,
-                            detour_tag=detour_tag,
                         )
                     except asyncio.CancelledError:
                         raise
@@ -901,8 +898,6 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                                 "https://en.wikipedia.org/wiki/Main_Page"),
                             page_require_body=cfg_set.get(
                                 "_page_require_body", False),
-                            detour_port=detour_port,
-                            detour_tag=detour_tag,
                         )
                     except asyncio.CancelledError:
                         raise
@@ -1256,7 +1251,7 @@ async def discover(cfg, state, state_path: Path):
         _ck = store.ident(_c)
         known_key.setdefault(_ck, _k)
         if (r.get("successes", 0) > 0 and _c["type"] in cfg["protocols"]
-                and _ck not in _known_seen and not r.get("mode2")):
+                and _ck not in _known_seen):
             _known_seen.add(_ck)
             known.append(_c)
 
@@ -1360,14 +1355,6 @@ async def discover(cfg, state, state_path: Path):
                       cfg.get("latency_basis", "echo"),
                       key_of=lambda _cc: known_key.get(store.ident(_cc)),
                       fail_threshold=cfg.get("fail_demote_after"))
-        # A DIRECT pass clears any second-mode flag: proven directly now,
-        # the node no longer needs its carrier (mode2 records enter this
-        # path only if some direct phase ever re-tests them).
-        if r.get("alive"):
-            _rec_now = state.get(_ukey)
-            if _rec_now is not None and _rec_now.get("mode2"):
-                _rec_now.pop("mode2", None)
-                _rec_now.pop("via", None)
         total_tested += 1
         total_alive += int(_new_alive)
         total_target_ok += int(_new_tok)
@@ -1604,7 +1591,7 @@ async def discover(cfg, state, state_path: Path):
             and not stop_event.is_set()):
         _calm_recs = [r for r in state.values()
                       if r.get("alive_now") and not store.target_now(r)
-                      and r.get("raw") and not r.get("mode2")]
+                      and r.get("raw")]
         _calm_recs.sort(key=lambda r: (r.get("latency") or 1e9))
         _calm_recs = _calm_recs[:max(1, int(cfg.get("calm_max", 60) or 60))]
         _calm_cfgs = []
@@ -1631,149 +1618,6 @@ async def discover(cfg, state, state_path: Path):
                             "nodes. Re-running later (or `check`) is the "
                             "honest move, not more candidates.")
             _flush_state_and_outputs(cfg, state, state_path, baseline, fast_thr)
-
-    # ── round 12b: node-in-node (۲ حالته) ────────────────────────────────
-    # The best proven node becomes a CARRIER: candidates that could not be
-    # proven directly are tested THROUGH it. Whatever passes that way is
-    # real and usable — with the carrier as its upstream — so it is kept,
-    # flagged mode2, and listed in mode2.txt only. A through-carrier
-    # FAILURE never touches the candidate's direct record: direct truth
-    # stays direct truth.
-    if cfg.get("node_in_node", True) and not stop_event.is_set():
-        _oks = [r for r in state.values()
-                if r.get("alive_now") and store.target_now(r)
-                and not r.get("mode2") and r.get("raw")]
-        _oks.sort(key=lambda r: (r.get("tier") != "fast",
-                                 r.get("exit_verified") is not True,
-                                 r.get("latency") or 1e9))
-        _carrier = None
-        for _r in _oks:
-            _cc = parser.parse(_r["raw"])
-            if _cc and not runner.uses_endpoint(_cc):
-                _carrier = (_r, _cc)
-                break
-        if _carrier is None:
-            log.info("Node-in-node: no proven direct carrier node in the "
-                     "pool — segment skipped (it needs one target-OK node "
-                     "first).")
-        else:
-            _crec, _ccfg = _carrier
-            _via_tag = (f"{_crec.get('type')} "
-                        f"{_crec.get('server')}:{_crec.get('server_port')}")
-            _dport = runner.free_port()
-            _proc, _dport = await runner.serve_detour(_ccfg, _dport)
-            if _proc is None:
-                log.warning("Node-in-node: carrier %s did not start — "
-                            "segment skipped.", _via_tag)
-            else:
-                try:
-                    _chk = await runner.test_config(
-                        _ccfg, echo_url=cfg["echo_url"],
-                        target_url=(cfg.get("target_url")
-                                    or cfg.get("targets") or ""),
-                        timeout=cfg.get("timeout", 8),
-                        target_timeout=cfg.get("target_timeout", 12),
-                        verify_ssl=cfg.get("verify_ssl", False),
-                        own_ip=cfg.get("_own_ip"),
-                        verify_exit=cfg.get("verify_exit_ip", True))
-                    _carrier_ok = bool(_chk.get("alive")) and (
-                        bool(_chk.get("target_ok")) or not cfg.get("targets"))
-                    if not _carrier_ok:
-                        log.warning("Node-in-node: carrier %s failed its "
-                                    "self-check (alive=%s target_ok=%s) — "
-                                    "segment skipped so candidates do not "
-                                    "inherit its failure.",
-                                    _via_tag, _chk.get("alive"),
-                                    _chk.get("target_ok"))
-                    else:
-                        _m2_pairs = []
-                        for _r in state.values():
-                            if _r.get("mode2") or not _r.get("raw"):
-                                continue
-                            if (_r.get("alive_now")
-                                    and store.target_now(_r)):
-                                continue
-                            _c = parser.parse(_r["raw"])
-                            if _c and not runner.uses_endpoint(_c):
-                                _c["_probe_ms"] = _r.get("probe_ms")
-                                _m2_pairs.append((_r, _c))
-                        _m2_pairs.sort(
-                            key=lambda rc: (-node_quality(rc[1]),
-                                            rc[0].get("consecutive_fails", 0),
-                                            rc[0].get("latency") or 1e9))
-                        _m2_pairs = _m2_pairs[:max(
-                            1, int(cfg.get("mode2_max", 40) or 40))]
-                        _m2_stats = {"tested": 0, "alive": 0,
-                                     "target_ok": 0, "via": _via_tag}
-                        _m2_lastsave = [time.monotonic()]
-
-                        def _on_mode2_result(c, r):
-                            _m2_stats["tested"] += 1
-                            if r.get("alive"):
-                                _m2_stats["alive"] += 1
-                                if r.get("target_ok"):
-                                    _m2_stats["target_ok"] += 1
-                                _uk2 = known_key.get(store.ident(c),
-                                                     store.ident(c))
-                                _old = state.get(_uk2)
-                                _old_lat = (_old.get("latency")
-                                            if _old else None)
-                                store.upsert(
-                                    state, c, r, fast_thr,
-                                    cfg["backup_max_ms"],
-                                    key=known_key.get(store.ident(c)),
-                                    fail_threshold=cfg.get(
-                                        "fail_demote_after"))
-                                _rec2 = state.get(_uk2)
-                                if _rec2 is not None:
-                                    _rec2["mode2"] = True
-                                    _rec2["via"] = _via_tag
-                                    if _old_lat is not None:
-                                        _rec2.setdefault("direct_latency",
-                                                         _old_lat)
-                                if r.get("target_ok"):
-                                    log.info("  [mode2 OK] %-10s %s:%s via "
-                                             "%s | %sms (%s)",
-                                             c.get("type"), c.get("server"),
-                                             c.get("server_port"), _via_tag,
-                                             r.get("latency"),
-                                             transport_class(c))
-                            _now2 = time.monotonic()
-                            if (r.get("alive")
-                                    or (_now2 - _m2_lastsave[0] >= 3.0)):
-                                _m2_lastsave[0] = _now2
-                                _flush_state_and_outputs(
-                                    cfg, state, state_path, baseline, fast_thr)
-
-                        log.info("Node-in-node: testing %d candidate(s) "
-                                 "THROUGH carrier %s — proven ones go to "
-                                 "mode2.txt (۲ حالته), never best/bak/gen...",
-                                 len(_m2_pairs), _via_tag)
-                        _saved_cc = cfg.get("test_concurrency")
-                        cfg["test_concurrency"] = max(
-                            1, int(cfg.get("mode2_concurrency", 4) or 4))
-                        try:
-                            _mres, _mnf = await test_cfgs(
-                                [c for _, c in _m2_pairs], cfg,
-                                on_result=_on_mode2_result,
-                                stop_event=stop_event,
-                                detour_port=_dport,
-                                detour_tag="gozar-carrier")
-                        finally:
-                            if _saved_cc is None:
-                                cfg.pop("test_concurrency", None)
-                            else:
-                                cfg["test_concurrency"] = _saved_cc
-                        tier_stats["mode2"] = _m2_stats
-                        _flush_state_and_outputs(cfg, state, state_path,
-                                                 baseline, fast_thr)
-                        log.info("Node-in-node done: %d tested through %s "
-                                 "-> %d alive, %d target-OK (mode2.txt).",
-                                 _m2_stats["tested"], _via_tag,
-                                 _m2_stats["alive"],
-                                 _m2_stats["target_ok"])
-                finally:
-                    await runner.stop_detour(_proc)
 
     if LEAK_STATS["leak"]:
         log.warning("[tunnel-proof] %d node(s) rejected as LEAKED — their exit IP "
@@ -1817,13 +1661,6 @@ async def check(cfg, state, state_path: Path):
     # Re-check every usable node across all 3 categories (fast, backup, general)
     # PLUS the ones that failed last time — they get another chance to come back.
     recs = store.all_alive(state, require_target=False, include_dead=True)
-    _m2_skip = sum(1 for r in recs if r.get("mode2"))
-    if _m2_skip:
-        # mode2 (۲ حالته) records are proven only through a carrier; a
-        # direct re-check would read their carrier-dependence as death.
-        recs = [r for r in recs if not r.get("mode2")]
-        log.info("  (%d node-in-node (mode2) record(s) skipped by direct "
-                 "check — they are only proven through a carrier)", _m2_skip)
     n_dead_in = sum(1 for r in recs
                     if r.get("alive_now") is False or r.get("tier") == "dead")
     if n_dead_in:
@@ -1831,8 +1668,7 @@ async def check(cfg, state, state_path: Path):
                  "retrying them for revival)", n_dead_in)
     have = {store.ident(r) for r in recs}
     for r in state.values():
-        if (r.get("golden") and store.ident(r) not in have
-                and r.get("raw") and not r.get("mode2")):
+        if r.get("golden") and store.ident(r) not in have and r.get("raw"):
             recs.append(r)
     _usable_in = sum(1 for r in recs
                      if not (r.get("alive_now") is False or r.get("tier") == "dead"))
