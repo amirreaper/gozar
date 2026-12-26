@@ -92,7 +92,7 @@ def uses_endpoint(cfg: dict) -> bool:
 
 def build_outbound(cfg: dict, tag: str = "proxy") -> dict:
     """Build a sing-box outbound from a standard config dict."""
-    from .core_parser import VALID_UTLS_FP
+    from .parser import VALID_UTLS_FP
     t = cfg["type"]
     out: dict = {
         "type": t, "tag": tag,

@@ -57,7 +57,7 @@ pip هم‌نام می‌شد و pip نصب را با خطا رد می‌کرد 
 
 | فایل | کار | جایش را در کد |
 |---|---|---|
-| `gozar/core_ui.py` | واژگان مشترک: `OK/WARN/FAIL`، `say()`، `Ledger` (شمارش ایراد و کد خروج)، `wrap`، `table` | همهٔ دستورها |
+| `gozar/ui.py` | واژگان مشترک: `OK/WARN/FAIL`، `say()`، `Ledger` (شمارش ایراد و کد خروج)، `wrap`، `table` | همهٔ دستورها |
 | `gozar/doctor_checks.py` | هر بررسی `doctor` یک تابع مستقل که سه کلمه برمی‌گرداند + یک registry | `gozar doctor` |
 | `gozar/engines.py` | تنها جایی که sing-box را پیدا می‌کند و نسخه‌اش را می‌پرسد | doctor، discover، engine |
 
@@ -204,7 +204,7 @@ gozar swap -t https://example.com/ -n 3
 
 سوییچ‌ها: `--standby K`، `--min MS`، `--probe-every SEC`، `--fail-streak N`،
 `--no-failover`، `--no-keys`، `--port`، `--from best|bak|gen|all`.
-مرجع کامل: [`docs/FLAGS-FA.md`](docs/FLAGS-FA.md).
+مرجع کامل: [`docs/user/FLAGS-FA.md`](docs/user/FLAGS-FA.md).
 
 ## تعویض خط و خطِ نویزی — حکم روی یک خط، در یک لحظه اندازه‌گیری می‌شود
 
@@ -549,7 +549,7 @@ gozar discover -t https://example.com/ -t https://www.gstatic.com/generate_204 -
 
 ```bash
 gozar selfcheck                 # اگر gozar اجرا می‌شود: لانچر → مفسر → فایل‌ها
-python3 scripts/gozar-rescue.py # اگر اجرا نمی‌شود: مستقل، چیزی از پروژه import نمی‌کند
+python3 tools/rescue.py # اگر اجرا نمی‌شود: مستقل، چیزی از پروژه import نمی‌کند
 ```
 
 راه حلی که هر چهار علت را کنار می‌زند:
@@ -576,8 +576,8 @@ gozar completion bash               # یا فقط چاپ کن و خودت ذخی
 کامپلیت‌ها **از `argparse` تولید می‌شوند**، دستی نوشته نشده‌اند:
 
 ```bash
-python3 scripts/gen-completions.py           # هر سه را بازتولید می‌کند
-python3 scripts/gen-completions.py --check   # اگر عقب افتاده باشند، خطا می‌دهد
+python3 tools/gen-completions.py           # هر سه را بازتولید می‌کند
+python3 tools/gen-completions.py --check   # اگر عقب افتاده باشند، خطا می‌دهد
 ```
 
 ### نودها کجا ذخیره می‌شوند؟
@@ -625,9 +625,9 @@ gozar -o /tmp/pool discover            # فقط برای همین یک اجرا
 
 ### همهٔ پرچم‌ها، یک‌جا
 
-`gozar <cmd> -h` مرجع همان دستور است؛ **`docs/FLAGS-FA.md`** مرجع تولیدشدهٔ
+`gozar <cmd> -h` مرجع همان دستور است؛ **`docs/user/FLAGS-FA.md`** مرجع تولیدشدهٔ
 همهٔ دستورها و همهٔ پرچم‌هاست (با توضیح فارسی یک‌خطی). از خود پارسر ساخته
-می‌شود (`scripts/gen-flag-reference.py`) و اگر از کد عقب بماند، تست خطا می‌دهد.
+می‌شود (`tools/gen-flag-reference.py`) و اگر از کد عقب بماند، تست خطا می‌دهد.
 
 ### سه تشخیص، سه سؤال متفاوت
 

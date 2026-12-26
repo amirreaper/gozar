@@ -20,7 +20,7 @@ with the interpreter your launcher points at, or with your normal python3:
 
 or without downloading anything:
 
-    curl -fsSL https://raw.githubusercontent.com/amirreaper/gozar/main/scripts/gozar-rescue.py | python3 -
+    curl -fsSL https://raw.githubusercontent.com/amirreaper/gozar/main/tools/rescue.py | python3 -
 
 It prints: the interpreter, whether the user site is enabled, every `gozar`
 launcher on PATH and whether that launcher's interpreter can import the package,

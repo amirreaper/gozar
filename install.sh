@@ -56,7 +56,7 @@ elif [ "$WANT_SYSTEM" = 1 ]; then
     say "gozar $("$PY" -m gozar --version | awk '{print $2}') can run under $PY"
   else
     echo "    WARNING: $PY -m gozar does not run. Diagnose it with:" >&2
-    echo "      $PY scripts/gozar-rescue.py" >&2
+    echo "      $PY tools/rescue.py" >&2
   fi
   have gozar && say "command on PATH: $(command -v gozar)" \
     || echo "    ~/.local/bin is not on PATH; add it or use: $PY -m gozar" >&2

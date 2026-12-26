@@ -11,10 +11,11 @@ import sys
 import time
 from pathlib import Path
 
-from . import core_connect, core_live, core_output, core_store as store
-from . import core_test as ct
+from . import connect, live, output, store as store
+from . import discover as ct
 from . import doctor
 from .config import load_config, apply_preset, HARD_MODE, resolve_data_dir
+from .display import _print_run_table  # defined in display.py (round-15 move)
 
 log = logging.getLogger("bot")
 
@@ -175,8 +176,8 @@ def apply_overrides(cfg: dict, args) -> dict:
 
 
 def cfg_for_test(cfg: dict) -> dict:
-    """Convert the CLI config into the format core_test expects."""
-    from . import core_test as _ct
+    """Convert the CLI config into the format discover expects."""
+    from . import discover as _ct
     _ct.PROBE_MODE[0] = cfg.get("probe_mode", "auto")
     c = dict(cfg)
     targets = c.get("targets", []) or []
@@ -234,7 +235,7 @@ def _write_outputs(cfg, state, meta):
     is never thrown away for missing one URL; it is simply ranked lower, and the
     strict list is one flag away (`require_target=True` / `--strict-target`).
     """
-    from . import core_live
+    from . import live
     data, _ = _paths(cfg)
     max_acc = cfg.get("max_acceptable_ms")
     min_kbps = cfg.get("min_kbps")
@@ -243,13 +244,13 @@ def _write_outputs(cfg, state, meta):
     strict = bool(cfg.get("require_target"))      # opt-in, never implicit
 
     if cfg.get("list_mode", "target") == "live":
-        best_recs, bak_recs = core_live.mix(state, max(best_n, bak_n))
+        best_recs, bak_recs = live.mix(state, max(best_n, bak_n))
         live_only = []
         degraded = False
     else:
         # default: the list is target-OK only; everything else alive stays in
         # the live pool instead of dying (user's rule, 2026-11-15)
-        best_recs, bak_recs, live_only, degraded = core_live.split_lists(
+        best_recs, bak_recs, live_only, degraded = live.split_lists(
             state, best_n, bak_n,
             live_fallback=bool(cfg.get("list_fallback")),
             soften=bool(cfg.get("conn_n")),
@@ -263,7 +264,7 @@ def _write_outputs(cfg, state, meta):
     # masked the real event (no target-OK node) behind a traceback, and it is
     # what "exit does not happen / crash" looked like from outside.
     used0 = {store.ident(r) for r in best_recs} | {store.ident(r) for r in bak_recs}
-    gen_recs = core_live.live_recs(state, 0, exclude=used0)
+    gen_recs = live.live_recs(state, 0, exclude=used0)
 
     if degraded:
         log.warning("No node passed every target — best/bak were filled from the "
@@ -312,153 +313,17 @@ def _write_outputs(cfg, state, meta):
     # gen = EVERY remaining usable node (no gen_n cap on the file: an alive
     # node must never vanish for a size knob — target-OK overflow past
     # best/bak and speed-filtered nodes land here too).
-    gen_recs = core_live.live_recs(state, 0, exclude=used)
+    gen_recs = live.live_recs(state, 0, exclude=used)
     meta = dict(meta or {})
     if degraded:
         meta["best_degraded"] = True
-    core_output.write_records(data, best_recs, bak_recs, state, meta, gen_recs=gen_recs)
-    core_output.write_target_list(data, [r for r in (best_recs + bak_recs)
+    output.write_records(data, best_recs, bak_recs, state, meta, gen_recs=gen_recs)
+    output.write_target_list(data, [r for r in (best_recs + bak_recs)
                                          if store.target_now(r)])
     return best_recs, bak_recs
 
 
 # ─────────────────────────── commands ───────────────────────────
-
-def _tally_text(tally: dict) -> str:
-    """Rejection taxonomy as one summary line (round 14)."""
-    parts = []
-    for key, label in (("dead", "dead"), ("target_timeout", "target timeout"),
-                       ("no_page", "no-page"),
-                       ("refused_or_shell", "refused/shell"),
-                       ("leak", "leak"), ("connected", "connected-only"),
-                       ("target_ok", "target-ok")):
-        if tally.get(key):
-            parts.append(f"{label} {tally[key]}")
-    return " · ".join(parts) or "—"
-
-
-def _print_run_table(summary, kind="discover", profile=None, lists=None,
-                     interrupted=False):
-    """End-of-run report (round 14): the line first, then what was tested
-    and how nodes were rejected, then the lists produced, then the alive
-    groups and the fastest few. before this, the final screen showed only
-    alive nodes — a finished run and an interrupted one looked the same,
-    and nobody could tell dead from timeout from refused at a glance.
-    """
-    from . import display as D
-    summary = summary or {}
-    prof = profile or summary.get("line_profile") or {}
-    derived = summary.get("derived") or {}
-    tally = summary.get("tally") or {}
-    lines = []
-    _vals = []
-    if prof.get("baseline_ms"):
-        _vals.append(f"ping {prof['baseline_ms']:.0f}ms")
-    if prof.get("jitter_ms"):
-        _vals.append(f"jitter {prof['jitter_ms']:.0f}ms")
-    if prof.get("kbps"):
-        _vals.append(f"download {prof['kbps']:.0f} KB/s")
-    if derived.get("test_concurrency"):
-        _vals.append(f"concurrency {derived['test_concurrency']}")
-    if _vals:
-        lines.append(("line", " · ".join(_vals)))
-    if kind == "check":
-        if summary.get("tested"):
-            lines.append(("re-checked",
-                          f"{summary['tested']} stored node(s)"))
-        _alive = summary.get("alive", 0)
-        _tok = summary.get("target_ok", 0)
-        if _alive or _tok:
-            lines.append(("alive",
-                          f"{_alive}  ·  target-ok {_tok}"))
-        _chg = []
-        for _k, _lab in (("died", "died"), ("revived", "revived")):
-            _v = summary.get(_k)
-            _n = len(_v) if isinstance(_v, (list, tuple, set)) else _v
-            if _n:
-                _chg.append(f"{_lab} {_n}")
-        for _k, _lab in (("promoted", "promoted"), ("demoted", "demoted"),
-                         ("removed", "removed")):
-            if summary.get(_k):
-                _chg.append(f"{_lab} {summary[_k]}")
-        if _chg:
-            lines.append(("changed", " · ".join(_chg)))
-        if tally:
-            lines.append(("outcomes", _tally_text(tally)))
-    else:
-        _tested = summary.get("tested", 0)
-        _sampled = summary.get("sampled", 0)
-        if _tested or _sampled:
-            lines.append(("tested",
-                          f"{_tested} tested"
-                          + (f" of {_sampled} sampled" if _sampled else "")))
-        if tally:
-            lines.append(("outcomes", _tally_text(tally)))
-        _alive = summary.get("alive", 0)
-        _tok = summary.get("target_ok", 0)
-        if _alive or _tested:
-            lines.append(("alive",
-                          f"{_alive}  (target-ok {_tok}"
-                          f" · connected-only {_alive - _tok})"))
-    if lists:
-        _lp = " · ".join(f"{k} {lists[k]}"
-                         for k in ("best", "bak", "gen", "ok") if k in lists)
-        if _lp:
-            lines.append(("lists", _lp
-                          + (f"   → {lists['dir']}" if lists.get("dir") else "")))
-    if lines:
-        _title = "check summary" if kind == "check" else "run summary"
-        if interrupted:
-            _title += " — interrupted, partial"
-        print(D.card(lines, title=_title))
-    rows = summary.get("run_nodes") or []
-    if not rows:
-        return
-    fast_thr = summary.get("fast_threshold_ms") or 1200
-    groups = [
-        ("fast  · best", [r for r in rows if r.get("target_ok")
-                          and (r.get("latency") or 1e9) <= fast_thr], "★"),
-        ("slower · bak", [r for r in rows if r.get("target_ok")
-                          and (r.get("latency") or 1e9) > fast_thr], "●"),
-        ("connected · no target", [r for r in rows if not r.get("target_ok")], "◆"),
-    ]
-    total = len(rows)
-    print(f"\n  {D.c(D.BOLD, 'alive in this run')} "
-          f"{D.c(D.GRY, f'· {total} node(s) · fast ≤ {fast_thr:.0f} ms')}")
-    shown = 0
-    for title, items, mark in groups:
-        if not items:
-            continue
-        items.sort(key=lambda r: r.get("latency") or 1e9)
-        print(f"\n  {D.c(D.CYN, title)} {D.c(D.GRY, f'({len(items)})')}")
-        cap = 12 if shown < 24 else 4          # first groups get the room
-        for r in items[:cap]:
-            lat = r.get("latency")
-            lat_s = f"{lat:.0f}ms" if lat else "—"
-            srv = f"{str(r['server'])}:{r['server_port']}"
-            # the glyph must agree with the GROUP: a fast-but-target-failed node
-            # is ◆ here, never ★ (the run table said both, which is worse than
-            # saying neither)
-            mark = "◆" if not r.get("target_ok") else (
-                "★" if (r.get("latency") or 1e9) <= fast_thr else "●")
-            print(f"    {D.c(D.GRY if not r.get('target_ok') else '', mark)} "
-                  f"{D.c(D.BLU, str(r['type']).ljust(10))} {srv:<30}"
-                  f" {D.bar_ms(lat)} {lat_s:>7}")
-            shown += 1
-        if len(items) > cap:
-            print(D.c(D.GRY, f"    … and {len(items) - cap} more "
-                             f"(see `gozar list`)"))
-    _fast5 = sorted([r for r in rows if r.get("target_ok")],
-                    key=lambda r: r.get("latency") or 1e9)[:5]
-    if _fast5:
-        print(D.c(D.GRY, "\n  fastest:  ")
-              + " · ".join(f"{D.c(D.YEL, '★')} {r['type']} "
-                           f"{r['server']}:{r['server_port']} "
-                           f"{(r.get('latency') or 0):.0f}ms" for r in _fast5))
-    print(D.c(D.GRY, "\n  ★ fast  ● slower-but-working  ◆ connected, target not reached"
-                     "   · full lists: gozar list"))
-
-
 
 
 def load_or_reset_state(cfg, state_path):
@@ -521,7 +386,7 @@ def cmd_discover(cfg):
     best, bak = _write_outputs(cfg, state, {"ts": int(time.time()),
                                             "mode": "discover", **summary})
     used = {store.ident(r) for r in best} | {store.ident(r) for r in bak}
-    gen = core_live.live_recs(state, 0, exclude=used)
+    gen = live.live_recs(state, 0, exclude=used)
     n_ok = sum(1 for r in best + bak if store.target_now(r))
     if n_ok and n_ok < len(best) + len(bak):
         log.info("%d of %d listed nodes passed every target; the rest are alive and "
@@ -565,7 +430,7 @@ def cmd_check(cfg, drop_dead=False):
     best, bak = _write_outputs(cfg, state, {"ts": int(time.time()),
                                             "mode": "check", **summary})
     used = {store.ident(r) for r in best} | {store.ident(r) for r in bak}
-    gen = core_live.live_recs(state, 0, exclude=used)
+    gen = live.live_recs(state, 0, exclude=used)
     log.info("Check done: best=%d  bak=%d  gen=%d  removed=%d",
              len(best), len(bak), len(gen), summary.get("removed", 0))
     counts = store.tier_counts(state)
@@ -594,7 +459,7 @@ def cmd_calibrate(cfg, write=False, config_path="config.json", profile=None):
     ceiling the 90th percentile (outliers only). `--write` saves them.
     """
     from . import thresholds as th
-    from . import core_store as store
+    from . import store as store
     data, sp = _paths(cfg)
     state = store.load(sp)
     rec = asyncio.run(th.calibrate(state, cfg))
@@ -673,8 +538,8 @@ def cmd_run(cfg, n, mode, port, force):
     test_cfg["target_timeout"] = max(cfg.get("target_timeout", 12), 15)
 
     async def verify():
-        from . import core_parser as parser
-        from .core_runner import test_config
+        from . import parser as parser
+        from .runner import test_config
         # Parallel verification with a small cap: each test spawns a sing-box
         # process (~1s startup), so serial checks waste 20-40s of real time.
         # Cap of 5 keeps CPU/RAM and the uplink sane on weak links (D4).
@@ -759,12 +624,12 @@ def cmd_run(cfg, n, mode, port, force):
     log.info("Connecting...")
 
     conn_dir = data
-    core_output.write_files(conn_dir, {}, 0, 0,
+    output.write_files(conn_dir, {}, 0, 0,
                             require_target=require_target,
                             meta={"ts": int(time.time()), "mode": "run"})
-    core_output.write_records(conn_dir, verified, [], {},
+    output.write_records(conn_dir, verified, [], {},
                               {"ts": int(time.time()), "mode": "run"})
-    return asyncio.run(core_connect.run_connect(
+    return asyncio.run(connect.run_connect(
         conn_dir, mode=mode, port=port, pin_index=None, source="best", recs=verified,
         quic_block=bool(cfg.get("quic_block", False))))
 
@@ -786,12 +651,12 @@ def cmd_connect(cfg, mode, port, pin, source, pretest=True,
                                              {"ts": int(time.time()),
                                               "mode": "connect-pretest"})
         used = {store.ident(r) for r in best_recs} | {store.ident(r) for r in bak_recs}
-        gen_recs = core_live.live_recs(state, 0, exclude=used)
+        gen_recs = live.live_recs(state, 0, exclude=used)
         log.info("pre-test: %d usable node(s) (%d best, %d bak, %d gen) — connecting",
                  len(best_recs) + len(bak_recs) + len(gen_recs),
                  len(best_recs), len(bak_recs), len(gen_recs))
     data, _ = _paths(cfg)
-    return asyncio.run(core_connect.run_connect(
+    return asyncio.run(connect.run_connect(
         data, mode=mode, port=port, pin_index=pin, source=source,
         allow_no_target=allow_no_target,
         quic_block=bool(cfg.get("quic_block", False))))
@@ -806,7 +671,7 @@ def cmd_list(cfg, pin=(), drop=(), recheck=False, fast_n=None, conn_n=None):
     def _sid(r):
         """Short stable id (same as `pick`/`drop`) from the raw config."""
         try:
-            from . import core_parser as _p
+            from . import parser as _p
             c = _p.parse(r.get("raw", ""))
             return store.ident(c)[:8] if c else "?"
         except Exception:  # noqa: BLE001
@@ -858,7 +723,7 @@ def cmd_list(cfg, pin=(), drop=(), recheck=False, fast_n=None, conn_n=None):
 
     def _ident_of(r):
         try:
-            from . import core_parser as _p
+            from . import parser as _p
             c = _p.parse(r.get("raw", ""))
             return store.ident(c) if c else None
         except Exception:  # noqa: BLE001
@@ -996,7 +861,7 @@ def cmd_sources_list(cfg):
     it delivered once), and the last measured yield, if a score file exists.
     """
     import json as _json
-    from .core_sources import TIERS, PROVENANCE
+    from .sources import TIERS, PROVENANCE
     data, _ = _paths(cfg)
     last = {}
     score_p = data / "source-score.json"
@@ -1050,8 +915,8 @@ def cmd_sources(cfg, *, per_source=20, top=None, target=None,
     nodes is tested against the target the user actually cares about, and the
     ones that produce working nodes move to the front.
     """
-    from . import core_score
-    from .core_sources import TIERS
+    from . import score
+    from .sources import TIERS
     data, _ = _paths(cfg)
     tgt = [u for u in (target or cfg.get("targets") or []) if u]
     if not tgt:
@@ -1085,20 +950,20 @@ def cmd_sources(cfg, *, per_source=20, top=None, target=None,
                         row["url"].split("/")[-1][:50])
 
     try:
-        rows = asyncio.run(core_score.score_sources(
+        rows = asyncio.run(score.score_sources(
             cfg_for_test(cfg), tgt, per_source=per_source, on_source=_on))
     except KeyboardInterrupt:
         # Ctrl+C during a 40-minute sweep must still leave the numbers that
         # were collected. The rows are accumulated inside the coroutine, so
         # they are read back from the module-level buffer the scorer fills.
-        rows = core_score.LAST_ROWS[0] if core_score.LAST_ROWS else []
+        rows = score.LAST_ROWS[0] if score.LAST_ROWS else []
         if not rows:
             print("\n  interrupted before any source finished — nothing saved")
             return 130
         print(f"\n  interrupted: saving the {len(rows)} source(s) that finished")
-    ranked = core_score.rank(rows)
-    tiers = core_score.summarise(rows)
-    core_score.write(data, rows, tgt)
+    ranked = score.rank(rows)
+    tiers = score.summarise(rows)
+    score.write(data, rows, tgt)
 
     print("\n  === per tier ===")
     print(f"  {'tier':10} {'src':>4} {'empty':>5} {'parsed':>7} {'tested':>6} "
@@ -1366,7 +1231,7 @@ def cmd_completion(shell: str, install=None):
     raw = pkgutil.get_data("gozar", f"completions/{files[shell]}")
     if raw is None:                           # a source checkout without a build
         print("  completion files are missing from this install; "
-              "run `python3 scripts/gen-completions.py` in a checkout",
+              "run `python3 tools/gen-completions.py` in a checkout",
               file=sys.stderr)
         return 3
     body = raw.decode("utf-8")
@@ -1484,7 +1349,7 @@ def cmd_verify(cfg, port=None, source="best", count=10, targets=None):
     from . import display as D
     from .checker import (measure_own_ip, EXIT_PROBE_URLS, classify_body,
                           decode_body, browser_headers)
-    from . import core_runner as runner
+    from . import runner as runner
 
     tgts = list(targets or cfg.get("targets") or [])
     exit_urls = list(cfg.get("exit_probe_urls") or EXIT_PROBE_URLS)
@@ -1602,7 +1467,7 @@ def cmd_verify(cfg, port=None, source="best", count=10, targets=None):
         print(D.c(D.YEL, f"  no stored '{source}' nodes to verify — run `gozar discover` first."))
         return 1
 
-    from . import core_parser as parser
+    from . import parser as parser
     cfgs = []
     for r in uniq:
         c = parser.parse(r.get("raw", ""))
@@ -2612,7 +2477,7 @@ def main(argv=None):
                            pretest=not getattr(args, "no_pretest", False),
                            allow_no_target=getattr(args, "allow_no_target", False))
     elif args.cmd == "swap":
-        from . import core_swap
+        from . import swap
         mode = args.mode or cfg.get("connect", {}).get("mode", "proxy")
         port = args.port or cfg.get("connect", {}).get("port", 2080)
         want = getattr(args, "best_n", None) or getattr(args, "fast_n", None) \
@@ -2622,7 +2487,7 @@ def main(argv=None):
         if ceiling is None:
             ceiling = cfg.get("swap", {}).get("min_ms", 1500)
         data, _ = _paths(cfg)
-        return asyncio.run(core_swap.run_swap(
+        return asyncio.run(swap.run_swap(
             data, mode=mode, port=port,
             selected=standby, max_ms=int(ceiling),
             quic_block=bool(cfg.get("quic_block", False)),

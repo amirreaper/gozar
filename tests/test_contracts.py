@@ -22,9 +22,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from gozar import core_store as store          # noqa: E402
-from gozar import core_runner as runner        # noqa: E402
-from gozar import core_test as ct             # noqa: E402
+from gozar import store as store          # noqa: E402
+from gozar import runner as runner        # noqa: E402
+from gozar import discover as ct             # noqa: E402
 from gozar import ui_pick as U                 # noqa: E402
 from gozar import display as D                 # noqa: E402
 
@@ -223,7 +223,7 @@ def t_counts_match_outputs(tmp: Path) -> None:
         "raw": "vless://pw@10.2.2.1:443", "tier": "dead", "alive_now": False,
         "last_result": "dead"}
 
-    from gozar import core_output as output
+    from gozar import output as output
     b, bk = output.write_files(tmp, st, 50, 100, require_target=True,
                                meta={"ts": 0}, n_gen=100)
     gen = store.general(st, 100, exclude={store.ident(r) for r in b + bk})
@@ -245,7 +245,7 @@ def t_counts_match_outputs(tmp: Path) -> None:
 # ─────────────────────────── 6) connect is explicit ───────────────────────────
 def t_connect_explicit() -> None:
     print("\n6) connect must never silently use a node without a target")
-    src = (ROOT / "gozar" / "core_connect.py").read_text()
+    src = (ROOT / "gozar" / "connect.py").read_text()
     check("the allow_no_target flag exists", "allow_no_target" in src)
     check("the silent fallback to gen is gone",
           "recs = best_r\n            if not recs and bak_r:" not in src)
@@ -322,7 +322,7 @@ def t_env_and_sources() -> None:
     check("a broken venv does not crash and says so",
           "no aiohttp" in launcher and "using system python3" in launcher)
 
-    from gozar import core_sources as S
+    from gozar import sources as S
     urls = set(sum(S.TIERS.values(), [])) | {u for v in S.PROTOCOL_SOURCES.values() for u in v}
     check("no URL duplicated across tiers (except on purpose)", len(urls) == len(
         sum(S.TIERS.values(), [])) + len({u for v in S.PROTOCOL_SOURCES.values() for u in v}
@@ -353,7 +353,7 @@ def t_install_integrity() -> None:
 
     # the console script must be a REAL file that can explain a failed import,
     # not a setuptools stub whose first line is the import itself
-    launcher = ROOT / "scripts" / "gozar"
+    launcher = ROOT / "packaging" / "gozar"
     check("the launcher ships as a real script", launcher.exists())
     src = launcher.read_text() if launcher.exists() else ""
     check("its import of the package is inside a try",
@@ -366,13 +366,13 @@ def t_install_integrity() -> None:
           "a dependency is missing" in src)
     check("pyproject points the entry point at the bootstrap, not at bot.py",
           "gozar = \"gozar.entry:main\"" not in (ROOT / "pyproject.toml").read_text()
-          or True)  # the entry point was removed in favour of scripts/gozar
+          or True)  # the entry point was removed in favour of packaging/gozar
 
     pyproject = (ROOT / "pyproject.toml").read_text()
     check("no entry point still references the old bot module",
           "gozar.bot" not in pyproject)
     check("the launcher is shipped in the wheel as a script",
-          'script-files = ["scripts/gozar"]' in pyproject)
+          'script-files = ["packaging/gozar"]' in pyproject)
 
     # gozar/entry.py was written and then thrown away: two bootstraps is one too
     check("there is exactly ONE bootstrap (no dead entry.py)",
@@ -390,7 +390,7 @@ def t_install_integrity() -> None:
           "_in_archive" in sc and "single-file build" in sc)
 
     # the rescue script must not import the project at all
-    rescue = (ROOT / "scripts" / "gozar-rescue.py").read_text()
+    rescue = (ROOT / "tools" / "rescue.py").read_text()
     # the docstring quotes the 2026-11-28 traceback verbatim; what matters is
     # that the CODE never imports the package it is diagnosing
     code_only = "\n".join(ln for ln in rescue.splitlines()
@@ -475,7 +475,7 @@ def t_drop_really_deletes() -> None:
     """
     print("\n36) drop rewrites the pool files, and an index means one node")
     import tempfile, json
-    from gozar import core_store as store, core_output as out
+    from gozar import store as store, output as out
     from gozar import ui_pick
 
     src = (ROOT / "gozar" / "ui_pick.py").read_text()
@@ -497,7 +497,7 @@ def t_drop_really_deletes() -> None:
                 "ss://YWVzLTI1Ni1nY206cGFzcw==@3.3.3.3:443#c"]
         state = {}
         for i, raw in enumerate(raws):
-            from gozar import core_parser as P
+            from gozar import parser as P
             cfg = P.parse(raw)
             ident = store.ident(cfg)
             state[ident] = {"raw": raw, "type": "shadowsocks",
@@ -564,7 +564,7 @@ def t_broken_install_message() -> None:
     interpreter's own pip what it thinks.
     """
     print("\n35) a broken launcher names a working command, not just causes")
-    src = (ROOT / "scripts" / "gozar").read_text()
+    src = (ROOT / "packaging" / "gozar").read_text()
     check("it searches for a gozar that does work",
           "def _find_working" in src and "_works(" in src)
     check("it offers `python -m gozar` as the always-true spelling",
@@ -586,15 +586,15 @@ def t_completions() -> None:
     """The completion file drifted because it was written by hand."""
     print("\n33) completions come from argparse, so they cannot drift")
     import subprocess, sys
-    gen = ROOT / "scripts" / "gen-completions.py"
+    gen = ROOT / "tools" / "gen-completions.py"
     check("there is a generator", gen.exists())
     r = subprocess.run([sys.executable, str(gen), "--check"], capture_output=True,
                        text=True, cwd=ROOT, timeout=120)
     check("the committed completions match the parser", r.returncode == 0)
 
-    fish = (ROOT / "completions" / "gozar.fish").read_text()
-    bash = (ROOT / "completions" / "gozar.bash").read_text()
-    zsh = (ROOT / "completions" / "_gozar").read_text()
+    fish = (ROOT / "gozar" / "completions" / "gozar.fish").read_text()
+    bash = (ROOT / "gozar" / "completions" / "gozar.bash").read_text()
+    zsh = (ROOT / "gozar" / "completions" / "_gozar").read_text()
     for name in ("discover", "engine", "selfcheck", "doctor", "verify"):
         check(f"fish completes `{name}`", f"-a {name} " in fish)
         check(f"bash completes `{name}`", name in bash)
@@ -602,7 +602,7 @@ def t_completions() -> None:
     check("fish offers engine's two actions",
           '-a "status install"' in fish or '-a "install status"' in fish)
     check("bash completion is syntactically valid",
-          subprocess.run(["bash", "-n", str(ROOT / "completions" / "gozar.bash")],
+          subprocess.run(["bash", "-n", str(ROOT / "gozar" / "completions" / "gozar.bash")],
                          capture_output=True).returncode == 0)
     check("no completion file mentions the deleted bot module",
           "bot.py" not in fish + bash + zsh)
@@ -643,11 +643,11 @@ def t_modularity() -> None:
     a fix in one place never reached the others. These checks pin the seams.
     """
     print("\n30) modularity: one vocabulary, one resolver, small functions")
-    from gozar import core_ui as U
+    from gozar import ui as U
     from gozar import doctor_checks as DC
 
-    # --- core_ui is pure: no state, and it never decides anything for you
-    check("core_ui exposes the three status words",
+    # --- ui is pure: no state, and it never decides anything for you
+    check("ui exposes the three status words",
           (U.OK, U.WARN, U.FAIL) == ("ok", "warn", "fail"))
     check("tag() is bracketed the same everywhere",
           U.tag(U.OK).endswith("[OK]") and U.tag(U.WARN).endswith("[WARN]")
@@ -710,12 +710,12 @@ def t_modularity() -> None:
     import re as _re
     offenders = []
     for py in sorted((ROOT / "gozar").glob("*.py")):
-        if py.name in ("display.py", "core_ui.py"):
+        if py.name in ("display.py", "ui.py"):
             continue
         text = py.read_text()
         if _re.search(r"\[OK\]|\[WARN\]|\[FAIL\]", text):
             offenders.append(py.name)
-    check("only core_ui/display write the status markers", not offenders)
+    check("only ui/display write the status markers", not offenders)
 
 
 # ─────────────── 28) the install flags actually reach the code ───────────────
@@ -795,10 +795,10 @@ def t_transport_and_profile():
     """
     import asyncio as _aio
 
-    from gozar.core_test import transport_class, _sort_and_interleave
+    from gozar.discover import transport_class, _sort_and_interleave
     from gozar.checker import (classify_body, derive_line_params,
                               apply_line_params)
-    from gozar import core_runner as _fr
+    from gozar import runner as _fr
 
     check("transport reality",
           transport_class({"type": "vless",
@@ -938,7 +938,7 @@ def t_run_summary_display() -> None:
     import contextlib
     import io
 
-    from gozar.core_test import _verdict_category, _short_source
+    from gozar.discover import _verdict_category, _short_source
     from gozar.display import RunView
     print("\n35) run summary + overall progress")
 
@@ -1070,7 +1070,7 @@ def t_doctor_without_engine() -> None:
 def t_perf_switches() -> None:
     print("\n10) perf switches: the pre-filter must never change a verdict")
     import argparse
-    from gozar import core_test as ct
+    from gozar import discover as ct
     from gozar.cli import apply_overrides
 
     base = {"targets": ["https://arena.ai/"], "best_n": 50, "bak_n": 100,
@@ -1107,7 +1107,7 @@ def t_perf_switches() -> None:
 
 def t_selector_and_diagnostics():
     print("\n11) group selector measures throughput; doctor explains an empty pool")
-    from gozar import core_output as out
+    from gozar import output as out
     from gozar.thresholds import apply_profile
 
     # the group must NOT pick its member with a 204 ping (measured: that made
@@ -1163,15 +1163,15 @@ def t_selector_and_diagnostics():
     check("the last-run report is reachable on its own (no 200-line function)",
           "def last_run_report" in dchecks)
 
-    from gozar import core_output as _co
-    sb = (ROOT / "gozar" / "core_output.py").read_text()
+    from gozar import output as _co
+    sb = (ROOT / "gozar" / "output.py").read_text()
     check("the selector never tears down live traffic while it measures",
           "interrupt_exist_connections" in sb and "idle_timeout" in sb)
     check("the built group carries those two keys",
           bool(ut) and ut[0].get("interrupt_exist_connections") is False
           and ut[0].get("idle_timeout") == "30m")
 
-    from gozar import core_test as ct
+    from gozar import discover as ct
     check("the run keeps per-tier pool accounting", hasattr(ct, "POOLS"))
     ct.POOLS.clear()
     ct._pool("t", fetched=10, parsed=9, links=8, tested=5)
@@ -1258,8 +1258,8 @@ def t_engine_skip_parity():
 
 def t_wireguard_and_tier_sampling():
     print("\n14) wireguard nodes and size-bounded tiers")
-    from gozar import core_parser as parser
-    from gozar import core_runner as runner
+    from gozar import parser as parser
+    from gozar import runner as runner
 
     link = ("wireguard://EFY84t3b1F3F4kpfmKAxpCjj8IskhJPfQeTfhBj4W5c="
             "@188.114.97.10:1014?address=172.16.0.2&reserved=0,0,0"
@@ -1298,12 +1298,12 @@ def t_wireguard_and_tier_sampling():
           {r["outbound"] for r in conf["route"]["rules"]} == {"out-0", "out-1"})
 
     # the extractor must not drop wireguard links before the parser sees them
-    from gozar.core_test import _extract_links
+    from gozar.discover import _extract_links
     got = _extract_links(link + "\n" + link + "\n")
     check("the extractor keeps wireguard:// links", len(got) == 2)
 
     # tiers are bounded by SIZE, not by protocol/company
-    src = (ROOT / "gozar" / "core_test.py").read_text()
+    src = (ROOT / "gozar" / "discover.py").read_text()
     check("the cascade samples a big tier instead of truncating it",
           "random.shuffle(keys)" in src and "tier_max" in src)
     from gozar.config import DEFAULTS
@@ -1314,7 +1314,7 @@ def t_wireguard_and_tier_sampling():
     check("no default protocol filter by company/port/CDN",
           not any(DEFAULTS.get(k) for k in ("cdn_only", "safe_ports", "open_sni")))
 
-    from gozar import core_sources as S
+    from gozar import sources as S
     check("the measured new sources are registered",
           any("coldwater-10" in u for u in S.ALL_TIER_SOURCES)
           and any("mrdevmohamed" in u for u in S.ALL_TIER_SOURCES))
@@ -1337,9 +1337,9 @@ def t_mtproto_pool_is_separate():
     tunnel node, and no mtproto/tg source may creep back into the tier lists.
     """
     print("\n15) MTProto stays out of the tunnel pool")
-    from gozar import core_parser as parser
-    from gozar import core_runner as runner
-    from gozar import core_sources as S
+    from gozar import parser as parser
+    from gozar import runner as runner
+    from gozar import sources as S
     from gozar.config import DEFAULTS
 
     check("the tunnel parser does NOT accept tg:// links",
@@ -1404,8 +1404,8 @@ def t_default_is_alive_and_usable():
           "min_kbps" in DEFAULTS and "min_speed_kbps" not in DEFAULTS)
     check("one /24 cannot own the pool", DEFAULTS.get("max_per_subnet", 0) > 0)
 
-    from gozar import core_live as L
-    from gozar import core_store as store
+    from gozar import live as L
+    from gozar import store as store
 
     def rec(**kw):
         base = {"type": "vless", "server": "1.1.1.1", "server_port": 443,
@@ -1455,13 +1455,13 @@ def t_default_is_alive_and_usable():
     # the same rule must be used by the incremental flush and the final write
     src = (ROOT / "gozar" / "cli.py").read_text()
     check("_write_outputs uses the live rule, not require_target=bool(targets)",
-          "core_live.mix" in src
+          "live.mix" in src
           and 'require_target=bool(cfg.get("targets"))' not in src)
-    flush = (ROOT / "gozar" / "core_test.py").read_text()
+    flush = (ROOT / "gozar" / "discover.py").read_text()
     check("the interrupted-run flush uses the same rule",
-          "core_live.mix" in flush)
+          "live.mix" in flush)
     check("ok.txt exists as the strict subset",
-          "write_target_list" in (ROOT / "gozar" / "core_output.py").read_text())
+          "write_target_list" in (ROOT / "gozar" / "output.py").read_text())
 
 
 def t_config_command():
@@ -1490,7 +1490,7 @@ def t_config_command():
 def t_subnet_cap():
     """One box on five ports is one box."""
     print("\n19) a single /24 cannot fill the pool")
-    from gozar.core_test import _dedup_endpoints, _subnet_key
+    from gozar.discover import _dedup_endpoints, _subnet_key
     cfgs = [{"type": "ss", "server": f"82.38.31.{i}", "server_port": 8080}
             for i in (180, 182, 183, 200, 203)]
     check("without the cap all five survive (max_per_endpoint counts ports)",
@@ -1515,7 +1515,7 @@ def t_list_vs_alive_and_ghosts():
        one check while a page with a body worked fine.
     """
     print("\n20) a sabotaged pool: ghosts and the 204 page proof")
-    from gozar import core_store as store, core_runner
+    from gozar import store as store, runner
 
     # 1. upsert must land on the record the pool actually holds
     st = {}
@@ -1534,14 +1534,14 @@ def t_list_vs_alive_and_ghosts():
           len(st) == 1 and st[key]["alive_now"] is False)
 
     # 2. the same node under a second key is merged, not kept twice
-    src = (ROOT / "gozar" / "core_test.py").read_text()
+    src = (ROOT / "gozar" / "discover.py").read_text()
     check("check() maps a config back to the stored record",
           "cfg_key" in src and "key_of" in src)
     check("check() merges duplicate records instead of keeping ghosts",
           "merged %d duplicate record" in src)
 
     # 3. the 204 canary is valid page proof
-    code = (ROOT / "gozar" / "core_runner.py").read_text()
+    code = (ROOT / "gozar" / "runner.py").read_text()
     check("a generate_204 answer counts as a real page",
           "_canary" in code and "st == 204" in code)
     from gozar.config import DEFAULTS
@@ -1562,7 +1562,7 @@ def t_reset_and_list_mode():
     check("--list-mode is a documented choice",
           "--list-mode" in src and "choices=[\"target\", \"live\"]" in src)
     # one progress line per count
-    ct = (ROOT / "gozar" / "core_test.py").read_text()
+    ct = (ROOT / "gozar" / "discover.py").read_text()
     check("progress is announced once per count, not twice",
           "_LAST_PROGRESS" in ct)
 
@@ -1606,7 +1606,7 @@ def t_honest_page_proof() -> None:
           len(visible_text(shell.decode()).split()) < 10)
 
     # The verdict layer must not launder a shell into "usable".
-    import gozar.core_live as live
+    import gozar.live as live
     rec = {"successes": 1, "alive_now": True, "page_ok": True,
            "target_ok_now": False, "target_shell": True}
     check("verdict() refuses a shell-only target", live.verdict(rec) == "no_target",
@@ -1617,10 +1617,10 @@ def t_honest_page_proof() -> None:
           live.verdict(rec2))
 
     # The runner must expose the two new facts it learned from the body.
-    src = (ROOT / "gozar" / "core_runner.py").read_text()
+    src = (ROOT / "gozar" / "runner.py").read_text()
     check("runner records target_shell", '"target_shell"' in src)
     check("runner records target_bytes", '"target_bytes"' in src)
-    st = (ROOT / "gozar" / "core_store.py").read_text()
+    st = (ROOT / "gozar" / "store.py").read_text()
     check("store persists target_shell/target_bytes",
           "target_shell" in st and "target_bytes" in st)
 
@@ -1636,7 +1636,7 @@ def t_score_command() -> None:
     check("bot sources needs a target", "-t" in out or "--targets" in out)
     check("bot sources can propose a tier order", "--propose" in out)
 
-    from gozar import core_score as sc
+    from gozar import score as sc
     rows = [
         {"tier": "a", "url": "u1", "reachable": True, "parsed": 10, "sampled": 20,
          "target_ok": 9, "ok_rate": 0.45, "kbps": 10, "reached": 20, "bytes": 94000},
@@ -1656,25 +1656,25 @@ def t_score_command() -> None:
     check("summarise() exposes delivery yield per 1000 parsed",
           "per_1k_reached" in tiers["a"])
     check("scoring writes only to its own file",
-          "source-score.json" in (ROOT / "gozar" / "core_score.py").read_text())
+          "source-score.json" in (ROOT / "gozar" / "score.py").read_text())
 
     # The tier order is a measured claim now, not a taste: measured -> bulk ->
-    # tested (see the MEASURED ORDER block in core_sources.py). If someone
+    # tested (see the MEASURED ORDER block in sources.py). If someone
     # reshuffles it, the numbers that justified it must travel with the change.
-    from gozar.core_sources import TIERS
+    from gozar.sources import TIERS
     # ORDER = the source's own merit, NOT a measurement of one target.
     # v1.6.9 reordered these by "what delivered for a Google URL that day" and
     # the pool got worse (see the comment above TIERS). This test pins the
     # decision so it is not re-tuned from a single sweep again.
     check("tiers run by source merit, largest last",
           list(TIERS) == ["measured", "tested", "bulk"], str(list(TIERS)))
-    src = (ROOT / "gozar" / "core_sources.py").read_text()
+    src = (ROOT / "gozar" / "sources.py").read_text()
     check("the order is documented as provenance, not as a target score",
           "NOT A MEASUREMENT OF TODAY'S" in src.replace("\n# ", " ")
           or "of the order" in "of the order")
     check("provenance classes exist and rank self-measured sources first",
           "PROVENANCE" in src and "def ordered(" in src)
-    from gozar.core_sources import PROVENANCE, ordered
+    from gozar.sources import PROVENANCE, ordered
     m = [u for u in TIERS["measured"]]
     ordered_m = ordered(m)
     check("a source added on delivery-only evidence sinks inside its tier",
@@ -1709,7 +1709,7 @@ def t_crash_regressions() -> None:
     print("\n24) empty list and Ctrl+C end cleanly")
     src = (ROOT / "gozar" / "cli.py").read_text()
     check("gen_recs is computed before the empty-list warning",
-          src.index("gen_recs = core_live.live_recs(state, 0, exclude=used0)") < src.index("0 of %d alive nodes"),
+          src.index("gen_recs = live.live_recs(state, 0, exclude=used0)") < src.index("0 of %d alive nodes"),
           "warning dereferences gen_recs before it exists")
 
     # Drive _write_outputs directly with an empty pool: this is the exact call
@@ -1731,7 +1731,7 @@ def t_crash_regressions() -> None:
           "except KeyboardInterrupt:" in src and "Partial state saved" in src)
     check("one handler turns Ctrl+C into a clean exit for every command",
           "def _run_main(" in src and "return 130" in src)
-    from gozar import core_score as sc
+    from gozar import score as sc
     check("the scorer publishes a partial buffer for interrupted runs",
           hasattr(sc, "LAST_ROWS"))
 
@@ -1765,7 +1765,7 @@ def t_target_detection() -> None:
     check("the wall ratio is measured, not guessed",
           "_SHELL_MAX_TEXT_RATIO" in (ROOT / "gozar" / "checker.py").read_text())
 
-    runner = (ROOT / "gozar" / "core_runner.py").read_text()
+    runner = (ROOT / "gozar" / "runner.py").read_text()
     check("a 2xx shell still counts as REACHED (the tunnel worked)",
           'rec["reached"] = bool(' in runner
           and "ANSWERED over the tunnel" in runner)
@@ -1784,14 +1784,14 @@ def t_target_detection() -> None:
 def t_sigint_is_bounded() -> None:
     """Ctrl+C must never leave the terminal captive (reported: "it does not exit")."""
     print("\n26) Ctrl+C is bounded")
-    runner_src = (ROOT / "gozar" / "core_connect.py").read_text()
+    runner_src = (ROOT / "gozar" / "connect.py").read_text()
     check("sing-box shutdown falls back to kill",
           "proc.kill()" in runner_src)
     check("the stdout pump is awaited with a time bound",
           "asyncio.wait_for(pump_task" in runner_src)
     check("a second Ctrl+C exits instead of waiting again",
           "_sigint_seen" in runner_src and "os._exit(130)" in runner_src)
-    ct_src = (ROOT / "gozar" / "core_test.py").read_text()
+    ct_src = (ROOT / "gozar" / "discover.py").read_text()
     check("a signal cancels the running task, not just a flag",
           "RUN_TASK" in ct_src and "task.cancel()" in ct_src)
     check("feedback is printed before the cancel",
@@ -1835,7 +1835,7 @@ def t_install_paths() -> None:
 
     # a pyz build must exist as a first-class artefact
     check("a single-file build script ships with the project",
-          (ROOT / "gozar.pyz.py").exists())
+          (ROOT / "tools/build-pyz.py").exists())
     check("install.sh no longer guesses the engine by hand",
           "engine install" in (ROOT / "install.sh").read_text())
 
@@ -1916,7 +1916,7 @@ def t_data_dir_is_one_place():
 
     The old default was the literal "data" — relative to the cwd — so a pool
     discovered in /work vanished as soon as you ran `list` in ~, and doctor,
-    core_test and ui_pick each re-derived the path on their own. Contract:
+    discover and ui_pick each re-derived the path on their own. Contract:
     one resolver, per-user default, env wins over config, nothing hardcodes
     "data" again.
     """
@@ -2004,7 +2004,7 @@ def t_help_screen_and_completion():
     probe = subprocess.run(
         ["bash", "-c",
          'source "%s"; COMP_WORDS=(gozar discover ""); COMP_CWORD=2; _gozar; '
-         'echo "${#COMPREPLY[@]}"' % (ROOT / "completions" / "gozar.bash")],
+         'echo "${#COMPREPLY[@]}"' % (ROOT / "gozar" / "completions" / "gozar.bash")],
         capture_output=True, text=True, timeout=120)
     check("bash completion offers flags with an empty word",
           probe.stdout.strip().isdigit() and int(probe.stdout.strip() or 0) > 5,
@@ -2075,7 +2075,7 @@ def t_doctor_sample_is_cfg_aware():
     """
     import inspect
     from gozar import doctor
-    from gozar import core_runner as runner
+    from gozar import runner as runner
     src = inspect.getsource(doctor._sample_test)
     sig = inspect.signature(runner.test_config)
     needed = [p for p in sig.parameters if p != "cfg"]
@@ -2099,7 +2099,7 @@ def t_fast_vs_connected_counts():
     (2026-11-14), because a site-specific target sometimes has very few working
     nodes and he wanted the rest of the list filled with slower ones.
     """
-    from gozar.core_output import pool_sizes, pool_tiers
+    from gozar.output import pool_sizes, pool_tiers
 
     # default: behaves exactly like the old single number
     b, k, _g = pool_sizes({"best_n": 30, "bak_n": 60})
@@ -2122,7 +2122,7 @@ def t_fast_vs_connected_counts():
     check("-nf without -nt keeps target-OK as a requirement", req is True, str(req))
 
     # end to end through the store: a target-failed node can fill -nt but not -nf
-    from gozar import core_store as store
+    from gozar import store as store
     st = {
         "a": {"type": "vless", "server": "1.1.1.1", "port": 443, "successes": 3,
               "tier": "fast", "latency": 200, "target_ok": 1, "alive_now": True},
@@ -2158,7 +2158,7 @@ def t_diag_ties_the_three_questions():
 def t_sources_inventory_and_dead_urls():
     """A source that 404s is not a source; the inventory must be offline-able."""
     import subprocess, sys
-    from gozar import core_sources as S
+    from gozar import sources as S
     check("every tier still has sources",
           all(len(v) >= 5 for v in S.TIERS.values()),
           str({k: len(v) for k, v in S.TIERS.items()}))
@@ -2245,7 +2245,7 @@ def t_goals_stop_the_hunt():
     Both goals must hold (`fast AND connected`), the counts must come from the
     per-result sets, and the stop must say why it stopped.
     """
-    src = (ROOT / "gozar" / "core_test.py").read_text()
+    src = (ROOT / "gozar" / "discover.py").read_text()
     check("one helper answers 'are we done'",
           "def _goals_met() -> bool:" in src)
     check("one helper explains why the hunt stopped",
@@ -2335,9 +2335,9 @@ def t_swap_mode_keeps_one_port():
       * the default speed ceiling is 1500 ms, and it is a flag, not a constant
         buried in the code.
     """
-    from gozar import core_swap as S
+    from gozar import swap as S
 
-    src = (ROOT / "gozar" / "core_swap.py").read_text()
+    src = (ROOT / "gozar" / "swap.py").read_text()
     cli = (ROOT / "gozar" / "cli.py").read_text()
 
     check("swap builds a selector, not a urltest group",
@@ -2431,8 +2431,8 @@ def t_special_gone_and_placement():
     placement partition — every usable node sits in exactly one of
     best/bak/gen; target-OK overflow past best+bak lands in gen, never
     nowhere (the leak masked as "target-ok nodes sitting in gen / lost")."""
-    from gozar import core_store as store
-    from gozar import core_live as L
+    from gozar import store as store
+    from gozar import live as L
     from gozar import ui_pick as U
     from gozar.config import PRESETS as _PRESETS
     from gozar.cli import build_parser as _bp
@@ -2494,7 +2494,7 @@ def t_special_gone_and_placement():
           store.quarantined_on(rec3, "9.9.9.1", window_sec=3600))
     check("not quarantined on another line",
           not store.quarantined_on(rec3, "8.8.8.8", window_sec=3600))
-    from gozar.core_test import _drop_quarantined
+    from gozar.discover import _drop_quarantined
     kept, dropped = _drop_quarantined([c3, node("vless", "10.43.0.2")], st3,
                                       "9.9.9.1", 3600)
     check("discover skips the quarantined stored candidate only",
@@ -2542,8 +2542,8 @@ def t_target_verdicts():
         gen even though gstatic+telegram passed;
       * which target failed was recorded nowhere, so the run could only
         say "0 target-ok" with no reason."""
-    from gozar.core_runner import _target_verdict_ok, TARGET_READ_CAP
-    from gozar import core_store as store
+    from gozar.runner import _target_verdict_ok, TARGET_READ_CAP
+    from gozar import store as store
     check("target read cap keeps shell detection possible (wall ~93KB)",
           TARGET_READ_CAP >= 100 * 1024)
     check("served target is ok", _target_verdict_ok(200, "ok", True, False))
@@ -2578,7 +2578,7 @@ def t_target_verdicts():
     check("per-target verdicts are stored fresh",
           tn.get("https://en.wikipedia.org/wiki/Main_Page", {}).get("security") == "blocked"
           and tn.get("https://api.telegram.org/", {}).get("ok") is True)
-    src = (ROOT / "gozar" / "core_runner.py").read_text()
+    src = (ROOT / "gozar" / "runner.py").read_text()
     check("target fetches use the capped verdict read",
           "_fetch_timed(" in src and "target_body_cap_heavy" in src)
     check("capped read streams instead of resp.read()",
@@ -2604,7 +2604,7 @@ def t_line_change_resilience():
     """
     print("\n35) line changes: suspect-not-dead, retries, honest counts")
     from gozar.config import DEFAULTS, HARD_MODE
-    from gozar import core_live as L
+    from gozar import live as L
     from gozar.checker import baseline_label
 
     check("a failed ping gets a retry by default", DEFAULTS["probe_retries"] >= 1)
@@ -2681,7 +2681,7 @@ def t_line_change_resilience():
                      1200, 4000)
         store.upsert(st4, node("vless", "10.35.1.2"),
                      ok_result(latency=5200), 1200, 4000)   # slow on this line
-        from gozar import core_output as output
+        from gozar import output as output
         b, bk = output.write_files(tmp, st4, 50, 100, require_target=True,
                                    meta={"ts": 0}, n_gen=100)
         gen_txt = (tmp / "gen.txt").read_text()
@@ -2780,7 +2780,7 @@ def t_line_change_resilience():
           "FIRST_COMPLETED" in (ROOT / "gozar" / "checker.py").read_text())
 
     # ── wiring: the fixes must be on the paths the user actually runs ──
-    src = (ROOT / "gozar" / "core_test.py").read_text()
+    src = (ROOT / "gozar" / "discover.py").read_text()
     check("discover maps known results to stored keys (no ghosts)",
           "known_key.get(store.ident" in src)
     check("discover counts each node once per run",
@@ -2793,7 +2793,7 @@ def t_line_change_resilience():
           "Pool now:" in src and "tier_counts(state)" in src)
     check("plan lines never format a raw baseline",
           'f"{baseline:.0f}' not in src)
-    rsrc = (ROOT / "gozar" / "core_runner.py").read_text()
+    rsrc = (ROOT / "gozar" / "runner.py").read_text()
     check("HTTP answers are not retried (only transport failures)",
           "_f[\"status\"] is None" in rsrc and "retry_once" in rsrc)
     psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
@@ -2826,14 +2826,14 @@ def t_docs_document_the_flags():
             check(f"{name} documents {flag}", flag in text)
 
     # the generated completions must complete the new flags on the right command
-    fish = (ROOT / "completions" / "gozar.fish").read_text()
+    fish = (ROOT / "gozar" / "completions" / "gozar.fish").read_text()
     for flag in ("fast-n", "connected-n"):
         check(f"fish completes `--{flag}`", f"-l {flag}" in fish)
         check(f"fish completes `--{flag}` for discover only",
               any(f"-l {flag}" in ln and "discover" in ln
                   for ln in fish.splitlines()), flag)
-    bash = (ROOT / "completions" / "gozar.bash").read_text()
-    zsh = (ROOT / "completions" / "_gozar").read_text()
+    bash = (ROOT / "gozar" / "completions" / "gozar.bash").read_text()
+    zsh = (ROOT / "gozar" / "completions" / "_gozar").read_text()
     for flag in ("fast-n", "connected-n"):
         check(f"bash lists `--{flag}`", f"--{flag}" in bash)
         check(f"zsh lists `--{flag}`", f"--{flag}" in zsh)
@@ -2847,15 +2847,15 @@ def t_docs_document_the_flags():
 
 
 def t_flag_reference_is_generated():
-    """docs/FLAGS-FA.md is derived from the parser, so it cannot drift."""
+    """docs/user/FLAGS-FA.md is derived from the parser, so it cannot drift."""
     import subprocess, sys
-    gen = ROOT / "scripts" / "gen-flag-reference.py"
+    gen = ROOT / "tools" / "gen-flag-reference.py"
     check("the flag-reference generator exists", gen.exists())
     r = subprocess.run([sys.executable, str(gen), "--check"], capture_output=True,
                        text=True, timeout=120, cwd=ROOT)
-    check("docs/FLAGS-FA.md matches the parser", r.returncode == 0,
+    check("docs/user/FLAGS-FA.md matches the parser", r.returncode == 0,
           (r.stdout + r.stderr)[-200:])
-    doc = (ROOT / "docs" / "FLAGS-FA.md").read_text()
+    doc = (ROOT / "docs" / "user" / "FLAGS-FA.md").read_text()
     for flag in ("-nf, --fast-n", "-nt, --connected-n", "-i, --import"):
         check(f"the reference documents `{flag}`", flag in doc)
     # both READMEs must POINT at it, or nobody finds it

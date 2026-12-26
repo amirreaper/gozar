@@ -66,7 +66,7 @@ def last_verdict(r: dict, now: int | None = None) -> str:
     res = r.get("last_result") or ("ok" if r.get("successes") else "—")
     # a node can be alive (carries a page) yet fail the target: say so plainly
     # instead of printing a generic "error" that looks like a dead node.
-    from .core_store import target_now
+    from .store import target_now
     if r.get("alive_now") and r.get("target_ok_now") is not None and not target_now(r):
         # alive but target failed: the honest label is "no_target" (or "no_page"
         # when it could not even open a page), never a bare "error".
@@ -105,7 +105,7 @@ def node_mark(r: dict, fast_ms=1200) -> str:
     # "◆" = alive but NOT target-passing *right now*. The lifetime counter
     # (target_ok) must not be used here: a node that passed a target last month
     # and failed today is a gen node, not a best one.
-    from .core_store import target_now
+    from .store import target_now
     if r.get("target_ok_now") is None:
         # liveness-only run (no targets configured): the node is alive and that
         # is all we claim — show the speed glyph, not the "no-target" diamond.
@@ -691,3 +691,137 @@ def compact_progress(tag, done, total, alive, fast, best_n, elapsed_s, tok=None,
     return (f"  {c(CYN, tag.strip()[:12].ljust(12))} {_bar(frac, 10, CYN)} "
             f"{done:>4}/{total:<4} alive {alive:<3} t-ok {(tok or 0):<3}"
             f"{tail} {c(GRY, _dur(elapsed_s))}")
+
+
+def _tally_text(tally: dict) -> str:
+    """Rejection taxonomy as one summary line (round 14)."""
+    parts = []
+    for key, label in (("dead", "dead"), ("target_timeout", "target timeout"),
+                       ("no_page", "no-page"),
+                       ("refused_or_shell", "refused/shell"),
+                       ("leak", "leak"), ("connected", "connected-only"),
+                       ("target_ok", "target-ok")):
+        if tally.get(key):
+            parts.append(f"{label} {tally[key]}")
+    return " · ".join(parts) or "—"
+
+
+def _print_run_table(summary, kind="discover", profile=None, lists=None,
+                     interrupted=False):
+    """End-of-run report (round 14): the line first, then what was tested
+    and how nodes were rejected, then the lists produced, then the alive
+    groups and the fastest few. before this, the final screen showed only
+    alive nodes — a finished run and an interrupted one looked the same,
+    and nobody could tell dead from timeout from refused at a glance.
+    """
+    summary = summary or {}
+    prof = profile or summary.get("line_profile") or {}
+    derived = summary.get("derived") or {}
+    tally = summary.get("tally") or {}
+    lines = []
+    _vals = []
+    if prof.get("baseline_ms"):
+        _vals.append(f"ping {prof['baseline_ms']:.0f}ms")
+    if prof.get("jitter_ms"):
+        _vals.append(f"jitter {prof['jitter_ms']:.0f}ms")
+    if prof.get("kbps"):
+        _vals.append(f"download {prof['kbps']:.0f} KB/s")
+    if derived.get("test_concurrency"):
+        _vals.append(f"concurrency {derived['test_concurrency']}")
+    if _vals:
+        lines.append(("line", " · ".join(_vals)))
+    if kind == "check":
+        if summary.get("tested"):
+            lines.append(("re-checked",
+                          f"{summary['tested']} stored node(s)"))
+        _alive = summary.get("alive", 0)
+        _tok = summary.get("target_ok", 0)
+        if _alive or _tok:
+            lines.append(("alive",
+                          f"{_alive}  ·  target-ok {_tok}"))
+        _chg = []
+        for _k, _lab in (("died", "died"), ("revived", "revived")):
+            _v = summary.get(_k)
+            _n = len(_v) if isinstance(_v, (list, tuple, set)) else _v
+            if _n:
+                _chg.append(f"{_lab} {_n}")
+        for _k, _lab in (("promoted", "promoted"), ("demoted", "demoted"),
+                         ("removed", "removed")):
+            if summary.get(_k):
+                _chg.append(f"{_lab} {summary[_k]}")
+        if _chg:
+            lines.append(("changed", " · ".join(_chg)))
+        if tally:
+            lines.append(("outcomes", _tally_text(tally)))
+    else:
+        _tested = summary.get("tested", 0)
+        _sampled = summary.get("sampled", 0)
+        if _tested or _sampled:
+            lines.append(("tested",
+                          f"{_tested} tested"
+                          + (f" of {_sampled} sampled" if _sampled else "")))
+        if tally:
+            lines.append(("outcomes", _tally_text(tally)))
+        _alive = summary.get("alive", 0)
+        _tok = summary.get("target_ok", 0)
+        if _alive or _tested:
+            lines.append(("alive",
+                          f"{_alive}  (target-ok {_tok}"
+                          f" · connected-only {_alive - _tok})"))
+    if lists:
+        _lp = " · ".join(f"{k} {lists[k]}"
+                         for k in ("best", "bak", "gen", "ok") if k in lists)
+        if _lp:
+            lines.append(("lists", _lp
+                          + (f"   → {lists['dir']}" if lists.get("dir") else "")))
+    if lines:
+        _title = "check summary" if kind == "check" else "run summary"
+        if interrupted:
+            _title += " — interrupted, partial"
+        print(card(lines, title=_title))
+    rows = summary.get("run_nodes") or []
+    if not rows:
+        return
+    fast_thr = summary.get("fast_threshold_ms") or 1200
+    groups = [
+        ("fast  · best", [r for r in rows if r.get("target_ok")
+                          and (r.get("latency") or 1e9) <= fast_thr], "★"),
+        ("slower · bak", [r for r in rows if r.get("target_ok")
+                          and (r.get("latency") or 1e9) > fast_thr], "●"),
+        ("connected · no target", [r for r in rows if not r.get("target_ok")], "◆"),
+    ]
+    total = len(rows)
+    print(f"\n  {c(BOLD, 'alive in this run')} "
+          f"{c(GRY, f'· {total} node(s) · fast ≤ {fast_thr:.0f} ms')}")
+    shown = 0
+    for title, items, mark in groups:
+        if not items:
+            continue
+        items.sort(key=lambda r: r.get("latency") or 1e9)
+        print(f"\n  {c(CYN, title)} {c(GRY, f'({len(items)})')}")
+        cap = 12 if shown < 24 else 4          # first groups get the room
+        for r in items[:cap]:
+            lat = r.get("latency")
+            lat_s = f"{lat:.0f}ms" if lat else "—"
+            srv = f"{str(r['server'])}:{r['server_port']}"
+            # the glyph must agree with the GROUP: a fast-but-target-failed node
+            # is ◆ here, never ★ (the run table said both, which is worse than
+            # saying neither)
+            mark = "◆" if not r.get("target_ok") else (
+                "★" if (r.get("latency") or 1e9) <= fast_thr else "●")
+            print(f"    {c(GRY if not r.get('target_ok') else '', mark)} "
+                  f"{c(BLU, str(r['type']).ljust(10))} {srv:<30}"
+                  f" {bar_ms(lat)} {lat_s:>7}")
+            shown += 1
+        if len(items) > cap:
+            print(c(GRY, f"    … and {len(items) - cap} more "
+                             f"(see `gozar list`)"))
+    _fast5 = sorted([r for r in rows if r.get("target_ok")],
+                    key=lambda r: r.get("latency") or 1e9)[:5]
+    if _fast5:
+        print(c(GRY, "\n  fastest:  ")
+              + " · ".join(f"{c(YEL, '★')} {r['type']} "
+                           f"{r['server']}:{r['server_port']} "
+                           f"{(r.get('latency') or 0):.0f}ms" for r in _fast5))
+    print(c(GRY, "\n  ★ fast  ● slower-but-working  ◆ connected, target not reached"
+                     "   · full lists: gozar list"))

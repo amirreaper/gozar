@@ -33,29 +33,31 @@ gozar/
 ├── install.sh              # installs sing-box + venv (arch-detect)
 ├── config.json             # user overrides (defaults live in gozar/config.py)
 ├── requirements.txt        # aiohttp + aiohttp-socks (vendored under vendor/)
-├── completions/            # GENERATED from argparse (scripts/gen-completions.py)
-│   ├── gozar.fish · gozar.bash · _gozar
-├── scripts/
-│   ├── gozar              # the installed command (explains a broken import)
-│   ├── gozar-rescue.py    # standalone diagnosis, imports nothing from the project
-│   └── gen-completions.py # rewrites completions/ from the parser
+├── tools/                  # dev tools (not shipped in the wheel)
+│   ├── gen-completions.py  # rewrites gozar/completions/ from the parser
+│   ├── gen-flag-reference.py # rewrites docs/user/FLAGS-FA.md from the parser
+│   ├── build-pyz.py        # writes dist/gozar.pyz (single-file build)
+│   └── rescue.py           # standalone diagnosis, imports nothing from the project
+├── packaging/
+│   └── gozar         # the installed `gozar` command (explains a broken import)
+├── gozar/completions/      # GENERATED from argparse (tools/gen-completions.py)
 └── gozar/                  # the python package
     ├── cli.py              # CLI: argument parsing, command dispatch, cmd_* functions
     │
-    ├── core_ui.py          # ⊙ shared vocabulary: OK/WARN/FAIL, say(), Ledger, wrap, table
+    ├── ui.py          # ⊙ shared vocabulary: OK/WARN/FAIL, say(), Ledger, wrap, table
     ├── doctor_checks.py    # ⊙ every doctor check as its own function + a registry
     ├── engines.py          # ⊙ the ONE resolver for the sing-box binary + version probe
     │
     ├── config.py           # DEFAULTS + load_config
-    ├── core_sources.py     # measured/tested/bulk tiers + protocol sources
-    ├── core_parser.py      # link → config dict (vless/vmess/trojan/ss/hy2/tuic/anytls)
-    ├── core_runner.py      # sing-box instance(s) + real fetch + exit-IP tunnel proof
-    ├── core_test.py        # cascade discover + check, adaptive thresholds
-    ├── core_store.py       # state.json: upsert/score/prune + selectors + freshness
-    ├── core_output.py      # best/bak/gen .txt+.json+.summary.txt + sing-box group build
-    ├── core_connect.py     # urltest group connect (nodes engine)
-    ├── core_live.py        # live status board for a running tunnel
-    ├── core_score.py       # source scoring against one target
+    ├── sources.py     # measured/tested/bulk tiers + protocol sources
+    ├── parser.py      # link → config dict (vless/vmess/trojan/ss/hy2/tuic/anytls)
+    ├── runner.py      # sing-box instance(s) + real fetch + exit-IP tunnel proof
+    ├── discover.py        # cascade discover + check, adaptive thresholds
+    ├── store.py       # state.json: upsert/score/prune + selectors + freshness
+    ├── output.py      # best/bak/gen .txt+.json+.summary.txt + sing-box group build
+    ├── connect.py     # urltest group connect (nodes engine)
+    ├── live.py        # live status board for a running tunnel
+    ├── score.py       # source scoring against one target
     ├── thresholds.py       # adaptive fast/keep ceilings from your baseline
     ├── ui_pick.py          # interactive picker — curses TUI / stdin menu fallback
     ├── doctor.py           # ⊙ the running ORDER: static checks → live checks → verdict
@@ -65,14 +67,14 @@ gozar/
 ```
 
 `⊙` marks the shared pieces. The rule is one sentence: **wording lives in
-`core_ui`, decisions live in the module that owns the fact, and `cli.py` only
+`ui`, decisions live in the module that owns the fact, and `cli.py` only
 routes.** A command never invents its own `[WARN]` or its own exit code any more.
 
 ### The three seams, with the code
 
 ```python
 # 1. one vocabulary — every command speaks it
-from .core_ui import OK, WARN, FAIL, say, Ledger
+from .ui import OK, WARN, FAIL, say, Ledger
 ledger = Ledger()
 ledger.check(OK, "python 3.13")
 ledger.check(FAIL, "sing-box not found")
@@ -120,7 +122,7 @@ Two commands settle it, and neither needs the package to import:
 
 ```bash
 gozar selfcheck          # if gozar runs at all: launcher → interpreter → files
-python3 scripts/gozar-rescue.py    # if it does not: standalone, imports nothing
+python3 tools/rescue.py    # if it does not: standalone, imports nothing
 ```
 
 The fix that avoids all four, and the one to recommend to anyone who is not
@@ -166,8 +168,8 @@ gozar completion bash               # or just print it and redirect it yourself
 They are generated from `argparse`, not written by hand:
 
 ```bash
-python3 scripts/gen-completions.py           # regenerate all three
-python3 scripts/gen-completions.py --check   # fails if they drifted
+python3 tools/gen-completions.py           # regenerate all three
+python3 tools/gen-completions.py --check   # fails if they drifted
 ```
 
 > `pip install gozar` will work once the package is on PyPI. Until then it is
@@ -293,7 +295,7 @@ How it is built, and why:
 
 Switches: `--standby K`, `--min MS`, `--probe-every SEC`, `--fail-streak N`,
 `--no-failover` (manual swaps only), `--no-keys` (headless), `--port`,
-`--from best|bak|gen|all`. Full reference: [`docs/FLAGS-FA.md`](docs/FLAGS-FA.md).
+`--from best|bak|gen|all`. Full reference: [`docs/user/FLAGS-FA.md`](docs/user/FLAGS-FA.md).
 
 ## Line changes & noisy lines — a verdict is measured on ONE line, at ONE moment
 
@@ -536,9 +538,9 @@ no target** — capped, with the full lists one `gozar list` away.
 
 ## Every flag, in one place
 
-`gozar <cmd> -h` is the source of truth for one command; **`docs/FLAGS-FA.md`**
+`gozar <cmd> -h` is the source of truth for one command; **`docs/user/FLAGS-FA.md`**
 is the generated reference for all of them (every command, every flag, Persian
-one-liners). It is produced from the parser by `scripts/gen-flag-reference.py`,
+one-liners). It is produced from the parser by `tools/gen-flag-reference.py`,
 and a contract fails if it is out of date — that is the only way a reference
 stays true.
 

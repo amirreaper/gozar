@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Generate docs/FLAGS-FA.md from argparse — never from memory.
+"""Generate docs/user/FLAGS-FA.md from argparse — never from memory.
 
 The flags existed in code and were described nowhere (`-nf`/`-nt` shipped that
 way, reported 2026-11-14). A hand-written reference would drift within a week,
 so this one is derived: it walks the real parser and prints what it finds.
 
-    python3 scripts/gen-flag-reference.py          # rewrite the file
-    python3 scripts/gen-flag-reference.py --check   # exit 1 if it is stale
+    python3 tools/gen-flag-reference.py          # rewrite the file
+    python3 tools/gen-flag-reference.py --check   # exit 1 if it is stale
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "docs" / "FLAGS-FA.md"
+OUT = ROOT / "docs" / "user" / "FLAGS-FA.md"
 VERSION = (ROOT / "gozar" / "__init__.py").read_text().split('"')[1]
 
 ORDER = ["discover", "check", "loop", "connect", "run", "list", "pick", "drop",
@@ -48,7 +48,7 @@ def build() -> str:
 
     out = ["# مرجع پرچم‌ها — هر دستور، همهٔ پرچم‌هایش", "",
            "> این فایل **از خود پارسر تولید می‌شود** "
-           "(`scripts/gen-flag-reference.py`)، پس نمی‌تواند از کد عقب بماند.",
+           "(`tools/gen-flag-reference.py`)، پس نمی‌تواند از کد عقب بماند.",
            "> اگر پرچمی این‌جا نیست، وجود ندارد؛ اگر این‌جاست، همان توضیحی را دارد "
            "که `gozar <cmd> -h` می‌دهد.", ">",
            f"> نسخه: v{VERSION} · هر دستور `-h` مستقل خودش را هم دارد.", "",
@@ -81,8 +81,8 @@ def main() -> int:
     text = build()
     if "--check" in sys.argv:
         if not OUT.exists() or OUT.read_text() != text:
-            print("docs/FLAGS-FA.md is OUT OF DATE — run "
-                  "python3 scripts/gen-flag-reference.py")
+            print("docs/user/FLAGS-FA.md is OUT OF DATE — run "
+                  "python3 tools/gen-flag-reference.py")
             return 1
         print("flag reference is in sync with argparse")
         return 0

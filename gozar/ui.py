@@ -1,4 +1,4 @@
-"""core_ui — the small vocabulary every command speaks.
+"""ui — the small vocabulary every command speaks.
 
 Why this module exists
 ---------------------

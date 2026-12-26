@@ -12,3 +12,4 @@ cache.db
 build/
 dist/
 *.egg-info/
+/gozar.pyz

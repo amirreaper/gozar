@@ -33,10 +33,10 @@ def _persist_all(cfg: dict | None, state: dict, state_path: Path) -> None:
 
     This used to be its own copy of the selection logic while `drop` had none
     at all, which is how a deleted node kept appearing in `list` and stayed
-    connectable (2026-11-30). There is now one implementation in core_output
+    connectable (2026-11-30). There is now one implementation in output
     and both entry points call it.
     """
-    from . import core_output as output, core_store as store
+    from . import output as output, store as store
     try:
         store.save(state_path, state)
         output.refresh_pool(state_path.parent, state, cfg or {})
@@ -55,12 +55,12 @@ def load_nodes(state: dict, require_target: bool = False,
     them — the picker must show the pool the last check actually produced,
     not the pool from the last successful run.
     """
-    from .core_store import is_dead
+    from .store import is_dead
     group_g, group_a, group_b, group_gen, group_c, group_d = [], [], [], [], [], []
     for ident, r in state.items():
         if r.get("successes", 0) < 1 and not r.get("golden"):
             continue
-        from .core_store import target_now
+        from .store import target_now
         if require_target and not target_now(r) and not r.get("golden"):
             continue
         item = (ident, r)
@@ -118,7 +118,7 @@ def row(idx: int, ident: str, r: dict, width: int = 100) -> str:
     glyph = {"F": "★", "B": "●", "G": "◆", "X": "☓", ".": "·", "⭐": "⭐", "?": "?"}.get(mark, "·")
     stab = r.get("stability", 0) * 100
     # tgt column = the CURRENT target verdict, not a lifetime ratio
-    from .core_store import target_now
+    from .store import target_now
     if dead:
         tgt = "dead"
     elif r.get("suspect"):
@@ -242,14 +242,14 @@ USABLE_TIERS = ("fast", "backup", "general")
 
 
 def _node_matches(r: dict, flt) -> bool:
-    from .core_store import is_dead
+    from .store import is_dead
     if flt == "golden":
         return bool(r.get("golden"))
     if flt == "dead":
         return r.get("alive_now") is False or r.get("tier") == "dead"
     if is_dead(r):
         return False           # dead nodes only ever appear under the dead filter
-    from .core_store import target_now
+    from .store import target_now
     if flt is None:
         # default view = every node that passed the targets in its LAST check,
         # whatever its tier (the old fast/backup-only view hid target-ok
@@ -301,7 +301,7 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
     """curses picker. Returns ident to connect, or None if aborted.
     Always saves state and outputs on every change and on Ctrl+C / exit."""
     import curses
-    from . import core_store as store
+    from . import store as store
 
     picked = {"ident": None}
     flt = {"v": start_filter}
@@ -448,7 +448,7 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
 def _menu(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None) -> str | None:
     """Fallback picker for non-TTY: numbered list, command loop on stdin.
     Saves state & outputs after every action and on Ctrl+C / EOF."""
-    from . import core_store as store
+    from . import store as store
     w = 100
     flt = {"v": start_filter}
 
@@ -568,7 +568,7 @@ async def _own_ip_for_verify(cfg: dict) -> tuple[str | None, str | None]:
 
 def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
              start_from: str = "all") -> int:
-    from . import core_connect, core_store as store
+    from . import connect, store as store
     data = Path(resolve_data_dir(cfg))
     sp = data / "state.json"
     state = store.load(sp)
@@ -614,8 +614,8 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
     # record can be minutes/hours old, so the chosen node is tested once more
     # (echo + page proof + exit proof). Dead → refuse, and say why.
     if cfg.get("verify_before_connect", True):
-        from . import core_test as ct
-        from . import core_runner as runner
+        from . import discover as ct
+        from . import runner as runner
         verify_cfg = ct.cfg_for_test_lite(cfg) if hasattr(ct, "cfg_for_test_lite") else dict(cfg)
         verify_cfg["_page_urls"] = [u for u in (cfg.get("page_probe_urls") or []) if u]
         try:
@@ -624,7 +624,7 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
             verify_cfg["_exit_urls"] = list(cfg.get("exit_probe_urls") or [])
             log.info("Verifying %s:%s before connecting (echo + page + exit proof)...",
                      rec.get("server"), rec.get("server_port"))
-            _parsed = __import__("gozar.core_parser",
+            _parsed = __import__("gozar.parser",
                                  fromlist=["parse"]).parse(rec.get("raw", ""))
             res = asyncio.run(runner.test_config(
                 _parsed,
@@ -692,14 +692,14 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
 
     log.info("Connecting to %s:%s (%s, %s)...", rec.get("server"),
              rec.get("server_port"), rec.get("type"), _lat(rec))
-    return asyncio.run(core_connect.run_connect(
+    return asyncio.run(connect.run_connect(
         data, mode=mode, port=port, pin_index=0, source="best", recs=[rec],
         quic_block=bool(cfg.get("quic_block", False))))
 
 
 def cmd_drop(cfg, short_id: str) -> int:
     """Delete a node by its short id (first chars of ident) or by list index."""
-    from . import core_store as store
+    from . import store as store
     data = Path(resolve_data_dir(cfg))
     sp = data / "state.json"
     state = store.load(sp)
@@ -740,7 +740,7 @@ def cmd_drop(cfg, short_id: str) -> int:
     # the pool files are what `list` and `connect` read; leaving them alone is
     # how a deleted node kept showing up (2026-11-30)
     try:
-        from . import core_output as out
+        from . import output as out
         out.refresh_pool(data, state, cfg)
     except Exception as e:                               # noqa: BLE001
         log.warning("deleted from state, but the pool files did not refresh: %s", e)

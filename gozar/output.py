@@ -4,8 +4,8 @@ import json
 import time
 from pathlib import Path
 
-from . import core_runner as runner
-from . import core_store as store
+from . import runner as runner
+from . import store as store
 
 
 def _write(out_dir: Path, best_recs, bak_recs, state: dict, meta: dict,
@@ -109,7 +109,7 @@ def pool_tiers(cfg: dict) -> tuple[str, str, bool]:
     - `-nt N` (connected count): the question is "how many simply WORK here".
       Requiring target-proof would answer a different question, so best/bak may
       fall back to connected-but-unproven nodes (they are still ranked after the
-      proven ones — see core_live.split_lists). This is what a site-specific
+      proven ones — see live.split_lists). This is what a site-specific
       target needs: very few nodes pass it, but plenty still tunnel.
     - `-nf N` (fast count) keeps best on the fast tier: speed is the point.
     """
@@ -147,7 +147,7 @@ def refresh_pool(out_dir: Path, state: dict, cfg: dict | None = None) -> int:
     # -nt means "I want N connected ones, target-proof is a ranking not a gate"
     require_target = require_target and not cfg.get("conn_n")
     # default keeps target-OK first; with -nt the lists may be topped up from
-    # the connected-but-unproven pool (see core_live.split_lists)
+    # the connected-but-unproven pool (see live.split_lists)
     res = write_files(out_dir, state, n_best, n_bak, require_target, meta,
                       n_gen=n_gen, best_tiers=best_t, bak_tiers=bak_t)
     # ok.txt is the strict subset: nodes that passed every target
@@ -182,7 +182,7 @@ def write_files(out_dir: Path, state: dict, n_best: int, n_bak: int,
     used_ids = best_ids | {store.ident(r) for r in bak_recs}
     # gen holds EVERY remaining usable node — n_gen no longer caps the
     # file (an alive node dropped for a size knob was the 2026-12-25 bug).
-    from . import core_live as _live_mod
+    from . import live as _live_mod
     gen_recs = _live_mod.live_recs(state, 0, exclude=used_ids)
     return _write(out_dir, best_recs, bak_recs, state, meta, gen_recs=gen_recs)
 
@@ -221,7 +221,7 @@ def build_singbox_config(recs, mixed_port=2080, tun=False, quic_block=False):
     for i, r in enumerate(recs):
         if not r.get("raw"):
             continue
-        from . import core_parser as parser
+        from . import parser as parser
         cfg = parser.parse(r["raw"])
         if not cfg:
             continue

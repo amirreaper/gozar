@@ -8,10 +8,10 @@ import signal
 import sys
 from pathlib import Path
 
-from . import core_output as out
-from . import core_parser as parser
-from . import core_runner as runner
-from . import core_store as store
+from . import output as out
+from . import parser as parser
+from . import runner as runner
+from . import store as store
 
 log = logging.getLogger("core.connect")
 

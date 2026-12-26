@@ -1,5 +1,5 @@
 # fish completion for `gozar` — GENERATED from argparse (gozar/cli.py).
-# Do not edit by hand: python3 scripts/gen-completions.py rewrites it,
+# Do not edit by hand: python3 tools/gen-completions.py rewrites it,
 # and tests/test_contracts.py fails when it is out of date.
 
 set -l gozar_cmds discover check loop connect swap run pick drop list status verify calibrate sources config selfcheck diag doctor completion engine

@@ -9,7 +9,7 @@ A check is a function of its inputs that returns one of three words:
 No printing, no counters, no shared state. That means:
 
   * each check can be run on its own from a test (`checks.run("engine")`);
-  * the reporting style is decided in one place (core_ui), not in each check;
+  * the reporting style is decided in one place (ui), not in each check;
   * adding a check is adding one function + one registry line;
   * `gozar doctor --only engine` and the full run share the same code path.
 
@@ -26,8 +26,8 @@ import os
 import sys
 from pathlib import Path
 
-from . import core_ui as U
-from .core_ui import FAIL, OK, WARN
+from . import ui as U
+from .ui import FAIL, OK, WARN
 
 # A check is: name -> (title, callable(cfg) -> (status, message))
 _REGISTRY: list[tuple[str, str, object]] = []

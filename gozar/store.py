@@ -509,7 +509,7 @@ def general(state, n=100, exclude=None, allow_recent_fails=2):
         if (r.get("consecutive_fails", 0) > allow_recent_fails
                 and not r.get("golden") and not r.get("suspect")):
             continue
-        # same evidence gates core_live applies, so gen.txt cannot contain a
+        # same evidence gates live applies, so gen.txt cannot contain a
         # node the live pool would reject (and counts stay == files)
         if r.get("leak"):
             continue

@@ -333,7 +333,7 @@ PROTOCOL_SOURCES = {
         "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/vmess.txt",
     ],
     # WireGuard share links (the WARP pools). Tested natively: sing-box models
-    # wireguard as an ENDPOINT, not an outbound — see core_runner.build_endpoint.
+    # wireguard as an ENDPOINT, not an outbound — see runner.build_endpoint.
     "wireguard": [
         "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/wireguard.txt",
     ],

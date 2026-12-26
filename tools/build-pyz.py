@@ -6,7 +6,7 @@ you can `curl -O`, `chmod +x` and run is the fastest way to try it on a machine
 where you do not want to touch the Python environment. A zipapp is exactly that
 — one file, standard library only, no build tools.
 
-    python3 gozar.pyz.py            # writes ./dist/gozar.pyz
+    python3 tools/build-pyz.py            # writes ./dist/gozar.pyz
     ./dist/gozar.pyz --help
     ./dist/gozar.pyz engine install
     ./dist/gozar.pyz discover -t https://example.com/ -n 20
@@ -22,7 +22,7 @@ import tempfile
 import zipapp
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "dist"
 
 # The zipapp entry point: a tiny main that imports the real CLI.

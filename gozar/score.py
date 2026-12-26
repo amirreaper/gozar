@@ -24,9 +24,9 @@ import statistics
 import time
 from collections import defaultdict
 
-from . import core_parser as parser
-from . import core_store as store
-from .core_sources import TIERS, PROTOCOL_SOURCES
+from . import parser as parser
+from . import store as store
+from .sources import TIERS, PROTOCOL_SOURCES
 
 FETCH_TIMEOUT = 40
 
@@ -46,9 +46,9 @@ def _extract(text: str, protocols) -> list[dict]:
 
     A private extractor here counted base64-encoded sources as publishing zero
     nodes, which read as "dead source" in the report. The bot already knows how
-    to unwrap them (core_test._extract_links) — use that, do not reimplement it.
+    to unwrap them (discover._extract_links) — use that, do not reimplement it.
     """
-    from .core_test import _extract_links
+    from .discover import _extract_links
     out, seen = [], set()
     for line in _extract_links(text):
         line = line.strip()
@@ -78,7 +78,7 @@ async def score_sources(cfg, target: list[str], per_source: int = 20,
     exact question the user will ask of the pool later.
     """
     import aiohttp
-    from . import core_test as ct
+    from . import discover as ct
 
     protocols = cfg.get("protocols") or ["vless"]
     tiers = tiers or TIERS
@@ -88,7 +88,7 @@ async def score_sources(cfg, target: list[str], per_source: int = 20,
     LAST_ROWS[0] = rows
 
     # The target doubles as the page probe. Without this the throughput column
-    # stays empty: core_test only measures page_kbps for URLs listed in
+    # stays empty: discover only measures page_kbps for URLs listed in
     # page_probe_urls, and it reads that list out of cfg in prepare_exit_proof,
     # which the normal CLI flows call but a direct test_cfgs() call does not.
     # Skipping it also disabled the own-IP leak baseline, so a node that was

@@ -38,14 +38,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import core_ui as U
-from .core_ui import FAIL, OK, WARN
+from . import ui as U
+from .ui import FAIL, OK, WARN
 
 # every module in the package; a missing one is a half-copied install
 _EXPECTED = [
-    "__init__", "__main__", "cli", "config", "core_ui", "core_sources",
-    "core_parser", "core_runner", "core_test", "core_store", "core_output",
-    "core_connect", "core_live", "core_score", "doctor",
+    "__init__", "__main__", "cli", "config", "ui", "sources",
+    "parser", "runner", "discover", "store", "output",
+    "connect", "live", "score", "doctor",
     "doctor_checks", "engines", "thresholds", "ui_pick", "checker", "display",
 ]
 

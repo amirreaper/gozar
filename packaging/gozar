@@ -51,7 +51,7 @@ The clean fix that avoids all four:
   ~/.gozar/bin/gozar doctor
 
 No clone, no install needed for the diagnosis:
-  python3 scripts/gozar-rescue.py     (or curl the same file from the repo)
+  python3 tools/rescue.py     (or curl the same file from the repo)
 """
 
 # Hunting for a working copy is the single most useful thing this script can do

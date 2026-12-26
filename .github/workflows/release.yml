@@ -37,7 +37,7 @@ jobs:
           python -m pip install -q aiohttp aiohttp-socks
           python tests/test_contracts.py
       - name: build the single file
-        run: python gozar.pyz.py
+        run: python tools/build-pyz.py
       - name: attach it to the release
         uses: softprops/action-gh-release@v2
         with:

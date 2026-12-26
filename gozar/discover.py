@@ -12,17 +12,17 @@ from pathlib import Path
 
 import aiohttp
 
-from . import core_output as output
-from . import core_parser as parser
-from . import core_runner as runner
-from . import core_store as store
+from . import output as output
+from . import parser as parser
+from . import runner as runner
+from . import store as store
 from . import display
 from .checker import (measure_baseline, compute_fast_threshold,
                       measure_line_profile, apply_line_params,
                       describe_baseline, baseline_label, tcp_ping, udp_quic_ping,
                       is_cloudflare, port_is_safe, sni_is_open, load_open_sni,
                       measure_own_ip, EXIT_PROBE_URLS)
-from .core_sources import (PROTOCOL_SOURCES, mirrors_for, tiers_with,
+from .sources import (PROTOCOL_SOURCES, mirrors_for, tiers_with,
                            rank_sources, update_source_stats)
 
 log = logging.getLogger("core.test")
@@ -736,7 +736,7 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
     state & outputs are persisted incrementally in real time.
 
     `retry_failed_once` is for STORED nodes (check / known re-check): their
-    transport failures get one in-tunnel retry (see core_runner). New
+    transport failures get one in-tunnel retry (see runner). New
     discover candidates do not pay that cost — a false negative there simply
     reappears from a source next run, while a false negative in check used
     to erase proven pool members."""
@@ -1067,14 +1067,14 @@ def _flush_state_and_outputs(cfg: dict, state: dict, state_path: Path,
         # This is the file you read when a run is interrupted, so it must not
         # disagree with the one written at the end (it used to be strict here
         # and lenient there).
-        from . import core_live
+        from . import live
         if cfg.get("list_mode", "target") == "live":
-            best_recs, bak_recs = core_live.mix(
+            best_recs, bak_recs = live.mix(
                 state, max(cfg.get("best_n", 50),
                            cfg.get("bak_n", cfg.get("backup_n", 50))))
             _lo = []
         else:
-            best_recs, bak_recs, _lo, _deg = core_live.split_lists(
+            best_recs, bak_recs, _lo, _deg = live.split_lists(
                 state, cfg.get("best_n", 50),
                 cfg.get("bak_n", cfg.get("backup_n", 50)),
                 max_per_subnet=int(cfg.get("max_per_subnet", 0) or 0))
@@ -1082,7 +1082,7 @@ def _flush_state_and_outputs(cfg: dict, state: dict, state_path: Path,
             best_recs = [r for r in best_recs if store.target_now(r)]
             bak_recs = [r for r in bak_recs if store.target_now(r)]
         used = {store.ident(r) for r in best_recs + bak_recs}
-        _gen = core_live.live_recs(state, 0, exclude=used)
+        _gen = live.live_recs(state, 0, exclude=used)
         output.write_records(
             out_dir, best_recs, bak_recs, state,
             {
@@ -1226,7 +1226,7 @@ async def discover(cfg, state, state_path: Path):
     # on THIS line. The old opening said "Your ping: 0ms" (true but useless) and
     # then went quiet about the actual plan.
     cfg["_view"] = cfg.get("_view") or _make_view(cfg, list(__import__(
-        "gozar.core_sources", fromlist=["TIERS"]).TIERS))
+        "gozar.sources", fromlist=["TIERS"]).TIERS))
     _goal_fast = cfg.get("fast_n") or cfg.get("best_n") or 50
     _tiers_map = tiers_with(cfg.get("domestic_sources"),
                             cfg.get("domestic_only", False))

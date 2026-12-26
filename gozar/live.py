@@ -26,7 +26,7 @@ Nothing here invents measurement. Every field it reads is written by the tester.
 """
 from __future__ import annotations
 
-from . import core_store as store
+from . import store as store
 
 # a node may be listed while it still has an untouched failure, because
 # consecutive_fails is reviewed by the next `check`; anything beyond this is

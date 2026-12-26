@@ -251,7 +251,7 @@ def install_official(target_dir: Path | None = None, quiet: bool = False) -> Pat
         if quiet:
             return
         if status:
-            from . import core_ui as U
+            from . import ui as U
             U.say(status, msg.strip())
         else:
             print(msg, flush=True)

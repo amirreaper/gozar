@@ -1,13 +1,13 @@
 """doctor — `gozar doctor`: is this install able to do anything?
 
 The command itself is small on purpose. The checks live in doctor_checks.py,
-the wording lives in core_ui.py, and this file is only the running order:
+the wording lives in ui.py, and this file is only the running order:
 
     1. the static checks        (python, packages, engine, limits, data, root)
     2. the live checks          (sources, baseline ping, one end-to-end sample,
                                  own public IP, targets without a proxy)
     3. the report               (last run: where the candidates went)
-    4. the verdict              (core_ui.Ledger -> exit code)
+    4. the verdict              (ui.Ledger -> exit code)
 
 `engine` is a gate. If it is missing, steps 2's tunnel work is meaningless, so
 it is skipped with one line instead of a traceback or a misleading "0 alive".
@@ -21,8 +21,8 @@ import json
 import sys
 from pathlib import Path
 
-from . import core_ui as U
-from .core_ui import FAIL, OK, WARN
+from . import ui as U
+from .ui import FAIL, OK, WARN
 from .doctor_checks import last_run_report, registry, report, explain_failure
 
 # kept as a module-level name so `gozar doctor` output and the live checks below
@@ -32,7 +32,7 @@ from .doctor_checks import last_run_report, registry, report, explain_failure
 async def _check_sources(timeout=8):
     """How many source URLs answer, per tier. Names the ones being cut."""
     import aiohttp
-    from .core_sources import TIERS
+    from .sources import TIERS
     headers = {"User-Agent": "Mozilla/5.0"}
     to = aiohttp.ClientTimeout(total=timeout)
     results = {}
@@ -66,9 +66,9 @@ async def _sample_test(cfg: dict | None = None):
       failed" while `discover` on the same line finds ten nodes.
     """
     import aiohttp
-    from . import core_runner as runner  # noqa: PLC0415 — imported where used
-    from .core_parser import parse as parse_link
-    from .core_sources import TRUSTED_SOURCES
+    from . import runner as runner  # noqa: PLC0415 — imported where used
+    from .parser import parse as parse_link
+    from .sources import TRUSTED_SOURCES
     cfg = cfg or {}
     headers = {"User-Agent": runner.DEFAULT_UA}
     to = aiohttp.ClientTimeout(total=15)
@@ -133,7 +133,7 @@ async def _sample_test(cfg: dict | None = None):
 def _usable_count(cfg: dict) -> int:
     """How many nodes this machine already has that pass their target."""
     try:
-        from . import core_store as store
+        from . import store as store
         data = Path(resolve_data_dir(cfg))
         state = store.load(data / "state.json")
         return sum(1 for r in state.values()
@@ -347,7 +347,7 @@ def _live_targets(cfg, ledger) -> None:
     try:
         import aiohttp
         import time as _t
-        from .core_runner import DEFAULT_UA
+        from .runner import DEFAULT_UA
     except Exception as e:                               # noqa: BLE001
         ledger.check(WARN, f"could not probe targets: {e}")
         return
