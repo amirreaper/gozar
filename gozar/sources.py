@@ -320,6 +320,9 @@ PROTOCOL_SOURCES = {
         "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/hysteria2.txt",
         "https://raw.githubusercontent.com/Surfboardv2ray/TGParse/main/splitted/hysteria2",
         "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/hysteria2.txt",
+        # Argh94/V2RayAutoConfig: 261 parsed, 1/6 random-sample target-ok
+        # on the sandbox line (round-16 probe) — thin but alive supply.
+        "https://raw.githubusercontent.com/Argh94/V2RayAutoConfig/main/configs/Hysteria2.txt",
     ],
     "trojan": [
         "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/trojan.txt",
@@ -331,6 +334,16 @@ PROTOCOL_SOURCES = {
     ],
     "vmess": [
         "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/vmess.txt",
+        # Surfboard TGParse splitted vmess: 859 parsed, 3/6 random-sample
+        # target-ok on the sandbox line (round-16 probe) — the strongest
+        # dedicated evidence of the sweep.
+        "https://raw.githubusercontent.com/Surfboardv2ray/TGParse/main/splitted/vmess",
+    ],
+    # TUIC supply is thin everywhere (verified 2026-12: most lists carry a
+    # handful of links); the collector below refills from Telegram channels,
+    # and general tiers carry the rest. Parser/outbound are complete.
+    "tuic": [
+        "https://raw.githubusercontent.com/Kolandone/v2raycollector/main/tuic.txt",
     ],
     # WireGuard share links (the WARP pools). Tested natively: sing-box models
     # wireguard as an ENDPOINT, not an outbound — see runner.build_endpoint.
@@ -390,9 +403,50 @@ def update_source_stats(data_dir, url_results: dict[str, dict]) -> None:
         pass
 
 
+def update_source_yield(data_dir, url_yields: dict[str, dict]) -> None:
+    """Accumulate per-source TEST yields ({tested, alive, tok} by URL) into
+    source_stats.json, alongside the fetch-health counters. This is the
+    memory that lets later runs on THIS line sample proven sources first
+    (round 16): fetch health alone cannot tell a productive source from a
+    huge dead one."""
+    p = _stats_path(data_dir)
+    if not p:
+        return
+    stats = load_source_stats(data_dir)
+    now = int(time.time())
+    for u, y in url_yields.items():
+        rec = stats.get(u, {"ok": 0, "fail": 0, "consec_fail": 0, "parsed": 0})
+        rec["tested"] = rec.get("tested", 0) + int(y.get("tested", 0))
+        rec["alive"] = rec.get("alive", 0) + int(y.get("alive", 0))
+        rec["tok"] = rec.get("tok", 0) + int(y.get("tok", 0))
+        rec["last_yield"] = now
+        stats[u] = rec
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(stats, indent=1), encoding="utf-8")
+        tmp.replace(p)
+    except Exception:
+        pass
+
+
+def source_yield_bucket(rec) -> int:
+    """Evidence bucket for a source's accumulated test yield:
+    0 = proven (produced target-ok nodes), 1 = unknown / thin evidence,
+    2 = weak (tested plenty, produced nothing). Lower sorts first."""
+    if not rec:
+        return 1
+    if (rec.get("tested", 0) or 0) >= 10 and not rec.get("tok", 0):
+        return 2
+    if rec.get("tok", 0):
+        return 0
+    return 1
+
+
 def rank_sources(urls: list[str], data_dir) -> list[str]:
-    """Order URLs within a tier: healthy sources first, consecutively failing
-    sources pushed to the end."""
+    """Order URLs within a tier: proven sources first (yield bucket), then
+    unknown, then weak; consecutively failing sources sink within a bucket.
+    Fetch order matters for attribution (first source wins a deduped node)."""
     stats = load_source_stats(data_dir)
     if not stats:
         return list(urls)
@@ -401,9 +455,8 @@ def rank_sources(urls: list[str], data_dir) -> list[str]:
         idx, u = idx_url
         r = stats.get(u)
         if not r:
-            return (0, idx)
-        cf = r.get("consec_fail", 0)
-        return (cf, idx)
+            return (1, 0, idx)
+        return (source_yield_bucket(r), r.get("consec_fail", 0), idx)
 
     return [u for _, u in sorted(enumerate(urls), key=_key)]
 

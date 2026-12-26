@@ -622,5 +622,10 @@ def parse(url: str) -> dict | None:
     elif low.startswith("wireguard://") or low.startswith("wg://"):
         result = parse_wireguard(u)
     if result is not None:
+        _tr = result.get("transport") or {}
+        if str(_tr.get("type", "")).startswith("_unsupported"):
+            # xhttp/splithttp: sing-box has no such transport. Fail here,
+            # explicitly, instead of dying inside a sing-box spawn.
+            return None
         result["raw"] = u
     return result

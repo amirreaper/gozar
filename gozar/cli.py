@@ -1488,7 +1488,9 @@ def cmd_verify(cfg, port=None, source="best", count=10, targets=None):
         load_probe_url=cfg.get("load_probe_url")
         or "https://en.wikipedia.org/wiki/Main_Page",
         page_require_body=bool(cfg.get("page_require_body", False)),
-        retry_once=True))
+        retry_once=True,
+        hy2_up_mbps=cfg.get("hy2_up_mbps"),
+        hy2_down_mbps=cfg.get("hy2_down_mbps")))
 
     by_ident = {}
     for c, r in results:

@@ -1033,6 +1033,87 @@ def t_run_summary_display() -> None:
           and "died 2" in out and "outcomes" in out, out)
 
 
+def t_source_yield() -> None:
+    print("\nsource yield memory (round 16): persist + bucket + ranked order")
+    import tempfile as _tf
+    from gozar.sources import (load_source_stats, update_source_stats,
+                               update_source_yield, source_yield_bucket,
+                               rank_sources)
+    with _tf.TemporaryDirectory() as td:
+        update_source_stats(td, {"https://x/a": {"reachable": True, "parsed": 10}})
+        update_source_yield(td, {"https://x/a": {"tested": 20, "alive": 5, "tok": 2},
+                                 "https://x/b": {"tested": 30, "alive": 0, "tok": 0}})
+        st = load_source_stats(td)
+        check("yield accumulates alongside fetch health",
+              st["https://x/a"]["tested"] == 20 and st["https://x/a"]["tok"] == 2
+              and st["https://x/a"]["parsed"] == 10)
+        update_source_yield(td, {"https://x/a": {"tested": 5, "alive": 1, "tok": 0}})
+        st = load_source_stats(td)
+        check("yield is cumulative across calls",
+              st["https://x/a"]["tested"] == 25 and st["https://x/a"]["tok"] == 2)
+        check("bucket: proven (tok>0) first",
+              source_yield_bucket(st["https://x/a"]) == 0)
+        check("bucket: weak (tested>=10, tok=0) last",
+              source_yield_bucket(st["https://x/b"]) == 2)
+        check("bucket: unknown/thin evidence in the middle",
+              source_yield_bucket({"tested": 3}) == 1
+              and source_yield_bucket(None) == 1)
+        ranked = rank_sources(["https://x/b", "https://x/c", "https://x/a"], td)
+        check("rank_sources: proven first, weak last",
+              ranked[0] == "https://x/a" and ranked[-1] == "https://x/b")
+        # discover tags candidates with their source URL (yield attribution)
+        dsrc = (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8")
+        check("discover tags _src_url and persists per-tier yield",
+              'cfg["_src_url"] = u' in dsrc
+              and "update_source_yield(data_dir_hint[0], dict(per_src))" in dsrc)
+        check("cascade samples by yield bucket, not pure shuffle",
+              "source_yield_bucket(" in dsrc and "ranked by per-source yield" in dsrc)
+
+
+def t_protocol_supply() -> None:
+    print("\nprotocol supply (round 16): xhttp drop, wg subnet exemption, hy2 caps")
+    from gozar import parser as _parser
+    from gozar.discover import _dedup_endpoints, _extract_links
+    from gozar.config import DEFAULTS as _D
+    xh = _parser.parse(
+        "vless://00000000-0000-0000-0000-000000000001@example.com:443"
+        "?security=tls&type=xhttp&path=%2Fx#t")
+    check("xhttp configs are dropped at parse (no sing-box transport)", xh is None)
+    ws_ok = _parser.parse(
+        "vless://00000000-0000-0000-0000-000000000001@example.com:443"
+        "?security=tls&type=ws&path=%2Fx#t")
+    check("plain ws vless still parses", ws_ok is not None
+          and (ws_ok.get("transport") or {}).get("type") == "ws")
+    wg = [{"type": "wireguard", "server": f"188.114.96.{i}", "server_port": 9000 + i}
+          for i in range(8)]
+    vl = [{"type": "vless", "server": f"188.114.96.{i}", "server_port": 443}
+          for i in range(8)]
+    check("wireguard exempt from the per-subnet cap",
+          len(_dedup_endpoints(list(wg), 3, 6)) == 8)
+    check("vless still capped per subnet",
+          len(_dedup_endpoints(list(vl), 3, 6)) == 6)
+    got = _extract_links(
+        "junk before vless://00000000-0000-0000-0000-000000000001@"
+        "example.com:443?security=tls#remark trailing")
+    check("mid-line links are harvested from messy lines",
+          any(g.startswith("vless://") for g in got))
+    check("anytls in default protocols", "anytls" in (_D.get("protocols") or []))
+    from gozar.runner import build_outbound as _bo
+    hy = _parser.parse("hysteria2://pass@example.com:443?insecure=1#h")
+    dflt = _bo(hy)
+    check("hy2 default caps stay 30/80", dflt.get("up_mbps") == 30
+          and dflt.get("down_mbps") == 80)
+    tuned = _bo(hy, up_mbps=5, down_mbps=9)
+    check("hy2 caps honor config kwargs", tuned.get("up_mbps") == 5
+          and tuned.get("down_mbps") == 9)
+    check("hy2 cap knobs exist in defaults with sane values",
+          _D.get("hy2_up_mbps") == 30 and _D.get("hy2_down_mbps") == 80)
+    from gozar.sources import PROTOCOL_SOURCES as _PS
+    dsrc = (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8")
+    check("tuic dedicated source registered + injected into measured tier",
+          bool(_PS.get("tuic")) and 'PROTOCOL_SOURCES.get("tuic"' in dsrc)
+
+
 def t_engine_latest_fallback():
     """Round 11 (venv clean-room test): `gozar engine install` died on the
     GitHub API rate limit (403 from a shared egress IP) although the
@@ -1305,7 +1386,7 @@ def t_wireguard_and_tier_sampling():
     # tiers are bounded by SIZE, not by protocol/company
     src = (ROOT / "gozar" / "discover.py").read_text()
     check("the cascade samples a big tier instead of truncating it",
-          "random.shuffle(keys)" in src and "tier_max" in src)
+          "random.shuffle(_ks)" in src and "tier_max" in src)
     from gozar.config import DEFAULTS
     check("tier_max is a default, not a hidden constant",
           isinstance(DEFAULTS.get("tier_max"), int) and DEFAULTS["tier_max"] > 0)
@@ -1878,6 +1959,8 @@ def main() -> int:
     t_engine_latest_fallback()
     t_transport_and_profile()
     t_run_summary_display()
+    t_source_yield()
+    t_protocol_supply()
     t_modularity()
     t_doctor_without_engine()
     t_release_workflow()

@@ -11,11 +11,12 @@ from pathlib import Path
 DEFAULTS = {
     # all parser-supported protocols — universal by default; narrow with
     # -p vless,hysteria2 (aliases accepted: ss/shadowsocks, hy2/hysteria2)
-    # anytls is excluded: no public source publishes it today (D9) — keeping it
-    # in the defaults only produced a misleading green light. Add it back with
-    # -p anytls once a source exists.
+    # protocol that had no source or parser yet only produced a
+    # misleading green light in the defaults; anytls joined once
+    # parser+outbound existed (links are tested whenever a
+    # subscription actually carries them).
     "protocols": ["hysteria2", "vless", "trojan", "tuic", "vmess",
-                  "shadowsocks", "wireguard"],
+                  "shadowsocks", "wireguard", "anytls"],
 
     # Real-world check targets (list of URLs; empty = liveness-only mode).
     #
@@ -133,7 +134,6 @@ DEFAULTS = {
     # for a marginally better pool — the alive rate is flat past ~1,500/tier.
     "tier_max": 1500,
     # skip a tier entirely once this many nodes are already proven alive
-    "tier_skip_alive": 60,
 
     # storage caps
     # -n is kept as the general knob, but the two questions are different:
@@ -190,6 +190,10 @@ DEFAULTS = {
     # verdicts for the same pool (docs/PERF.md). 24 is the sweet spot: faster
     # than 14 without pinning a weak CPU.
     "test_concurrency": 24,
+    # hysteria2 bandwidth caps (Mbps) handed to sing-box; the caps shape
+    # congestion estimates, and a hard cap on a fast line understates nodes.
+    "hy2_up_mbps": 30,
+    "hy2_down_mbps": 80,
     "timeout": 8,
     "target_timeout": 12,
     "startup_delay": 0.8,
@@ -365,7 +369,7 @@ CONFIG_GROUPS = {
                  "quic_block", "endpoint_quarantine_sec",
                  "probe_mode", "probe_timeout", "probe_retries",
                  "test_breaker_streak", "probe_breaker_window"],
-    "pool size": ["tier_max", "tier_skip_alive", "prune_failures",
+    "pool size": ["tier_max", "prune_failures",
                   "fail_demote_after",
                   "check_interval", "discover_interval"],
     "sources": ["domestic_sources", "custom_configs", "import_files"],

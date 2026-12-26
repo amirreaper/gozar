@@ -5,6 +5,7 @@ from .config import DEFAULTS, resolve_data_dir
 import asyncio
 import logging
 import random
+import re
 import sys
 import time
 from collections import defaultdict
@@ -23,7 +24,8 @@ from .checker import (measure_baseline, compute_fast_threshold,
                       is_cloudflare, port_is_safe, sni_is_open, load_open_sni,
                       measure_own_ip, EXIT_PROBE_URLS)
 from .sources import (PROTOCOL_SOURCES, mirrors_for, tiers_with,
-                           rank_sources, update_source_stats)
+                           rank_sources, update_source_stats, update_source_yield,
+                           load_source_stats, source_yield_bucket)
 
 log = logging.getLogger("core.test")
 
@@ -93,6 +95,8 @@ _VALID_SCHEMES = (
     # handle them, but the extractor used to drop them before they got there.
     "wireguard://", "wg://",
 )
+_LINK_RE = re.compile(
+    r"(?:vless|vmess|trojan|ss|hy2|hysteria2|tuic|anytls|wireguard|wg)://[^\s\"'<>]+")
 
 
 def _extract_links(text: str) -> list[str]:
@@ -142,6 +146,9 @@ def _extract_links(text: str) -> list[str]:
             b64_chunks.append(line)
         else:
             _flush_b64()
+            # messy aggregator lines bury links mid-line; harvest them
+            for _m in _LINK_RE.findall(line):
+                out.append(_m.rstrip("\"'',)"))
     _flush_b64()
     return out
 
@@ -240,11 +247,15 @@ def _dedup_endpoints(cfgs: list[dict], max_per_endpoint: int = 3,
         ep = (c.get("type", ""), str(c.get("server", "")).lower(), int(c.get("server_port") or 0))
         if max_per_endpoint and max_per_endpoint > 0 and counts[ep] >= max_per_endpoint:
             continue
-        sk = _subnet_key(c.get("server"), subnet_prefix) if max_per_subnet else ""
-        if max_per_subnet and subnets[sk] >= max_per_subnet:
+        # WireGuard pools (WARP & friends) cluster thousands of independent
+        # tunnels into a few /24s; the subnet cap exists to stop ONE operator
+        # filling the pool, which is not what these are — exempt them.
+        _sb = bool(max_per_subnet) and c.get("type") != "wireguard"
+        sk = _subnet_key(c.get("server"), subnet_prefix) if _sb else ""
+        if _sb and subnets[sk] >= max_per_subnet:
             continue
         counts[ep] += 1
-        if max_per_subnet:
+        if _sb:
             subnets[sk] += 1
         out.append(c)
     return out
@@ -462,6 +473,7 @@ async def _fetch_sources(session, urls, protocols, on_source=None):
             k = store.ident(cfg)
             if k not in found:
                 cfg["_src"] = _short_source(u)
+                cfg["_src_url"] = u
                 found[k] = cfg
                 per_proto[cfg["type"]] += 1
         url_stats[u] = {"reachable": True, "parsed": parsed_here}
@@ -516,6 +528,10 @@ async def gather_configs_cascade(protocols, max_per_proto=0, on_progress=None,
                 for wu in PROTOCOL_SOURCES.get("wireguard", []):
                     if wu not in eff_urls:
                         eff_urls.append(wu)
+            if tier_name in ("trusted", "measured") and "tuic" in protocols:
+                for tu in PROTOCOL_SOURCES.get("tuic", []):
+                    if tu not in eff_urls:
+                        eff_urls.append(tu)
             if on_tier:
                 try:
                     on_tier(tier_name, len(eff_urls))
@@ -540,12 +556,31 @@ async def gather_configs_cascade(protocols, max_per_proto=0, on_progress=None,
                 # Sample, do not truncate: GitHub raw serves the file in a stable
                 # order, so "the first 1500" would be the same 1500 every run and
                 # the tail of the pool would never be tested.
-                keys = list(new.keys())
-                random.shuffle(keys)
-                kept = {k: new[k] for k in keys[:tier_max]}
+                # Ranked sample (round 16): candidates from sources with a
+                # proven yield on THIS line fill the cap first, unknown next,
+                # weak (tested plenty, produced nothing) last. Shuffled within
+                # each bucket, so it stays a sample — never a fixed prefix.
+                _ystats = load_source_stats(data_dir_hint[0]) if data_dir_hint else {}
+                _buckets = {0: [], 1: [], 2: []}
+                for _k, _c in new.items():
+                    _buckets[source_yield_bucket(
+                        _ystats.get(_c.get("_src_url") or ""))].append(_k)
+                kept = {}
+                for _b in (0, 1, 2):
+                    _ks = _buckets[_b]
+                    random.shuffle(_ks)
+                    for _k in _ks:
+                        if len(kept) >= tier_max:
+                            break
+                        kept[_k] = new[_k]
+                    if len(kept) >= tier_max:
+                        break
                 log.info("  tier '%s': sampled %d of %d candidates "
-                         "(tier_max=%d; raise it or set 0 for everything)",
-                         tier_name, len(kept), len(new), tier_max)
+                         "(tier_max=%d%s; raise it or set 0 for everything)",
+                         tier_name, len(kept), len(new), tier_max,
+                         "; ranked by per-source yield"
+                         if any((r.get("tested") or 0) > 0
+                                for r in _ystats.values()) else "")
                 _pool(tier_name, skipped=len(new) - len(kept))
                 new = kept
             if max_per_proto:
@@ -900,6 +935,8 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                             page_require_body=cfg_set.get(
                                 "_page_require_body", False),
                             line_params=cfg_set.get("_line_params"),
+                            hy2_up_mbps=cfg_set.get("hy2_up_mbps"),
+                            hy2_down_mbps=cfg_set.get("hy2_down_mbps"),
                         )
                     except asyncio.CancelledError:
                         raise
@@ -934,6 +971,8 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                             page_require_body=cfg_set.get(
                                 "_page_require_body", False),
                             line_params=cfg_set.get("_line_params"),
+                            hy2_up_mbps=cfg_set.get("hy2_up_mbps"),
+                            hy2_down_mbps=cfg_set.get("hy2_down_mbps"),
                         )
                     except asyncio.CancelledError:
                         raise
@@ -1232,7 +1271,7 @@ async def discover(cfg, state, state_path: Path):
                             cfg.get("domestic_only", False))
     _n_src = sum(len(v) for v in _tiers_map.values())
     _meas_urls = set(_tiers_map.get("measured", []))
-    for _pn in ("hysteria2", "wireguard"):
+    for _pn in ("hysteria2", "wireguard", "tuic"):
         if _pn in (cfg.get("protocols") or []):
             _n_src += sum(1 for u in PROTOCOL_SOURCES.get(_pn, [])
                           if u not in _meas_urls)
@@ -1396,7 +1435,7 @@ async def discover(cfg, state, state_path: Path):
             tally_seen.add(_ukey)
             _cat = _verdict_category(r)
             tally[_cat] = tally.get(_cat, 0) + 1
-            _srcn = c.get("_src")
+            _srcn = c.get("_src_url") or c.get("_src")
             if _srcn:
                 _ps = per_src.setdefault(
                     _srcn, {"tested": 0, "alive": 0, "tok": 0})
@@ -1589,9 +1628,13 @@ async def discover(cfg, state, state_path: Path):
                                                       -kv[1]["tested"]))
                     for _sn, _sv in _top_src[:10]:
                         log.info("    · %s: tested %d · alive %d · target-ok %d",
-                                 _sn, _sv["tested"], _sv["alive"], _sv["tok"])
+                                 _short_source(_sn) if _sn.startswith("http") else _sn,
+                                 _sv["tested"], _sv["alive"], _sv["tok"])
                     if len(_top_src) > 10:
                         log.info("    · … and %d more sources", len(_top_src) - 10)
+                    # persist this tier's yield by URL: future runs on this
+                    # line sample proven sources first (round 16)
+                    update_source_yield(data_dir_hint[0], dict(per_src))
                     per_src.clear()
                 if _goals_met():
                     log.info("Stopping the cascade: %s — %d candidate(s) were "

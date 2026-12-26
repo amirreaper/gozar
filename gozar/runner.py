@@ -90,7 +90,7 @@ def uses_endpoint(cfg: dict) -> bool:
     return cfg.get("type") == "wireguard"
 
 
-def build_outbound(cfg: dict, tag: str = "proxy") -> dict:
+def build_outbound(cfg: dict, tag: str = "proxy", up_mbps=None, down_mbps=None) -> dict:
     """Build a sing-box outbound from a standard config dict."""
     from .parser import VALID_UTLS_FP
     t = cfg["type"]
@@ -110,8 +110,8 @@ def build_outbound(cfg: dict, tag: str = "proxy") -> dict:
         out["password"] = cfg["password"]
     elif t == "hysteria2":
         out["password"] = cfg.get("password", "")
-        out["up_mbps"] = 30
-        out["down_mbps"] = 80
+        out["up_mbps"] = 30 if up_mbps is None else up_mbps
+        out["down_mbps"] = 80 if down_mbps is None else down_mbps
         if cfg.get("obfs"):
             out["obfs"] = cfg["obfs"]
     elif t == "tuic":
@@ -143,7 +143,7 @@ def build_outbound(cfg: dict, tag: str = "proxy") -> dict:
     return out
 
 
-def build_config(cfg: dict, local_port: int) -> dict:
+def build_config(cfg: dict, local_port: int, up_mbps=None, down_mbps=None) -> dict:
     """Full sing-box config for testing a single entry."""
     inbound = {"type": "mixed", "tag": "in",
                "listen": "127.0.0.1", "listen_port": local_port}
@@ -155,7 +155,7 @@ def build_config(cfg: dict, local_port: int) -> dict:
             "outbounds": [{"type": "direct", "tag": "direct"}],
             "route": {"final": "target"},
         }
-    out = build_outbound(cfg, "target")
+    out = build_outbound(cfg, "target", up_mbps=up_mbps, down_mbps=down_mbps)
     return {
         "log": {"disabled": True, "timestamp": False},
         "inbounds": [inbound],
@@ -806,7 +806,7 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
     return result
 
 
-def build_batch_config(cfgs: list[dict], ports: list[int]) -> dict:
+def build_batch_config(cfgs: list[dict], ports: list[int], up_mbps=None, down_mbps=None) -> dict:
     """Build a single multi-inbound sing-box config to test N nodes in one process."""
     inbounds = []
     outbounds = []
@@ -824,7 +824,7 @@ def build_batch_config(cfgs: list[dict], ports: list[int]) -> dict:
         if uses_endpoint(cfg):
             endpoints.append(build_endpoint(cfg, out_tag))
         else:
-            outbounds.append(build_outbound(cfg, out_tag))
+            outbounds.append(build_outbound(cfg, out_tag, up_mbps=up_mbps, down_mbps=down_mbps))
         rules.append({"inbound": [in_tag], "outbound": out_tag})
     outbounds.append({"type": "direct", "tag": "direct"})
     conf = {
@@ -861,6 +861,8 @@ async def test_configs_batch(
     load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
     page_require_body: bool = False,
     line_params=None,
+    hy2_up_mbps=None,
+    hy2_down_mbps=None,
 ) -> list[tuple[dict, dict]]:
     """Test a batch of configs concurrently inside ONE sing-box process.
     Calls `await on_one_done(cfg, res)` as each individual config completes so
@@ -885,7 +887,8 @@ async def test_configs_batch(
                 p = free_port()
             used_ports.add(p)
             ports.append(p)
-        sb_cfg = build_batch_config(cfgs, ports)
+        sb_cfg = build_batch_config(cfgs, ports, up_mbps=hy2_up_mbps,
+                                    down_mbps=hy2_down_mbps)
         cfg_file = workdir / f"batch-{ports[0]}-{len(cfgs)}.json"
         cfg_file.write_text(json.dumps(sb_cfg), encoding="utf-8")
         proc = await asyncio.create_subprocess_exec(
@@ -995,7 +998,8 @@ async def test_config(cfg: dict, echo_url: str, target_url,
                       load_min_bytes: int = 100000,
                       load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
                       page_require_body: bool = False,
-                      line_params=None) -> dict:
+                      line_params=None,
+                      hy2_up_mbps=None, hy2_down_mbps=None) -> dict:
     """Run and test one config via sing-box."""
     targets = _normalize_targets(target_url)
     result = {"alive": False, "exit_ip": None, "latency": None,
@@ -1014,7 +1018,8 @@ async def test_config(cfg: dict, echo_url: str, target_url,
     eff_cfg = cfg
     for attempt in range(2):
         port = free_port()
-        sb_cfg = build_config(eff_cfg, port)
+        sb_cfg = build_config(eff_cfg, port, up_mbps=hy2_up_mbps,
+                              down_mbps=hy2_down_mbps)
         cfg_file = workdir / f"cfg-{port}.json"
         cfg_file.write_text(json.dumps(sb_cfg), encoding="utf-8")
 

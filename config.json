@@ -5,7 +5,9 @@
     "trojan",
     "tuic",
     "vmess",
-    "shadowsocks"
+    "shadowsocks",
+    "wireguard",
+    "anytls"
   ],
   "custom_configs": [],
   "import_files": [],
