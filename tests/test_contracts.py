@@ -930,6 +930,109 @@ def t_transport_and_profile():
     _aio.run(_fetch_checks())
 
 
+def t_run_summary_display() -> None:
+    """Round 14: the final screen must answer, at a glance — what was my
+    line, how many were tested, and HOW the rest were rejected; the panel
+    must always know its place in the whole run (sources/tiers), and the
+    opening block is two lines, not five."""
+    import contextlib
+    import io
+
+    from gozar.core_test import _verdict_category, _short_source
+    from gozar.display import RunView
+    print("\n35) run summary + overall progress")
+
+    check("tally: leak first", _verdict_category(
+        {"alive": True, "leak": True}) == "leak")
+    check("tally: no answer is dead", _verdict_category(
+        {"alive": False, "security": "error"}) == "dead")
+    check("tally: gate-killed is no_page", _verdict_category(
+        {"alive": False, "security": "no_page"}) == "no_page")
+    check("tally: header timeout on a target", _verdict_category(
+        {"alive": True, "target_ok": False,
+         "targets": {"u": {"security": "error"}}}) == "target_timeout")
+    check("tally: answered but refused", _verdict_category(
+        {"alive": True, "target_ok": False, "target_reached": True,
+         "targets": {"u": {"security": "blocked"}}}) == "refused_or_shell")
+    check("tally: target-ok", _verdict_category(
+        {"alive": True, "target_ok": True}) == "target_ok")
+    check("short source name for github raw",
+          _short_source("https://raw.githubusercontent.com/owner/repo/main/x/y.txt")
+          == "owner/repo/y.txt")
+
+    rv = RunView(targets=["https://example.com/"], fast_goal=10,
+                 tier_order=["measured", "tested", "bulk"])
+    rv.set_sources("measured", [None] * 3)
+    rv.source_done("measured", "https://raw.githubusercontent.com/o/r/main/a.txt",
+                   10, 10, True)
+    rv.source_done("measured", "https://raw.githubusercontent.com/o/r/main/b.txt",
+                   5, 5, True)
+    rv.set_sources("tested", [None] * 2)
+    t = rv.totals()
+    check("source progress is cumulative across tiers (never resets)",
+          t["src_done"] == 2 and t["src_total"] == 5, str(t))
+    rv.begin_batch("measured", 4)
+    for _i in range(4):
+        rv.on_result("measured", alive=True, tok=_i == 0, fast=False)
+        rv.spark.append(100 + _i)
+    rv.end_batch("measured", 1.0)
+    frame = rv.render()
+    check("panel shows position: sources + tier of the whole run",
+          "src 2/5" in frame and "tier 2/3" in frame, frame)
+    check("no decorative sparkline in the progress line",
+          "▁" not in frame)
+    rv.plan = {"line": "L", "goals": "G", "targets": "T",
+               "sources": "S", "engine": "E"}
+    check("opening block is at most two lines",
+          len([ln for ln in rv._plan_lines() if ln.strip()]) <= 2)
+
+    from gozar.cli import _print_run_table
+    summary = {
+        "tested": 1077, "sampled": 6033, "alive": 46, "target_ok": 2,
+        "tally": {"dead": 891, "target_timeout": 98, "no_page": 42,
+                  "target_ok": 2, "connected": 44},
+        "line_profile": {"baseline_ms": 210, "jitter_ms": 80, "kbps": 38},
+        "derived": {"test_concurrency": 8},
+        "fast_threshold_ms": 1200,
+        "run_nodes": [
+            {"type": "vless", "server": "51.44.16.223", "server_port": 443,
+             "latency": 579, "target_ok": True},
+            {"type": "vless", "server": "test.example", "server_port": 443,
+             "latency": 810, "target_ok": True},
+            {"type": "shadowsocks", "server": "9.9.9.9", "server_port": 8080,
+             "latency": 900, "target_ok": False},
+        ],
+    }
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        _print_run_table(summary, kind="discover",
+                         lists={"best": 2, "bak": 0, "gen": 96, "ok": 2,
+                                "dir": "/tmp/x"})
+    out = buf.getvalue()
+    check("final summary leads with the line profile",
+          "run summary" in out and "ping 210ms" in out
+          and "download 38 KB/s" in out, out)
+    check("final summary names how nodes were rejected",
+          "target timeout 98" in out and "dead 891" in out, out)
+    check("final summary counts the lists",
+          "best 2" in out and "gen 96" in out, out)
+    check("final summary previews the fastest servers",
+          "fastest:" in out and "51.44.16.223:443" in out, out)
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        _print_run_table({"tested": 151, "alive": 140, "target_ok": 120,
+                          "died": [1, 2], "revived": [3], "promoted": 4,
+                          "demoted": 1, "removed": 2,
+                          "tally": {"dead": 9, "target_ok": 120}},
+                         kind="check", lists={"best": 50, "bak": 90,
+                                              "gen": 11, "dir": "/tmp/x"})
+    out = buf.getvalue()
+    check("check summary is its own shape (re-checked, changed, outcomes)",
+          "check summary" in out and "re-checked" in out
+          and "died 2" in out and "outcomes" in out, out)
+
+
 def t_engine_latest_fallback():
     """Round 11 (venv clean-room test): `gozar engine install` died on the
     GitHub API rate limit (403 from a shared egress IP) although the
@@ -1774,6 +1877,7 @@ def main() -> int:
     t_engine_install_flags()
     t_engine_latest_fallback()
     t_transport_and_profile()
+    t_run_summary_display()
     t_modularity()
     t_doctor_without_engine()
     t_release_workflow()

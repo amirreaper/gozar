@@ -324,18 +324,96 @@ def _write_outputs(cfg, state, meta):
 
 # ─────────────────────────── commands ───────────────────────────
 
-def _print_run_table(summary):
-    """What this run found, as three tidy groups instead of one long column.
+def _tally_text(tally: dict) -> str:
+    """Rejection taxonomy as one summary line (round 14)."""
+    parts = []
+    for key, label in (("dead", "dead"), ("target_timeout", "target timeout"),
+                       ("no_page", "no-page"),
+                       ("refused_or_shell", "refused/shell"),
+                       ("leak", "leak"), ("connected", "connected-only"),
+                       ("target_ok", "target-ok")):
+        if tally.get(key):
+            parts.append(f"{label} {tally[key]}")
+    return " · ".join(parts) or "—"
 
-    The list was a flat 60-row dump sorted by latency, so "which ones can I
-    actually use" meant re-deriving best/bak/gen by eye. It is now grouped the
-    same way the pool files are, capped, and it ends with a one-line summary of
-    where the numbers came from.
+
+def _print_run_table(summary, kind="discover", profile=None, lists=None,
+                     interrupted=False):
+    """End-of-run report (round 14): the line first, then what was tested
+    and how nodes were rejected, then the lists produced, then the alive
+    groups and the fastest few. before this, the final screen showed only
+    alive nodes — a finished run and an interrupted one looked the same,
+    and nobody could tell dead from timeout from refused at a glance.
     """
-    rows = (summary or {}).get("run_nodes") or []
+    from . import display as D
+    summary = summary or {}
+    prof = profile or summary.get("line_profile") or {}
+    derived = summary.get("derived") or {}
+    tally = summary.get("tally") or {}
+    lines = []
+    _vals = []
+    if prof.get("baseline_ms"):
+        _vals.append(f"ping {prof['baseline_ms']:.0f}ms")
+    if prof.get("jitter_ms"):
+        _vals.append(f"jitter {prof['jitter_ms']:.0f}ms")
+    if prof.get("kbps"):
+        _vals.append(f"download {prof['kbps']:.0f} KB/s")
+    if derived.get("test_concurrency"):
+        _vals.append(f"concurrency {derived['test_concurrency']}")
+    if _vals:
+        lines.append(("line", " · ".join(_vals)))
+    if kind == "check":
+        if summary.get("tested"):
+            lines.append(("re-checked",
+                          f"{summary['tested']} stored node(s)"))
+        _alive = summary.get("alive", 0)
+        _tok = summary.get("target_ok", 0)
+        if _alive or _tok:
+            lines.append(("alive",
+                          f"{_alive}  ·  target-ok {_tok}"))
+        _chg = []
+        for _k, _lab in (("died", "died"), ("revived", "revived")):
+            _v = summary.get(_k)
+            _n = len(_v) if isinstance(_v, (list, tuple, set)) else _v
+            if _n:
+                _chg.append(f"{_lab} {_n}")
+        for _k, _lab in (("promoted", "promoted"), ("demoted", "demoted"),
+                         ("removed", "removed")):
+            if summary.get(_k):
+                _chg.append(f"{_lab} {summary[_k]}")
+        if _chg:
+            lines.append(("changed", " · ".join(_chg)))
+        if tally:
+            lines.append(("outcomes", _tally_text(tally)))
+    else:
+        _tested = summary.get("tested", 0)
+        _sampled = summary.get("sampled", 0)
+        if _tested or _sampled:
+            lines.append(("tested",
+                          f"{_tested} tested"
+                          + (f" of {_sampled} sampled" if _sampled else "")))
+        if tally:
+            lines.append(("outcomes", _tally_text(tally)))
+        _alive = summary.get("alive", 0)
+        _tok = summary.get("target_ok", 0)
+        if _alive or _tested:
+            lines.append(("alive",
+                          f"{_alive}  (target-ok {_tok}"
+                          f" · connected-only {_alive - _tok})"))
+    if lists:
+        _lp = " · ".join(f"{k} {lists[k]}"
+                         for k in ("best", "bak", "gen", "ok") if k in lists)
+        if _lp:
+            lines.append(("lists", _lp
+                          + (f"   → {lists['dir']}" if lists.get("dir") else "")))
+    if lines:
+        _title = "check summary" if kind == "check" else "run summary"
+        if interrupted:
+            _title += " — interrupted, partial"
+        print(D.card(lines, title=_title))
+    rows = summary.get("run_nodes") or []
     if not rows:
         return
-    from . import display as D
     fast_thr = summary.get("fast_threshold_ms") or 1200
     groups = [
         ("fast  · best", [r for r in rows if r.get("target_ok")
@@ -370,8 +448,17 @@ def _print_run_table(summary):
         if len(items) > cap:
             print(D.c(D.GRY, f"    … and {len(items) - cap} more "
                              f"(see `gozar list`)"))
+    _fast5 = sorted([r for r in rows if r.get("target_ok")],
+                    key=lambda r: r.get("latency") or 1e9)[:5]
+    if _fast5:
+        print(D.c(D.GRY, "\n  fastest:  ")
+              + " · ".join(f"{D.c(D.YEL, '★')} {r['type']} "
+                           f"{r['server']}:{r['server_port']} "
+                           f"{(r.get('latency') or 0):.0f}ms" for r in _fast5))
     print(D.c(D.GRY, "\n  ★ fast  ● slower-but-working  ◆ connected, target not reached"
                      "   · full lists: gozar list"))
+
+
 
 
 def load_or_reset_state(cfg, state_path):
@@ -436,8 +523,6 @@ def cmd_discover(cfg):
     used = {store.ident(r) for r in best} | {store.ident(r) for r in bak}
     gen = core_live.live_recs(state, 0, exclude=used)
     n_ok = sum(1 for r in best + bak if store.target_now(r))
-    log.info("pool now: best=%d  bak=%d  live=%d  (target-OK %d)  ·  dir: %s",
-             len(best), len(bak), len(gen), n_ok, data)
     if n_ok and n_ok < len(best) + len(bak):
         log.info("%d of %d listed nodes passed every target; the rest are alive and "
                  "carry traffic but missed one -- best/bak rank target-OK first and "
@@ -449,7 +534,11 @@ def cmd_discover(cfg):
                         "pool (%s/gen.txt).", len(gen), data)
         else:
             log.warning("No suitable nodes found. Try relaxing target/speed thresholds.")
-    _print_run_table(summary)
+    _print_run_table(
+        summary, kind="discover",
+        lists={"best": len(best), "bak": len(bak), "gen": len(gen),
+               "ok": n_ok, "dir": data},
+        interrupted=bool(summary.get("interrupted")))
     return best, bak
 
 
@@ -489,6 +578,11 @@ def cmd_check(cfg, drop_dead=False):
                  "deletable with d).", ndead)
     log.info("To prove a node really tunnels (not just answers), run: "
              "gozar verify -n 10 --from all")
+    _print_run_table(
+        summary, kind="check",
+        lists={"best": len(best), "bak": len(bak), "gen": len(gen),
+               "dir": data},
+        interrupted=bool(summary.get("interrupted")))
     return best, bak
 
 

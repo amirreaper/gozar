@@ -265,6 +265,9 @@ class RunView:
         self.phase = "starting"
         self.sources_total = 0
         self.tiers_total = len(tier_order) if tier_order else 0
+        self._tier_names = list(tier_order or [])
+        self.src_total_all = 0
+        self.src_done_all = 0
         # the panel is shared by every command with a progress window, so the
         # command names itself and its own goal labels instead of inheriting
         # "gozar discover / fast / connected" (the re-check window lied about
@@ -341,8 +344,10 @@ class RunView:
     def set_sources(self, tier: str, urls):
         self.sources_total += len(urls)
         self.src_total += len(urls)
-        self.src_done = 0
-        self.src_dead = 0
+        self.src_total_all += len(urls)
+        # src_done/src_dead are CUMULATIVE across tiers (round 14): the
+        # panel must always answer "how many sources in total, how many
+        # done" — resetting per tier made the run's position unknowable.
         self.phase = f"fetching {tier}"
 
     def source_done(self, tier: str, url: str, parsed: int, sampled: int,
@@ -356,6 +361,7 @@ class RunView:
             "tok": tok,
         }
         self.src_done += 1
+        self.src_done_all += 1
         if not reachable:
             self.src_dead += 1
         parts = url.split("/")
@@ -371,6 +377,11 @@ class RunView:
         for r in self.tier_rows.values():
             for k in t:
                 t[k] += r.get(k, 0)
+        t["src_done"] = self.src_done_all
+        t["src_total"] = self.src_total_all
+        t["tier_done"] = sum(1 for n in self._tier_names
+                             if self.tier_rows.get(n, {}).get("done"))
+        t["tier_total"] = len(self._tier_names)
         return t
 
     # ── rendering ──
@@ -391,8 +402,12 @@ class RunView:
                      f"{c(YEL, f'{t['fast']}/{self.fast_goal}')} "
                      f"{c(GRY, '·')} {c(GRN, f'{self.conn_label} ')}"
                      f"{c(GRN, f'{t['alive']}/{self.conn_goal}')} ")
+        _td = sum(1 for n in self._tier_names
+                  if self.tier_rows.get(n, {}).get("done"))
+        _tier_s = (f"{c(GRY, '·')} {c(CYN, f'tier {min(_td + 1, len(self._tier_names))}/{len(self._tier_names)}')} "
+                   if self._tier_names else "")
         return (f"  {BOLD}{self.title}{RST} "
-                f"{goals}"
+                f"{goals}{_tier_s}"
                 f"{c(GRY, '·')} {c(GRY, when)} "
                 f"{c(GRY, f'· {_dur(elapsed)}')} "
                 f"{c(GRY, f'· {tgt}{extra}')}")
@@ -427,16 +442,29 @@ class RunView:
             frac, bar_col = self.batch_done / self.batch_total, CYN
         else:
             frac, bar_col = 0, YEL
-        spark = self._sparkline(self.spark)
         fast = (c(YEL, str(t["fast"])) + c(GRY, f"/{self.fast_goal}")) \
             if self.fast_goal else c(YEL, str(t["fast"]))
+        # Round 14: position in the WHOLE run (sources fetched/total, tier
+        # done/total) + tested rate. The latency sparkline is gone — it
+        # looked alive but carried no decision-grade information.
+        el = __import__("time").monotonic() - self.t0
+        rate = (t["tested"] / el * 60.0) if el > 5 and t["tested"] else 0.0
+        pos = ""
+        if self.src_total_all:
+            pos += f"src {self.src_done_all}/{self.src_total_all} · "
+        if self._tier_names:
+            _ci = (self._tier_names.index(self.current_tier) + 1
+                   if self.current_tier in self._tier_names
+                   else t.get('tier_done', 0))
+            pos += f"tier {_ci}/{len(self._tier_names)}"
+        rate_s = f" · {rate:.0f}/min" if rate else ""
         return (f"  {c(GRY, self.phase.ljust(20))} "
                 f"{_bar(frac, 12, bar_col)}  "
                 f"fast {fast}  "
                 f"alive {c(GRN, str(t['alive']))}  "
                 f"target-ok {c(GRN, str(t['tok']))}  "
                 f"tested {c(GRY, _k(t['tested']))}"
-                + (f"  {spark}" if spark else ""))
+                + (f"  {c(GRY, '· ' + pos + rate_s)}" if pos or rate_s else ""))
 
     def _tier_table(self, compact: bool = False) -> list[str]:
         if not any(self.tier_rows.values()):
@@ -492,27 +520,31 @@ class RunView:
                 f"{c(GRY, f'· {speed:.1f}/s · eta {_dur(eta)}')}")
 
     def _sources_line(self) -> str:
-        if not self.src_total:
+        if not self.src_total_all:
             return ""
-        frac = self.src_done / self.src_total
+        frac = self.src_done_all / self.src_total_all
         parsed_now = sum(r["parsed"] for r in self.src_rows.values())
         dead = f"  {c(RED, f'{self.src_dead} dead')}" if self.src_dead else ""
         cur = self.src_current[:44]
         return (f"  {c(GRY, 'sources')} {_bar(frac, 14, CYN)} "
-                f"{self.src_done}/{self.src_total}"
+                f"{self.src_done_all}/{self.src_total_all}"
                 f"  {c(GRY, _k(parsed_now) + ' links')} "
                 f"{c(GRY, '· ' + cur) if cur else ''}{dead}")
 
     def _plan_lines(self) -> list[str]:
+        # Round 14: the opening block used to be five mostly-static lines
+        # (engine/goals duplicated the header and said nothing about the
+        # line). Two lines carry the same information: what the line looks
+        # like, and what "done" means for this run.
         plan = getattr(self, "plan", None) or {}
         if not plan:
             return []
         out = []
         for label in ("line", "goals", "targets", "sources", "engine"):
-            if label == "engine" and plan.get(label) in ("", "none", None):
-                continue
             if plan.get(label):
                 out.append(f"  {c(GRY, label.rjust(9))}  {plan[label]}")
+            if len(out) >= 2:
+                break
         return out + [""]
 
     def render(self) -> str:
@@ -633,6 +665,9 @@ class RunView:
                 f"{fast_txt}"
                 f"{c(GRY, f'tested {_k(t['tested'])} of {_k(t['sampled'])} sampled')}  "
                 f"{c(GRY, f'· {_dur(__import__("time").monotonic() - self.t0)}')}")
+        if t.get("src_total"):
+            head += (f"  {c(GRY, '·')} sources {t['src_done']}/{t['src_total']}"
+                     f" · tiers {t.get('tier_done', 0)}/{t.get('tier_total', 0)}")
         body = "\n".join(rows)
         return head + ("\n" + body if body else "")
 
@@ -649,6 +684,10 @@ def compact_progress(tag, done, total, alive, fast, best_n, elapsed_s, tok=None,
     if run:
         tail = (f"  | run: alive {run.get('alive', 0)} t-ok {run.get('tok', 0)} "
                 f"fast {run.get('fast', 0)}/{best_n}")
+        if run.get("src_total"):
+            tail += f" src {run.get('src_done', 0)}/{run.get('src_total', 0)}"
+        if run.get("tier_total"):
+            tail += f" tier {run.get('tier_done', 0)}/{run.get('tier_total', 0)}" 
     return (f"  {c(CYN, tag.strip()[:12].ljust(12))} {_bar(frac, 10, CYN)} "
             f"{done:>4}/{total:<4} alive {alive:<3} t-ok {(tok or 0):<3}"
             f"{tail} {c(GRY, _dur(elapsed_s))}")

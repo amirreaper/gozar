@@ -273,6 +273,38 @@ def _drop_quarantined(cfgs, state, own_ip, window_sec):
 UDP_PROTO_NAMES = {"hysteria2", "tuic", "wireguard"}
 
 
+def _short_source(url: str) -> str:
+    """Human name of a source for log lines (owner/repo/file, else tail):
+    the full raw.githubusercontent URL says nothing at a glance."""
+    parts = (url or "").split("/")
+    if len(parts) > 5:
+        return "/".join(parts[3:5] + parts[-1:])
+    return parts[-1] if parts else (url or "")
+
+
+def _verdict_category(r: dict) -> str:
+    """One-word outcome of one test result, for run tallies (round 14).
+
+    The final summary must say HOW nodes were rejected, not only how many
+    were tested: dead (no answer), target timeout (headers never came),
+    no-page (the liveness gate), refused/shell (answered but not served),
+    leak, connected-only, or target_ok.
+    """
+    if r.get("leak"):
+        return "leak"
+    if not r.get("alive"):
+        return "no_page" if r.get("security") == "no_page" else "dead"
+    if r.get("target_ok"):
+        return "target_ok"
+    tg = r.get("targets") or {}
+    if any(isinstance(v, dict) and v.get("security") == "error"
+           for v in tg.values()):
+        return "target_timeout"
+    if r.get("target_reached"):
+        return "refused_or_shell"
+    return "connected"
+
+
 def transport_class(c: dict) -> str:
     """How the candidate's first hop LOOKS on the wire (round 12 diagnosis).
 
@@ -429,6 +461,7 @@ async def _fetch_sources(session, urls, protocols, on_source=None):
             parsed_here += 1
             k = store.ident(cfg)
             if k not in found:
+                cfg["_src"] = _short_source(u)
                 found[k] = cfg
                 per_proto[cfg["type"]] += 1
         url_stats[u] = {"reachable": True, "parsed": parsed_here}
@@ -472,14 +505,14 @@ async def gather_configs_cascade(protocols, max_per_proto=0, on_progress=None,
             if stop_event is not None and stop_event.is_set():
                 break
             eff_urls = list(urls)
-            if tier_name == "trusted" and "hysteria2" in protocols:
+            if tier_name in ("trusted", "measured") and "hysteria2" in protocols:
                 for hu in PROTOCOL_SOURCES.get("hysteria2", []):
                     if hu not in eff_urls:
                         eff_urls.append(hu)
             # WARP pools publish wireguard share links and nothing else, so the
             # bundle must be fetched explicitly — the tiers only carry what
             # their own pipelines chose to publish.
-            if tier_name == "trusted" and "wireguard" in protocols:
+            if tier_name in ("trusted", "measured") and "wireguard" in protocols:
                 for wu in PROTOCOL_SOURCES.get("wireguard", []):
                     if wu not in eff_urls:
                         eff_urls.append(wu)
@@ -1195,17 +1228,26 @@ async def discover(cfg, state, state_path: Path):
     cfg["_view"] = cfg.get("_view") or _make_view(cfg, list(__import__(
         "gozar.core_sources", fromlist=["TIERS"]).TIERS))
     _goal_fast = cfg.get("fast_n") or cfg.get("best_n") or 50
+    _tiers_map = tiers_with(cfg.get("domestic_sources"),
+                            cfg.get("domestic_only", False))
+    _n_src = sum(len(v) for v in _tiers_map.values())
+    _meas_urls = set(_tiers_map.get("measured", []))
+    for _pn in ("hysteria2", "wireguard"):
+        if _pn in (cfg.get("protocols") or []):
+            _n_src += sum(1 for u in PROTOCOL_SOURCES.get(_pn, [])
+                          if u not in _meas_urls)
+    _tgts = ", ".join(t.replace("https://", "").replace("http://", "")
+                      .rstrip("/") for t in (cfg.get("targets") or [])[:3]) \
+        or "none — liveness only"
     cfg["_plan"] = {
-        "line": f"{baseline_label(baseline)} baseline → fast ≤ {fast_thr:.0f} ms, "
-                f"keep ≤ {cfg.get('backup_max_ms', 4000):.0f} ms",
-        "goals": "  ".join([f"fast {_goal_fast}"]
-                          + ([f"connected {cfg['conn_n']}"] if cfg.get("conn_n")
-                             else [])),
-        "targets": ", ".join(t.replace("https://", "").replace("http://", "")
-                             .rstrip("/") for t in (cfg.get("targets") or [])[:3])
-                   or "none — liveness only",
-        "sources": "44 across measured → tested → bulk",
-        "engine": cfg.get("_engine_label") or "sing-box",
+        "line": f"ping {baseline_label(baseline)} · download {f'{_kb:.0f} KB/s' if _kb else 'unmeasured'} · "
+                f"fast ≤ {fast_thr:.0f}ms · keep ≤ {cfg.get('backup_max_ms', 4000):.0f}ms · "
+                f"caps {_derived['target_body_cap_heavy'] // 1024}KB · "
+                f"concurrency {_derived['test_concurrency']}",
+        "goals": "  ".join([f"goal fast {_goal_fast}"]
+                           + ([f"connected {cfg['conn_n']}"] if cfg.get("conn_n")
+                              else []))
+                 + f" · targets {_tgts} · {_n_src} sources / {len(_tiers_map)} tiers",
     }
     if sys.stderr.isatty():
         cfg["_view"].paint(force=True)
@@ -1215,8 +1257,7 @@ async def discover(cfg, state, state_path: Path):
                  fast_thr, cfg.get("backup_max_ms", 4000),
                  (f"fast {cfg.get('fast_n') or cfg.get('best_n') or 50}"
                   + (f" connected {cfg['conn_n']}" if cfg.get("conn_n") else "")),
-                 tgt_s, sum(len(v) for v in __import__(
-                     "gozar.core_sources", fromlist=["TIERS"]).TIERS.values()))
+                 tgt_s, _n_src)
     cfg["_fast_thr"] = fast_thr
     await prepare_exit_proof(cfg)
 
@@ -1248,6 +1289,10 @@ async def discover(cfg, state, state_path: Path):
     fast_goal = int(best_n)
     conn_goal = int(cfg.get("conn_n") or 0) or fast_goal
     alive_ids: set[str] = set()
+    tally: dict[str, int] = {}
+    tally_seen: set[str] = set()
+    per_src: dict[str, dict] = {}
+    sampled_n = [0]
     # `fast_total` is only assigned when a batch ENDS (test_cfgs returns it), so a
     # goal check in the middle of a batch read 0 forever and `-nf 5 -nt 12` ran
     # through the whole 1500-candidate tier. These sets are updated per result,
@@ -1347,6 +1392,18 @@ async def discover(cfg, state, state_path: Path):
         total_tested += 1
         total_alive += int(_new_alive)
         total_target_ok += int(_new_tok)
+        if _ukey not in tally_seen:
+            tally_seen.add(_ukey)
+            _cat = _verdict_category(r)
+            tally[_cat] = tally.get(_cat, 0) + 1
+            _srcn = c.get("_src")
+            if _srcn:
+                _ps = per_src.setdefault(
+                    _srcn, {"tested": 0, "alive": 0, "tok": 0})
+                _ps["tested"] += 1
+                _ps["alive"] += int(bool(r.get("alive")))
+                _ps["tok"] += int(bool(r.get("alive")
+                                       and r.get("target_ok")))
         if r.get("alive"):
             run_rows.append({
                 "type": c.get("type"), "server": c.get("server"),
@@ -1374,6 +1431,7 @@ async def discover(cfg, state, state_path: Path):
                         stop_event=stop_event,
                         retries=int(cfg.get("probe_retries", 1)))
             ucfgs = _condition_filter(user_cfgs, cfg)
+            sampled_n[0] += len(ucfgs)
             ucfgs.sort(key=lambda c: c.get("_probe_ms") or 9999)
             view.begin_batch("user", len(ucfgs))
             view.row("user")["parsed"] = len(user_cfgs)
@@ -1411,6 +1469,7 @@ async def discover(cfg, state, state_path: Path):
             kcfgs = _condition_filter(kcfgs, cfg)
             kcfgs = _sort_and_interleave(kcfgs, cfg["protocols"],
                                          load_open_sni(resolve_data_dir(cfg)))
+            sampled_n[0] += len(kcfgs)
             view.begin_batch("known", len(kcfgs))
             view.row("known")["parsed"] = len(known)
             results, nfast = await test_cfgs(
@@ -1442,6 +1501,8 @@ async def discover(cfg, state, state_path: Path):
                 view.source_done(tier, url, parsed, parsed, reachable)
                 if sys.stderr.isatty():
                     view.paint()
+                if reachable:
+                    log.info("✓ source %s: %d links", _short_source(url), parsed)
                 log.debug("source %s %s parsed=%d", tier, parts[-1], parsed)
 
             async for tier_name, new_cfgs in gather_configs_cascade(
@@ -1454,6 +1515,7 @@ async def discover(cfg, state, state_path: Path):
                     continue
                 if stop_event.is_set() or _goals_met():
                     break
+                sampled_n[0] += len(new_cfgs)
                 deduped_cfgs = _dedup_endpoints(
                     new_cfgs, cfg.get("max_per_endpoint", 3),
                     max_per_subnet=cfg.get("max_per_subnet", 0),
@@ -1520,6 +1582,17 @@ async def discover(cfg, state, state_path: Path):
                              tier_name, time.time() - t0, a, tk,
                              t["alive"], t["tok"], t["fast"], best_n, t["tested"])
 
+                if per_src:
+                    _top_src = sorted(per_src.items(),
+                                      key=lambda kv: (-kv[1]["tok"],
+                                                      -kv[1]["alive"],
+                                                      -kv[1]["tested"]))
+                    for _sn, _sv in _top_src[:10]:
+                        log.info("    · %s: tested %d · alive %d · target-ok %d",
+                                 _sn, _sv["tested"], _sv["alive"], _sv["tok"])
+                    if len(_top_src) > 10:
+                        log.info("    · … and %d more sources", len(_top_src) - 10)
+                    per_src.clear()
                 if _goals_met():
                     log.info("Stopping the cascade: %s — %d candidate(s) were "
                              "left untested on purpose.", _stop_reason(),
@@ -1588,6 +1661,12 @@ async def discover(cfg, state, state_path: Path):
         "run_nodes": run_rows,
         "counts": _counts,
         "leaked": LEAK_STATS["leak"], "unverified": LEAK_STATS["unverified"],
+        "tally": dict(tally), "sampled": sampled_n[0],
+        "line_profile": cfg.get("_line_profile"),
+        "derived": {k: (cfg.get("_line_params") or {}).get(k)
+                    for k in ("test_concurrency", "batch_size",
+                              "target_body_cap_heavy",
+                              "target_deadline_heavy")},
         "own_ip": cfg.get("_own_ip"),
     }
 
@@ -1744,9 +1823,14 @@ async def check(cfg, state, state_path: Path):
         # finished block printed "fast 10/50" for a run with no such goal.
         fast_goal=0, conn_goal=0,
         title="gozar check", fast_label="fast", conn_label="alive")
+    _tgts_c = ", ".join(t.replace("https://", "").replace("http://", "")
+                        .rstrip("/") for t in (cfg.get("targets") or [])[:3]) \
+        or "none — liveness only"
     view.plan = {
-        "line": f"{baseline_label(baseline)} baseline → fast ≤ {fast_thr:.0f} ms",
-        "goals": f"re-check {len(recs)} stored node(s)",
+        "line": f"ping {baseline_label(baseline)} · download "
+                f"{f'{_kb:.0f} KB/s' if _kb else 'unmeasured'} · "
+                f"fast ≤ {fast_thr:.0f}ms · concurrency {_derived['test_concurrency']}",
+        "goals": f"re-check {len(recs)} stored node(s) · targets {_tgts_c}",
         "targets": ", ".join(t.replace("https://", "").rstrip("/")
                              for t in (cfg.get("targets") or [])[:3]) or "none",
         "engine": cfg.get("_engine_label") or "sing-box",
@@ -1756,6 +1840,8 @@ async def check(cfg, state, state_path: Path):
     view.row("recheck")["parsed"] = len(recs)
     if sys.stderr.isatty():
         view.install_log_guard()
+
+    check_tally: dict[str, int] = {}
 
     def _on_check_result(c: dict, r: dict):
         nonlocal alive, tok, tested_n
@@ -1776,6 +1862,8 @@ async def check(cfg, state, state_path: Path):
         tested_n += 1
         alive += a
         tok += t
+        _cat = _verdict_category(r)
+        check_tally[_cat] = check_tally.get(_cat, 0) + 1
         now = time.monotonic()
         if r.get("alive") or (now - last_save_ts[0] >= 3.0):
             last_save_ts[0] = now
@@ -1928,4 +2016,5 @@ async def check(cfg, state, state_path: Path):
             "own_ip": cfg.get("_own_ip"),
             "died": len(died), "revived": len(revived),
             "promoted": promoted, "demoted": demoted, "counts": counts,
-            "pools": {k: dict(v) for k, v in POOLS.items()}}
+            "pools": {k: dict(v) for k, v in POOLS.items()},
+            "tally": dict(check_tally), "line_profile": cfg.get("_line_profile")}
