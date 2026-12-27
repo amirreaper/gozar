@@ -1073,7 +1073,7 @@ def ui_progress(tag, best_n, echo_every=12.0):
                     # final: end the line, persist it as a log line too
                     sys.stderr.write("\r" + " " * 90 + "\r")
                     sys.stderr.flush()
-                    log.info("  %s%d/%d | alive=%d tok=%d | batch_fast=%d | "
+                    log.info("  %s%d/%d | alive=%d proved=%d | batch_fast=%d | "
                              "fast=%d/%d | +%ds",
                              tag, d, t, a, tok, bf, cf, best_n, int(now - t0))
     else:
@@ -1081,7 +1081,7 @@ def ui_progress(tag, best_n, echo_every=12.0):
             now = time.monotonic()
             if d % 25 == 0 or now - last[0] >= echo_every or d == t:
                 last[0] = now
-                log.info("  %s%d/%d | alive=%d tok=%d | batch_fast=%d | "
+                log.info("  %s%d/%d | alive=%d proved=%d | batch_fast=%d | "
                          "fast=%d/%d | +%ds",
                          tag, d, t, a, tok, bf, cf, best_n, int(now - t0))
     return cb
@@ -1262,17 +1262,6 @@ async def discover(cfg, state, state_path: Path):
     _profile = await measure_line_profile(cfg, _baseline_info)
     _derived = apply_line_params(cfg, _profile, DEFAULTS)
     _kb = _profile.get("kbps")
-    log.info("line profile: ping %s | download %s (%s) -> body caps %dKB/%dKB, "
-             "target deadlines heavy %.0fs light %.0fs, concurrency %d, "
-             "batch %d (derived from your line; explicit config wins)",
-             baseline_label(baseline),
-             f"{_kb:.0f} KB/s" if _kb else "unmeasured",
-             _profile.get("source") or "-",
-             _derived["target_body_cap_heavy"] // 1024,
-             _derived["target_body_cap_light"] // 1024,
-             _derived["target_deadline_heavy"],
-             _derived["target_deadline_light"],
-             _derived["test_concurrency"], _derived["batch_size"])
 
 
     # One startup block instead of five log lines spread over the first seconds:
@@ -1293,25 +1282,35 @@ async def discover(cfg, state, state_path: Path):
     _tgts = ", ".join(t.replace("https://", "").replace("http://", "")
                       .rstrip("/") for t in (cfg.get("targets") or [])[:3]) \
         or "none — liveness only"
-    cfg["_plan"] = {
-        "line": f"ping {baseline_label(baseline)} · download {f'{_kb:.0f} KB/s' if _kb else 'unmeasured'} · "
-                f"fast ≤ {fast_thr:.0f}ms · keep ≤ {cfg.get('backup_max_ms', 4000):.0f}ms · "
-                f"caps {_derived['target_body_cap_heavy'] // 1024}KB · "
-                f"concurrency {_derived['test_concurrency']}",
-        "goals": "  ".join([f"goal fast {_goal_fast}"]
-                           + ([f"connected {cfg['conn_n']}"] if cfg.get("conn_n")
-                              else []))
-                 + f" · targets {_tgts} · {_n_src} sources / {len(_tiers_map)} tiers",
-    }
+    # 2.7.4: the opening is a short table — measured line, the thresholds
+    # and timeouts derived from it, and what this run expects — instead of
+    # two 200-character log lines that had to be read like prose.
+    _rows = display.opening_rows(
+        ping_s=baseline_label(baseline),
+        jitter_ms=_profile.get("jitter_ms"),
+        kbps=_kb, dl_source=_profile.get("source") or "-",
+        fast_thr=fast_thr, keep_ms=cfg.get("backup_max_ms", 4000),
+        heavy_deadline=_derived.get("target_deadline_heavy"),
+        light_deadline=_derived.get("target_deadline_light"),
+        proof_deadline=_derived.get("proof_deadline")
+        or cfg.get("load_deadline_sec"),
+        concurrency=_derived.get("test_concurrency"),
+        batch=_derived.get("batch_size"),
+        cap_heavy_kb=_derived["target_body_cap_heavy"] // 1024,
+        cap_light_kb=_derived["target_body_cap_light"] // 1024,
+        expectations=(f"goal {_goal_fast} fast"
+                      + (f" + {cfg['conn_n']} connected"
+                         if cfg.get("conn_n") else "")
+                      + f" · targets {_tgts}"),
+        sources_text=f"{_n_src} planned · {len(_tiers_map)} tiers")
+    cfg["_n_src_planned"] = _n_src
+    cfg["_plan"] = dict(_rows)
+    cfg["_view"].plan = cfg["_plan"]
     if sys.stderr.isatty():
         cfg["_view"].paint(force=True)
     else:
-        tgt_s = ", ".join(t.replace("https://", "").rstrip("/") for t in (cfg.get("targets") or [])[:2]) or "none"
-        log.info("plan: fast≤%.0fms keep≤%.0fms | goals %s | target %s | %d sources",
-                 fast_thr, cfg.get("backup_max_ms", 4000),
-                 (f"fast {cfg.get('fast_n') or cfg.get('best_n') or 50}"
-                  + (f" connected {cfg['conn_n']}" if cfg.get("conn_n") else "")),
-                 tgt_s, _n_src)
+        for _lab, _val in _rows:
+            log.info("%s: %s", _lab, _val)
     cfg["_fast_thr"] = fast_thr
     await prepare_exit_proof(cfg)
 
@@ -1630,8 +1629,8 @@ async def discover(cfg, state, state_path: Path):
                     view.paint(force=True)
                 else:
                     t = view.totals()
-                    log.info("tier '%s' done in %.1fs | this tier: alive=%d t-ok=%d | "
-                             "RUN TOTAL: alive=%d t-ok=%d fast=%d/%d tested=%d",
+                    log.info("tier '%s' done in %.1fs | this tier: alive=%d proved=%d | "
+                             "RUN TOTAL: alive=%d proved=%d fast=%d/%d tested=%d",
                              tier_name, time.time() - t0, a, tk,
                              t["alive"], t["tok"], t["fast"], best_n, t["tested"])
 
@@ -1641,7 +1640,7 @@ async def discover(cfg, state, state_path: Path):
                                                       -kv[1]["alive"],
                                                       -kv[1]["tested"]))
                     for _sn, _sv in _top_src[:10]:
-                        log.info("    · %s: tested %d · alive %d · target-ok %d",
+                        log.info("    · %s: tested %d · alive %d · proved %d",
                                  _short_source(_sn) if _sn.startswith("http") else _sn,
                                  _sv["tested"], _sv["alive"], _sv["tok"])
                     if len(_top_src) > 10:
@@ -1669,7 +1668,7 @@ async def discover(cfg, state, state_path: Path):
         _flush_state_and_outputs(cfg, state, state_path, baseline, fast_thr)
         if INTERRUPTED:
             log.warning("Ctrl+C / stop received — saved %d tested nodes (%d alive, "
-                        "%d target-OK, %d general/no-target) to %s.",
+                        "%d proved, %d not-proved) to %s.",
                         total_tested, total_alive, total_target_ok,
                         max(0, total_alive - total_target_ok),
                         state_path.parent)
@@ -1681,7 +1680,7 @@ async def discover(cfg, state, state_path: Path):
             sys.stderr.flush()
         else:
             t = view.totals()
-            log.info("run total: alive=%d target-ok=%d fast=%d/%d tested=%d "
+            log.info("run total: alive=%d proved=%d fast=%d/%d tested=%d "
                      "across %d phase(s)", t["alive"], t["tok"], t["fast"],
                      best_n, t["tested"], len(view.tier_rows))
     except Exception:                                    # noqa: BLE001
@@ -1694,12 +1693,14 @@ async def discover(cfg, state, state_path: Path):
     # on this line or suspect after one failed attempt explain the gap.
     _counts = store.tier_counts(state)
     log.info("Pool now: %d usable = %d fast + %d bak + %d gen (incl %d slow) "
-             "| suspect=%d dead=%d | this run: alive=%d tok=%d (unique nodes)",
+             "| suspect=%d dead=%d | this run: alive=%d proved=%d (unique nodes)",
              _counts.get("usable", 0), _counts.get("fast", 0),
              _counts.get("backup", 0), _counts.get("general", 0),
              _counts.get("slow", 0), _counts.get("suspect", 0),
              _counts.get("dead", 0), total_alive, total_target_ok)
-    run_rows.sort(key=lambda r: (not r.get("target_ok"),
+    run_rows.sort(key=lambda r: (not (r.get("target_ok")
+                                      and r.get("load_ok") is not False
+                                      and r.get("page_ok") is not False),
                                  r.get("latency") or 99999))
     if LEAK_STATS["leak"]:
         log.warning("[tunnel-proof] %d node(s) rejected as LEAKED — their exit IP "
@@ -1719,6 +1720,9 @@ async def discover(cfg, state, state_path: Path):
         "counts": _counts,
         "leaked": LEAK_STATS["leak"], "unverified": LEAK_STATS["unverified"],
         "tally": dict(tally), "sampled": sampled_n[0],
+        "sources": {"planned": cfg.get("_n_src_planned")
+                    or view.src_total_all,
+                    "done": view.src_done_all, "dead": view.src_dead},
         "line_profile": cfg.get("_line_profile"),
         "derived": {k: (cfg.get("_line_params") or {}).get(k)
                     for k in ("test_concurrency", "batch_size",
@@ -1744,22 +1748,30 @@ async def check(cfg, state, state_path: Path):
         _baseline_info = bi
         baseline = bi["baseline_ms"]
     fast_thr = compute_fast_threshold(baseline, cfg)
-    log.info("%s", describe_baseline(baseline, cfg))
     cfg["_fast_thr"] = fast_thr
     _profile = await measure_line_profile(cfg, _baseline_info)
     _derived = apply_line_params(cfg, _profile, DEFAULTS)
     _kb = _profile.get("kbps")
-    log.info("line profile: ping %s | download %s (%s) -> body caps %dKB/%dKB, "
-             "target deadlines heavy %.0fs light %.0fs, concurrency %d, "
-             "batch %d (derived from your line; explicit config wins)",
-             baseline_label(baseline),
-             f"{_kb:.0f} KB/s" if _kb else "unmeasured",
-             _profile.get("source") or "-",
-             _derived["target_body_cap_heavy"] // 1024,
-             _derived["target_body_cap_light"] // 1024,
-             _derived["target_deadline_heavy"],
-             _derived["target_deadline_light"],
-             _derived["test_concurrency"], _derived["batch_size"])
+    _tgts_c0 = ", ".join(t.replace("https://", "").replace("http://", "")
+                         .rstrip("/") for t in (cfg.get("targets") or [])[:3]) \
+        or "none — liveness only"
+    _rows = display.opening_rows(
+        ping_s=baseline_label(baseline),
+        jitter_ms=_profile.get("jitter_ms"),
+        kbps=_kb, dl_source=_profile.get("source") or "-",
+        fast_thr=fast_thr, keep_ms=cfg.get("backup_max_ms", 4000),
+        heavy_deadline=_derived.get("target_deadline_heavy"),
+        light_deadline=_derived.get("target_deadline_light"),
+        proof_deadline=_derived.get("proof_deadline")
+        or cfg.get("load_deadline_sec"),
+        concurrency=_derived.get("test_concurrency"),
+        batch=_derived.get("batch_size"),
+        cap_heavy_kb=_derived["target_body_cap_heavy"] // 1024,
+        cap_light_kb=_derived["target_body_cap_light"] // 1024,
+        expectations=f"re-check stored pool · targets {_tgts_c0}")
+    if not sys.stderr.isatty():
+        for _lab, _val in _rows:
+            log.info("%s: %s", _lab, _val)
 
     await prepare_exit_proof(cfg)
 
@@ -1880,18 +1892,9 @@ async def check(cfg, state, state_path: Path):
         # finished block printed "fast 10/50" for a run with no such goal.
         fast_goal=0, conn_goal=0,
         title="gozar check", fast_label="fast", conn_label="alive")
-    _tgts_c = ", ".join(t.replace("https://", "").replace("http://", "")
-                        .rstrip("/") for t in (cfg.get("targets") or [])[:3]) \
-        or "none — liveness only"
-    view.plan = {
-        "line": f"ping {baseline_label(baseline)} · download "
-                f"{f'{_kb:.0f} KB/s' if _kb else 'unmeasured'} · "
-                f"fast ≤ {fast_thr:.0f}ms · concurrency {_derived['test_concurrency']}",
-        "goals": f"re-check {len(recs)} stored node(s) · targets {_tgts_c}",
-        "targets": ", ".join(t.replace("https://", "").rstrip("/")
-                             for t in (cfg.get("targets") or [])[:3]) or "none",
-        "engine": cfg.get("_engine_label") or "sing-box",
-    }
+    view.plan = dict(_rows)
+    view.plan["expectations"] = (f"re-check {len(recs)} stored node(s) "
+                                 f"· targets {_tgts_c0}")
     cfg["_view"] = view
     view.begin_batch("recheck", len(cfgs))
     view.row("recheck")["parsed"] = len(recs)
@@ -1903,9 +1906,9 @@ async def check(cfg, state, state_path: Path):
     def _on_check_result(c: dict, r: dict):
         nonlocal alive, tok, tested_n
         try:
-            view.on_result(None, bool(r.get("alive")), bool(r.get("target_ok")),
-                           bool(r.get("alive") and r.get("target_ok")
-                                and (r.get("latency") or 1e9) <= fast_thr))
+            _pv = _proved_result(r)
+            view.on_result(None, bool(r.get("alive")), _pv,
+                           bool(_pv and (r.get("latency") or 1e9) <= fast_thr))
             if r.get("alive") and r.get("latency"):
                 view.spark.append(r["latency"])
             if sys.stderr.isatty():
@@ -1987,7 +1990,7 @@ async def check(cfg, state, state_path: Path):
         _flush_state_and_outputs(cfg, state, state_path, baseline, fast_thr)
         if INTERRUPTED:
             log.warning("Ctrl+C / stop during check — saved %d checked nodes "
-                        "(%d alive, %d target-OK) cleanly.", tested_n, alive, tok)
+                        "(%d alive, %d proved) cleanly.", tested_n, alive, tok)
 
     try:
         # close the batch so the summary has a duration and no row claims to
@@ -1999,7 +2002,7 @@ async def check(cfg, state, state_path: Path):
             sys.stderr.flush()
         else:
             _t = view.totals()
-            log.info("re-check total: checked=%d alive=%d target-ok=%d",
+            log.info("re-check total: checked=%d alive=%d proved=%d",
                      _t["tested"], _t["alive"], _t["tok"])
     except Exception:                                    # noqa: BLE001
         pass
@@ -2029,7 +2032,7 @@ async def check(cfg, state, state_path: Path):
                     promoted += 1
                 elif old_tier == "fast":
                     demoted += 1
-    log.info("Check results: alive=%d target_ok=%d no_target=%d (removed=%d), nodes now:%d",
+    log.info("Check results: alive=%d proved=%d not_proved=%d (removed=%d), nodes now:%d",
              alive, tok, max(0, alive - tok), len(dead), len(state))
     log.info("Pool after check: %d usable = %d fast + %d bak + %d gen | dead=%d "
              "(%d died now, %d revived, %d promoted, %d demoted) | slow=%d (in gen) "

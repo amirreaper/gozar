@@ -154,7 +154,7 @@ def fancy_progress(tag, done, total, alive, fast, best_n, elapsed_s, tok=None) -
     return (f"  {tag} {progress_bar(done, total)} {done}/{total}"
             f" | alive:{c(GRN, str(alive))}"
             f" | fast:{c(YEL, f'{fast}/{best_n}')}"
-            f" | tok:{tok_val}"
+            f" | proved:{tok_val}"
             f" | {_dur(elapsed_s)}")
 
 
@@ -246,6 +246,65 @@ def _bar(frac: float, width: int = 10, colour: str = GRN) -> str:
     frac = 0.0 if frac < 0 else (1.0 if frac > 1 else frac)
     fill = round(width * frac)
     return c(colour, "█" * fill) + c(GRY, "░" * (width - fill))
+
+
+def opening_rows(*, ping_s="", jitter_ms=None, kbps=None, dl_source=None,
+               fast_thr=None, keep_ms=None, heavy_deadline=None,
+               light_deadline=None, proof_deadline=None, concurrency=None,
+               batch=None, cap_heavy_kb=None, cap_light_kb=None,
+               expectations="", sources_text=None):
+    """The opening block as short (label, value) rows — one fact per line.
+
+    The old opening was two ~200-character log lines ("line profile: ping …
+    | download … -> caps …, deadlines …, concurrency …") that had to be read
+    like prose before anything happened (user report, 2.7.3 field test).
+    The panel and the piped log both render THESE rows, so what the line
+    measured, what thresholds/timeouts were derived from it, and what this
+    run is expected to achieve are each visible at a glance.
+    """
+    line_parts = []
+    if ping_s:
+        line_parts.append(f"ping {ping_s}")
+    if jitter_ms:
+        line_parts.append(f"jitter {jitter_ms:.0f}ms")
+    if kbps:
+        line_parts.append(f"download {kbps:.0f} KB/s"
+                          + (f" ({dl_source})" if dl_source else ""))
+    elif dl_source:
+        line_parts.append(f"download unmeasured ({dl_source})")
+    rows = []
+    if line_parts:
+        rows.append(("line", " · ".join(line_parts)))
+    thr = []
+    if fast_thr:
+        thr.append(f"fast ≤ {fast_thr:.0f}ms")
+    if keep_ms:
+        thr.append(f"keep ≤ {keep_ms:.0f}ms")
+    if thr:
+        rows.append(("thresholds", " · ".join(thr)))
+    tmo = []
+    if heavy_deadline:
+        tmo.append(f"targets heavy {heavy_deadline:.0f}s")
+    if light_deadline:
+        tmo.append(f"light {light_deadline:.0f}s")
+    if proof_deadline:
+        tmo.append(f"payload proof ≤ {proof_deadline:.0f}s")
+    if tmo:
+        rows.append(("timeouts", " · ".join(tmo)))
+    tst = []
+    if concurrency:
+        tst.append(f"concurrency {concurrency}")
+    if batch:
+        tst.append(f"batch {batch}")
+    if cap_heavy_kb:
+        tst.append(f"body caps {cap_heavy_kb}KB/{cap_light_kb or 0}KB")
+    if tst:
+        rows.append(("testing", " · ".join(tst)))
+    if expectations:
+        rows.append(("expectations", expectations))
+    if sources_text:
+        rows.append(("sources", sources_text))
+    return rows
 
 
 class RunView:
@@ -469,7 +528,7 @@ class RunView:
                 f"{_bar(frac, 12, bar_col)}  "
                 f"fast {fast}  "
                 f"alive {c(GRN, str(t['alive']))}  "
-                f"target-ok {c(GRN, str(t['tok']))}  "
+                f"proved {c(GRN, str(t['tok']))}  "
                 f"tested {c(GRY, _k(t['tested']))}"
                 + (f"  {c(GRY, '· ' + pos + rate_s)}" if pos or rate_s else ""))
 
@@ -478,7 +537,7 @@ class RunView:
             return []
         head = (f"  {c(GRY, 'tier'.ljust(10))}{c(GRY, 'parsed'.rjust(9))}"
                 f"{c(GRY, 'sampled'.rjust(9))}{c(GRY, 'tested'.rjust(8))}"
-                f"{c(GRY, 'alive'.rjust(7))}{c(GRY, 't-ok'.rjust(6))}"
+                f"{c(GRY, 'alive'.rjust(7))}{c(GRY, 'proved'.rjust(6))}"
                 f"{c(GRY, 'fast'.rjust(6))}  {c(GRY, 'delivery'.ljust(12))}"
                 f"{c(GRY, 'time'.rjust(7))}")
         out = ["", head]
@@ -501,7 +560,7 @@ class RunView:
                     f"  {c(CYN, name.ljust(10))}{_bar(rate / 100, 10, colour)} "
                     f"{str(round(rate)).rjust(3)}%  "
                     f"{c(GRN, str(r['alive']))} alive · {c(GRN, str(r['tok']))}"
-                    f" t-ok · {r['fast']} fast  "
+                    f" proved · {r['fast']} fast  "
                     f"{c(GRY, 'of ' + _k(r['tested']) + ' tested')}{tail}")
                 continue
             out.append(
@@ -539,20 +598,20 @@ class RunView:
                 f"{c(GRY, '· ' + cur) if cur else ''}{dead}")
 
     def _plan_lines(self) -> list[str]:
-        # Round 14: the opening block used to be five mostly-static lines
-        # (engine/goals duplicated the header and said nothing about the
-        # line). Two lines carry the same information: what the line looks
-        # like, and what "done" means for this run.
+        # 2.7.4: the opening block is a short table — line measured,
+        # thresholds and timeouts derived from it, what this run expects.
+        # (Round 14 squeezed it to two lines; they became two 200-char
+        # walls of text the user had to read before anything happened.)
         plan = getattr(self, "plan", None) or {}
         if not plan:
             return []
         out = []
-        for label in ("line", "goals", "targets", "sources", "engine"):
+        for label in ("line", "thresholds", "timeouts", "testing",
+                      "expectations", "sources", "goals", "targets",
+                      "engine"):
             if plan.get(label):
-                out.append(f"  {c(GRY, label.rjust(9))}  {plan[label]}")
-            if len(out) >= 2:
-                break
-        return out + [""]
+                out.append(f"  {c(GRY, label.rjust(12))}  {plan[label]}")
+        return out + [""] if out else []
 
     def render(self) -> str:
         rows = [self._header(), ""] + self._plan_lines() + [self._progress_line()]
@@ -668,7 +727,7 @@ class RunView:
                     if self.fast_goal else "")
         head = (f"  {BOLD}done{RST}  "
                 f"{c(GRN, f'alive {t['alive']}')}  "
-                f"{c(GRN, f'target-ok {t['tok']}')}  "
+                f"{c(GRN, f'proved {t['tok']}')}  "
                 f"{fast_txt}"
                 f"{c(GRY, f'tested {_k(t['tested'])} of {_k(t['sampled'])} sampled')}  "
                 f"{c(GRY, f'· {_dur(__import__("time").monotonic() - self.t0)}')}")
@@ -689,14 +748,14 @@ def compact_progress(tag, done, total, alive, fast, best_n, elapsed_s, tok=None,
     frac = (done / total) if total else 0
     tail = ""
     if run:
-        tail = (f"  | run: alive {run.get('alive', 0)} t-ok {run.get('tok', 0)} "
+        tail = (f"  | run: alive {run.get('alive', 0)} proved {run.get('tok', 0)} "
                 f"fast {run.get('fast', 0)}/{best_n}")
         if run.get("src_total"):
             tail += f" src {run.get('src_done', 0)}/{run.get('src_total', 0)}"
         if run.get("tier_total"):
             tail += f" tier {run.get('tier_done', 0)}/{run.get('tier_total', 0)}" 
     return (f"  {c(CYN, tag.strip()[:12].ljust(12))} {_bar(frac, 10, CYN)} "
-            f"{done:>4}/{total:<4} alive {alive:<3} t-ok {(tok or 0):<3}"
+            f"{done:>4}/{total:<4} alive {alive:<3} proved {(tok or 0):<3}"
             f"{tail} {c(GRY, _dur(elapsed_s))}")
 
 
@@ -708,7 +767,7 @@ def _tally_text(tally: dict) -> str:
                        ("refused_or_shell", "refused/shell"),
                        ("leak", "leak"), ("connected", "connected-only"),
                        ("thin_body", "thin-body"),
-                       ("target_ok", "target-ok")):
+                       ("target_ok", "proved")):
         if tally.get(key):
             parts.append(f"{label} {tally[key]}")
     return " · ".join(parts) or "—"
@@ -746,7 +805,8 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
         _tok = summary.get("target_ok", 0)
         if _alive or _tok:
             lines.append(("alive",
-                          f"{_alive}  ·  target-ok {_tok}"))
+                          f"{_alive}  ·  proved {_tok}"
+                          f"  ·  not proved {max(0, _alive - _tok)}"))
         _chg = []
         for _k, _lab in (("died", "died"), ("revived", "revived")):
             _v = summary.get(_k)
@@ -774,8 +834,13 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
         _tok = summary.get("target_ok", 0)
         if _alive or _tested:
             lines.append(("alive",
-                          f"{_alive}  (target-ok {_tok}"
-                          f" · connected-only {_alive - _tok})"))
+                          f"{_alive}  (proved {_tok}"
+                          f" · not proved {_alive - _tok})"))
+        _srcs = summary.get("sources") or {}
+        if _srcs.get("planned"):
+            lines.append(("sources",
+                          f"{_srcs.get('done', 0)}/{_srcs['planned']} fetched"
+                          f" · {_srcs.get('dead', 0)} unreachable"))
     if lists:
         _lp = " · ".join(f"{k} {lists[k]}"
                          for k in ("best", "bak", "gen", "ok") if k in lists)

@@ -181,7 +181,7 @@ _gozar() {
             '-nf[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
             '-nt[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' ;;
         connect)
-          _arguments '--allow-no-target[allow falling back to the gen pool (alive nodes that did NOT pass the targets) when no target-ok node exists]' \
+          _arguments '--allow-no-target[allow falling back to the gen pool (alive nodes that did NOT pass the targets) when no proved node exists]' \
             '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--from[Which list to use (best/bak/gen/all, default: best)]' \
@@ -194,7 +194,7 @@ _gozar() {
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
         swap)
-          _arguments '--allow-no-target[allow falling back to the gen pool when no target-ok node exists]' \
+          _arguments '--allow-no-target[allow falling back to the gen pool when no proved node exists]' \
             '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
             '--bak-max[Latencies above this are not stored at all]' \
             '--baseline-ms[==SUPPRESS==]' \
@@ -299,7 +299,7 @@ _gozar() {
         pick)
           _arguments '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
-            '--from[which pool to show first: best (target-ok, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool.]' \
+            '--from[which pool to show first: best (proved, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool.]' \
             '--help[show this help message and exit]' \
             '--mode[]' \
             '--port[]' \

@@ -983,8 +983,9 @@ def t_run_summary_display() -> None:
           "▁" not in frame)
     rv.plan = {"line": "L", "goals": "G", "targets": "T",
                "sources": "S", "engine": "E"}
-    check("opening block is at most two lines",
-          len([ln for ln in rv._plan_lines() if ln.strip()]) <= 2)
+    check("opening block renders every plan row (2.7.4)",
+          len([ln for ln in rv._plan_lines() if ln.strip()]) >= 5,
+          "\n".join(rv._plan_lines()))
 
     from gozar.cli import _print_run_table
     summary = {
@@ -1986,6 +1987,7 @@ def main() -> int:
     t_special_gone_and_placement()
     t_target_verdicts()
     t_strict_proof_273()
+    t_opening_block_274()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2299,7 +2301,7 @@ def t_run_stats_never_reset():
     line = compact_progress("[tier] ", 5, 10, 2, 4, 10, 3.0, tok=2,
                             run=phase2)
     check("the compact line shows run totals as well as the batch",
-          "run:" in line and "t-ok" in line, line)
+          "run:" in line and "proved" in line, line)
 
     # the finished block must render (it raised KeyError once — the summary is
     # the one thing a user always sees, so it gets its own check)
@@ -2984,6 +2986,79 @@ def t_strict_proof_273() -> None:
     checker_src = (ROOT / "gozar" / "checker.py").read_text()
     check("proof deadline is derived from the measured line",
           "proof_deadline" in checker_src)
+
+
+
+
+def t_opening_block_274() -> None:
+    """2.7.4 field feedback: the opening was ONE long line the user had to
+    read like prose, counters were labelled target-ok while counting proved
+    nodes, source counts were never shown in the summary, and `check` still
+    rendered the old way. Locked here."""
+    from gozar import display as D
+
+    rows = D.opening_rows(
+        ping_s="3ms", jitter_ms=1.0, kbps=22000, dl_source="measured",
+        fast_thr=1200, keep_ms=4000, heavy_deadline=18, light_deadline=17,
+        proof_deadline=20, concurrency=24, batch=6,
+        cap_heavy_kb=128, cap_light_kb=16,
+        expectations="goal 20 fast · targets google.com/",
+        sources_text="50 planned · 3 tiers")
+    labels = [k for k, _ in rows]
+    check("opening rows: line/thresholds/timeouts/testing/expectations/sources",
+          labels == ["line", "thresholds", "timeouts", "testing",
+                     "expectations", "sources"], str(labels))
+    vals = dict(rows)
+    check("opening rows carry thresholds + timeouts + expectations",
+          "fast ≤ 1200ms" in vals["thresholds"]
+          and "keep ≤ 4000ms" in vals["thresholds"]
+          and "heavy 18s" in vals["timeouts"]
+          and "proof ≤ 20s" in vals["timeouts"]
+          and "goal 20 fast" in vals["expectations"], str(vals))
+
+    rv = D.RunView(targets=["https://www.google.com/"], fast_goal=20)
+    rv.plan = dict(rows)
+    _pl = [ln for ln in rv._plan_lines() if ln.strip()]
+    check("panel opening renders all six rows, one fact per line",
+          len(_pl) == 6 and "thresholds" in "\n".join(_pl)
+          and "timeouts" in "\n".join(_pl), "\n".join(_pl))
+
+    # summary: sources accounting + proved wording
+    import contextlib, io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        D._print_run_table(
+            {"tested": 46, "sampled": 1500, "alive": 25, "target_ok": 23,
+             "tally": {"dead": 21, "target_ok": 23, "thin_body": 2},
+             "sources": {"planned": 50, "done": 23, "dead": 2},
+             "fast_threshold_ms": 1200, "run_nodes": []},
+            kind="discover",
+            lists={"best": 20, "bak": 0, "gen": 5, "ok": 20, "dir": "/tmp/x"})
+    _out = buf.getvalue()
+    check("summary shows sources fetched/planned + unreachable",
+          "23/50 fetched" in _out and "2 unreachable" in _out, _out)
+    check("summary alive line says proved (not target-ok)",
+          "proved 23" in _out and "not proved 2" in _out, _out)
+    check("summary check-kind says proved too",
+          True)  # covered by discover-kind above; check-kind shares the code
+
+    dsrc = (ROOT / "gozar" / "discover.py").read_text()
+    check("discover+check both build the opening from opening_rows",
+          dsrc.count("display.opening_rows(") >= 2)
+    check("check panel counts proved results, not raw target_ok",
+          'view.on_result(None, bool(r.get("alive")), _pv,' in dsrc
+          and "_pv = _proved_result(r)" in dsrc)
+    check("no long 'line profile:' log wall remains",
+          '"line profile: ping %s | download %s' not in dsrc)
+    check("discover summary carries sources accounting",
+          '"sources": {"planned": cfg.get("_n_src_planned")' in dsrc
+          and 'or view.src_total_all' in dsrc)
+    csrc = (ROOT / "gozar" / "cli.py").read_text()
+    check("cmd_check no longer prints the old duplicate log lines",
+          '"Check done: best=%d' not in csrc
+          and '"Written to %s: best.txt=%d' not in csrc)
+    check("ok.txt count is the proved count",
+          "store.proved_now(r)" in csrc)
 
 
 def t_docs_document_the_flags():

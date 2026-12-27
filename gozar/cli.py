@@ -387,11 +387,12 @@ def cmd_discover(cfg):
                                             "mode": "discover", **summary})
     used = {store.ident(r) for r in best} | {store.ident(r) for r in bak}
     gen = live.live_recs(state, 0, exclude=used)
-    n_ok = sum(1 for r in best + bak if store.target_now(r))
+    n_ok = sum(1 for r in best + bak if store.proved_now(r))
     if n_ok and n_ok < len(best) + len(bak):
-        log.info("%d of %d listed nodes passed every target; the rest are alive and "
-                 "carry traffic but missed one -- best/bak rank target-OK first and "
-                 "data/ok.txt holds only the strict ones.",
+        log.info("%d of %d listed nodes are proved (full payload carried); the "
+                 "rest are alive but not proved (thin body or missed target) -- "
+                 "best/bak rank proved first and data/ok.txt holds only proved "
+                 "nodes.",
                  n_ok, len(best) + len(bak))
     if not best and not bak:
         if gen:
@@ -431,12 +432,8 @@ def cmd_check(cfg, drop_dead=False):
                                             "mode": "check", **summary})
     used = {store.ident(r) for r in best} | {store.ident(r) for r in bak}
     gen = live.live_recs(state, 0, exclude=used)
-    log.info("Check done: best=%d  bak=%d  gen=%d  removed=%d",
-             len(best), len(bak), len(gen), summary.get("removed", 0))
     counts = store.tier_counts(state)
     ndead = counts.get("dead", 0)
-    log.info("Written to %s: best.txt=%d  bak.txt=%d  gen.txt=%d",
-             data, len(best), len(bak), len(gen))
     if ndead:
         log.info("%d node(s) failed this check and left the pool — they are kept "
                  "in state.json as tier=dead (visible with `gozar pick` → f → dead, "
@@ -940,7 +937,7 @@ def cmd_sources(cfg, *, per_source=20, top=None, target=None,
 
     def _on(row):
         if row["reachable"]:
-            log.info("  %-9s %-52s parsed=%-5d tested=%-3d tcp=%-3d target-ok=%-3d "
+            log.info("  %-9s %-52s parsed=%-5d tested=%-3d tcp=%-3d proved=%-3d "
                      "(%d%%) %s", row["tier"], row["url"].split("/")[-1][:50],
                      row["parsed"], row["sampled"], row["tcp_ok"], row["target_ok"],
                      round(100 * row["ok_rate"]),
@@ -2105,7 +2102,7 @@ def build_parser():
                     default="best", help="Which list to use (best/bak/gen/all, default: best)")
     cn.add_argument("--allow-no-target", dest="allow_no_target", action="store_true",
                     help="allow falling back to the gen pool (alive nodes that did "
-                         "NOT pass the targets) when no target-ok node exists")
+                         "NOT pass the targets) when no proved node exists")
     cn.add_argument("--pin", type=int, default=None, metavar="IDX",
                     help="Connect with a single pinned node by index (see `gozar list`) "
                          "instead of the urltest auto group")
@@ -2125,7 +2122,7 @@ def build_parser():
                     help="Which list to serve from (default: best)")
     sw.add_argument("--allow-no-target", dest="allow_no_target",
                     action="store_true",
-                    help="allow falling back to the gen pool when no target-ok "
+                    help="allow falling back to the gen pool when no proved "
                          "node exists")
     sw.add_argument("--standby", dest="swap_standby", type=int, default=None,
                     metavar="K",
@@ -2170,7 +2167,7 @@ def build_parser():
     pk.add_argument("--port", type=int, default=None)
     pk.add_argument("--from", dest="pick_from", choices=["best", "bak", "gen", "all"],
                     default="best",
-                    help="which pool to show first: best (target-ok, the default), "
+                    help="which pool to show first: best (proved, the default), "
                          "gen (alive but target NOT passed), all (everything). "
                          "Inside pick: f cycles filters, G toggles the gen pool.")
 

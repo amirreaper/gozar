@@ -206,7 +206,7 @@ Brings up a local mixed proxy (SOCKS5+HTTP) or a full TUN tunnel using the auto 
 | `--mode VALUE` | Connection mode (default from config: proxy) |
 | `--port VALUE` | Local mixed proxy port |
 | `--from VALUE` | Which list to use (best/bak/gen/all, default: best) |
-| `--allow-no-target` | allow falling back to the gen pool (alive nodes that did NOT pass the targets) when no target-ok node exists |
+| `--allow-no-target` | allow falling back to the gen pool (alive nodes that did NOT pass the targets) when no proved node exists |
 | `--pin VALUE` | Connect with a single pinned node by index (see `gozar list`) instead of the urltest auto group |
 
 ```bash
@@ -307,7 +307,7 @@ Opens an interactive picker (curses TUI on a terminal, numbered menu otherwise);
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
 | `--mode VALUE` | _(internal)_ |
 | `--port VALUE` | _(internal)_ |
-| `--from VALUE` | which pool to show first: best (target-ok, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool. |
+| `--from VALUE` | which pool to show first: best (proved, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool. |
 
 ```bash
 gozar pick                            # interactive table, Enter = connect

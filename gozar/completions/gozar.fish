@@ -169,7 +169,7 @@ complete -c gozar -n "__fish_seen_subcommand_from connect" -l no-pretest -d "ski
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l mode -r -a "proxy tun" -d "Connection mode (default from config: proxy)"
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l port -r -d "Local mixed proxy port"
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l from -r -a "best bak gen all" -d "Which list to use (best/bak/gen/all, default: best)"
-complete -c gozar -n "__fish_seen_subcommand_from connect" -l allow-no-target -d "allow falling back to the gen pool (alive nodes that did NOT pass the targets) when no target-ok node exists"
+complete -c gozar -n "__fish_seen_subcommand_from connect" -l allow-no-target -d "allow falling back to the gen pool (alive nodes that did NOT pass the targets) when no proved node exists"
 complete -c gozar -n "__fish_seen_subcommand_from connect" -l pin -r -d "Connect with a single pinned node by index (see `gozar list`) instead of the urltest auto group"
 
 # swap
@@ -217,7 +217,7 @@ complete -c gozar -n "__fish_seen_subcommand_from swap" -l domestic -d "use ONLY
 complete -c gozar -n "__fish_seen_subcommand_from swap" -l mode -r -a "proxy tun" -d "Connection mode (default from config: proxy)"
 complete -c gozar -n "__fish_seen_subcommand_from swap" -l port -r -d "Local mixed proxy port"
 complete -c gozar -n "__fish_seen_subcommand_from swap" -l from -r -a "best bak gen all" -d "Which list to serve from (default: best)"
-complete -c gozar -n "__fish_seen_subcommand_from swap" -l allow-no-target -d "allow falling back to the gen pool when no target-ok node exists"
+complete -c gozar -n "__fish_seen_subcommand_from swap" -l allow-no-target -d "allow falling back to the gen pool when no proved node exists"
 complete -c gozar -n "__fish_seen_subcommand_from swap" -l standby -r -d "size of the live working set (default: -n, min 1): the active node plus K-1 standbys kept ready"
 complete -c gozar -n "__fish_seen_subcommand_from swap" -l min -r -d "speed ceiling for a node to enter the working set (default 1500 ms; slower nodes stay as last resort)"
 complete -c gozar -n "__fish_seen_subcommand_from swap" -l probe-every -r -d "seconds between liveness probes of the live node (default 5)"
@@ -279,7 +279,7 @@ complete -c gozar -n "__fish_seen_subcommand_from pick" -l version -d "Show app 
 complete -c gozar -n "__fish_seen_subcommand_from pick" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from pick" -l mode -r -a "proxy tun"
 complete -c gozar -n "__fish_seen_subcommand_from pick" -l port -r
-complete -c gozar -n "__fish_seen_subcommand_from pick" -l from -r -a "best bak gen all" -d "which pool to show first: best (target-ok, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool."
+complete -c gozar -n "__fish_seen_subcommand_from pick" -l from -r -a "best bak gen all" -d "which pool to show first: best (proved, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool."
 
 # drop
 complete -c gozar -n "__fish_seen_subcommand_from drop" -s c -l config -r -F -d "Config file path (default: config.json)"
