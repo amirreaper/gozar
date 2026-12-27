@@ -20,29 +20,29 @@ DEFAULTS = {
 
     # Real-world check targets (list of URLs; empty = liveness-only mode).
     #
-    # Why these three and not one: a node that answers generate_204 has only
-    # proved that *something* answered a 204. It has not proved it carries real
-    # traffic, and it has not proved it reaches a site the filter actually
-    # blocks. These three are deliberately different in kind:
+    # 2.7.3 field report: nodes were listed target-ok while carrying no real
+    # data, and others only reached Telegram. The list gate is now Google-
+    # first, because that is the mode the pool is kept for:
     #
-    #   gstatic/generate_204  the cheap canary. Every working tunnel reaches it;
-    #                         a node that fails it is broken, not filtered.
-    #   wikipedia.org         a REAL page (headers + body) — this is what
-    #                         separates "echo answered" from "browsing works".
-    #   api.telegram.org      a host that is hard-blocked on Iranian consumer
-    #                         lines (measured 2026-11-15: tcp=closed direct).
-    #                         Passing it means the node carries traffic the user
-    #                         cannot get without one.
+    #   google/generate_204   the cheap Google canary (complete, empty body).
+    #   google.com/           Google itself. A plain HTTP client gets the JS
+    #                         shell a browser renders; the finalist proof
+    #                         below requires that FULL body to EOF, so a
+    #                         headers-only answer cannot pass.
+    #   wikipedia.org         an independent REAL page (headers + body) — a
+    #                         second host family, so one site's throttle page
+    #                         is not the whole verdict (a host REFUSAL with a
+    #                         complete body still counts as reached).
     #
-    # All three must pass (squid `all_ok`), so a node in best/bak is one that
-    # works for real browsing, not one that answers a 204.
+    # Telegram is deliberately no longer a DEFAULT target: a Telegram-only
+    # node must not qualify as Google-good. Add it back with -t if you want it.
     # Deliberately NOT here: youtube/twitter/instagram — they are blocked by SNI
     # on the line itself, so a node that "fails" them may still be perfect. Put
     # the targets you actually care about with -t; they are your call, not mine.
     "targets": [
-        "https://www.gstatic.com/generate_204",
+        "https://www.google.com/generate_204",
+        "https://www.google.com/",
         "https://en.wikipedia.org/wiki/Main_Page",
-        "https://api.telegram.org/",
     ],
     "echo_url": "https://www.google.com/generate_204",
 
@@ -53,19 +53,21 @@ DEFAULTS = {
     "min_kbps": 0,
 
     # Load proof ("really carries a browser"): after the page/target proofs, a
-    # finalist node must also carry ONE real payload (~256KB in the measured
-    # runs) inside a deadline AND answer several parallel small requests —
-    # the two shapes a browser actually produces and a sequential probe never
-    # tests. Measured 2026-12-24 on MCI vs TCI: nodes that passed every
-    # target hung mid-page in the browser on MCI (body never completed), while
-    # on TCI the same shape passed at ~48KB/s. Off by default (it costs a few
-    # seconds per finalist); an explicit `load_proof` config turns
-    # it on (default off). A load failure is NOT death: the node stays alive in gen with
-    # load_ok_now=False and the reason recorded.
-    "load_proof": False,
-    "load_deadline_sec": 9,
+    # finalist node must also carry ONE real payload (the full Google page by
+    # default, ~190-300KB decoded) TO EOF inside a deadline AND answer several
+    # parallel small requests — the two shapes a browser actually produces and
+    # a sequential probe never tests. Measured 2026-12-24 on MCI vs TCI: nodes
+    # that passed every target hung mid-page in the browser on MCI (body never
+    # completed), while on TCI the same shape passed at ~48KB/s. ON by default
+    # since 2.7.3 (the field report: headers-only target-ok nodes that carried
+    # nothing). It costs a few seconds per finalist, never per candidate.
+    # A proof failure is NOT death: the node stays alive in gen with
+    # load_ok_now=False and the reason recorded, but it cannot enter
+    # best/bak/ok.txt. Set load_proof=false only to accept that risk.
+    "load_proof": True,
+    "load_deadline_sec": 20,
     "load_min_bytes": 100000,
-    "load_probe_url": "https://en.wikipedia.org/wiki/Main_Page",
+    "load_probe_url": "https://www.google.com/",
     # page proof must carry a body (a bare 204 never counts as "page opened")
     "page_require_body": False,
     # TUN configs: block outbound UDP/443 (QUIC) so browsers fail fast to TCP
@@ -104,11 +106,12 @@ DEFAULTS = {
     # transparent interceptor while the node carries nothing. Every node must
     # also open ONE real page (headers + body) through the tunnel, otherwise it
     # is not allowed into the live pool (gen). Cheap: runs in parallel with the
-    # target check, so it adds ~0 wall-clock time.
+    # target check, so it adds ~0 wall-clock time. Canaries are NOT page proof
+    # (2.7.3: the old list led with generate_204, so the proof "passed" on an
+    # empty 204 and never fetched a real page at all).
     "page_probe_urls": [
-        "https://www.gstatic.com/generate_204",
-        "https://en.wikipedia.org/wiki/Main_Page",
         "https://example.com/",
+        "https://en.wikipedia.org/wiki/Main_Page",
     ],
 
     # tunnel proof: require the observed exit IP to differ from this machine's
@@ -288,14 +291,15 @@ HARD_MODE = {
     "backup_max_ms": 6000,
     "best_n": 30,
     "bak_n": 60,
+    "load_proof": True,
+    "load_deadline_sec": 20,
     "strict_exit_proof": False,
     # A filtered line blackholes most public exit-IP probes, so exit proof
     # cannot be obtained for many nodes that ARE tunneling — with
     # strict_exit_proof on, hard mode would reject them all and report zero
     # nodes. Proof stays on where it works; `--strict-exit` still restores it.
-    "page_probe_urls": ["https://www.gstatic.com/generate_204",
-                        "https://www.google.com/generate_204",
-                        "https://example.com/"],
+    "page_probe_urls": ["https://example.com/",
+                        "https://en.wikipedia.org/wiki/Main_Page"],
     "profiles": {"calibrate": "conservative"},
 }
 
@@ -427,7 +431,7 @@ CONFIG_NOTES = {
     "prune_failures": "consecutive failures before a node is deleted for good",
     "probe_retries": "extra probe attempts after a failed ping before judging (0=one try)",
     "fail_demote_after": "consecutive full-test failures before a proven node leaves its tier (below = suspect only)",
-    "load_proof": "finalists must carry one real payload + parallel requests (browser shape)",
+    "load_proof": "finalists must carry one full payload to EOF + parallel requests (browser shape); failure = gen only, never best/bak/ok",
     "load_deadline_sec": "seconds the load-proof payload may take",
     "load_min_bytes": "minimum payload bytes the load proof must move",
     "load_probe_url": "the payload URL for the load proof",

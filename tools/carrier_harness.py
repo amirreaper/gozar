@@ -91,7 +91,9 @@ def select_pool(state_path: Path):
     tok = [(r, c) for r, c in parsed
            if r.get("alive_now") and (r.get("target_ok") or 0) >= 1]
     tok.sort(key=lambda rc: _lat(rc[0]))
-    carriers = tok[-3:] if len(tok) >= 45 else []
+    # need the 3 slowest as carriers + a pool to test through them; small
+    # pools (a short debug run) still get carriers, just a smaller pool.
+    carriers = tok[-3:] if len(tok) >= 12 else []
     rest = tok[:-3] if carriers else tok
     pool = rest[:42]
     dead = [(r, c) for r, c in parsed
@@ -144,7 +146,12 @@ async def run_one(rec, cfg, carrier_cfg, singbox, sem):
             res = await runner._probe_socks_port(
                 port, ECHO, TARGETS, timeout=10, target_timeout=20,
                 ua=UA, verify_ssl=True, exit_urls=None, own_ip=None,
-                verify_exit=False, page_urls=None, line_params=LINE_PARAMS)
+                verify_exit=False,
+                page_urls=["https://example.com/",
+                           "https://en.wikipedia.org/wiki/Main_Page"],
+                load_proof=True, load_deadline=35.0, load_min_bytes=100000,
+                load_probe_url="https://www.google.com/",
+                line_params=LINE_PARAMS)
             cat = _verdict_category(res)
             def _par(key, url, idx):
                 v = res.get(key)

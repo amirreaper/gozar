@@ -383,7 +383,8 @@ def _normalize_targets(target_url) -> list[str]:
 TARGET_READ_CAP = 128 * 1024
 
 
-def _target_verdict_ok(status, sec, reached, canary) -> bool:
+def _target_verdict_ok(status, sec, reached, canary, body_bytes=0,
+                       complete=False, timed_out=False, min_bytes=0) -> bool:
     """One target's verdict.
 
     ok = the target REALLY answered over the tunnel with a usable response:
@@ -394,13 +395,26 @@ def _target_verdict_ok(status, sec, reached, canary) -> bool:
     gets 200 — counting that as node failure failed every target at once
     and dumped browsing-fine nodes in gen ("0 target-ok" while they pass
     manually). Timeouts/errors and unexpected JS shells still fail.
+
+    Body evidence (2.7.3): HEADERS alone are no longer a verdict. When the
+    caller supplies `min_bytes` (the line-derived read cap), a served/refused
+    answer only counts if the body reached EOF or streamed at least
+    `min_bytes` inside the deadline — a headers-then-stall/reset answer is
+    exactly the "target-ok but nothing renders" shape from the field report.
+    Old callers that pass no evidence keep the legacy status-only reading.
     """
     if canary and status == 204:
-        return True
-    if reached and sec == "ok":
-        return True
-    return bool(reached and status in (403, 429, 503)
-                and sec in ("blocked", "cf_block", "http_429", "http_503"))
+        basic = True
+    elif reached and sec == "ok":
+        basic = True
+    else:
+        basic = bool(reached and status in (403, 429, 503)
+                     and sec in ("blocked", "cf_block", "http_429", "http_503"))
+    if not basic:
+        return False
+    if min_bytes and not (complete or (body_bytes or 0) >= min_bytes):
+        return False
+    return True
 
 
 def _is_light_target(url: str) -> bool:
@@ -469,9 +483,9 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
                             shell_target_ok: bool = True,
                             retry_once: bool = False,
                             load_proof: bool = False,
-                            load_deadline: float = 9.0,
+                            load_deadline: float = 20.0,
                             load_min_bytes: int = 100000,
-                            load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
+                            load_probe_url: str = "https://www.google.com/",
                             page_require_body: bool = False,
                             line_params=None) -> dict:
     """Run Echo + Exit-IP-proof + Page-proof + Target HTTP checks over a live
@@ -554,8 +568,18 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
         nonlocal result
         _cap = int(_lp.get("page_body_cap", 256 * 1024))
         _dead = float(_lp.get("page_deadline", target_timeout + 2))
+        _urls = list(page_urls or [])
+        # 2.7.3: a canary proves nothing about pages. When the list carries any
+        # heavy URL, light canaries are skipped entirely — the old default led
+        # with generate_204, so "page proof" passed on an empty 204 and never
+        # fetched a real page. An all-canary list keeps the legacy reading
+        # (doctor already warns that such a config is an echo check).
+        _has_heavy = any(not _is_light_target(u) for u in _urls)
         for _pass in range(2 if retry_once else 1):
-            for purl in (page_urls or []):
+            for purl in _urls:
+                _canary = _is_light_target(purl)
+                if _canary and _has_heavy:
+                    continue
                 _f = await _fetch_timed(port, purl, ua, verify_ssl,
                                         _dead, _cap)
                 if _f["status"] is None:
@@ -568,15 +592,17 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
                 result["page_status"] = st
                 result["page_bytes"] = size
                 result["page_url"] = purl
-                _canary = _is_light_target(purl)
-                # A 4xx with a body is a REAL exchange (the tunnel worked)
-                # but it is NOT proof that the page loaded: `page_ok` =
-                # the page really arrived, `http_reached` = something
-                # answered at all. A generate_204 endpoint's contract IS
-                # "204 with an empty body", so canaries pass on status.
-                _loaded = bool(200 <= st < 400
-                               and (size > 0 or st == 304
-                                    or (st == 204 and _canary)))
+                _sec = classify_body(st, _f["body"] or b"", _f["headers"],
+                                     truncated=not _f["complete"])
+                result["page_security"] = _sec
+                # Body evidence: EOF, or a streamed prefix at the cap. Headers
+                # + a stalled trickle is `http_reached`, not a loaded page.
+                _evidence_ok = bool(_f["complete"] or size >= _cap)
+                if _canary:
+                    _loaded = bool(st == 204 and _f["complete"])
+                else:
+                    _loaded = bool(200 <= st < 400 and _sec == "ok"
+                                   and size > 0 and _evidence_ok)
                 if page_require_body and size == 0:
                     _loaded = False
                 result["http_reached"] = True
@@ -589,13 +615,15 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
         result["page_ok"] = False
 
     async def _targets():
-        # Round 13: the verdict is made of HEADERS (+ a capped body prefix
-        # for classification), never of a finished body download. Per-target
-        # caps/deadlines come from the line profile when present (light
-        # canaries vs heavy pages get different budgets); without a profile
-        # the legacy fixed numbers apply. `latency` per target is now
-        # ms-to-headers (TTFB) — what a browser feels first; `body_ms`
-        # keeps the full prefix-read time as evidence.
+        # Round 13: the verdict starts from HEADERS (+ a capped body prefix
+        # for classification), never a finished body download. Since 2.7.3 the
+        # prefix itself is evidence: a heavy target only counts when its body
+        # reached EOF or streamed the full line-derived cap inside the
+        # deadline (see _target_verdict_ok). Per-target caps/deadlines come
+        # from the line profile when present (light canaries vs heavy pages
+        # get different budgets); without a profile the legacy fixed numbers
+        # apply. `latency` per target is ms-to-headers (TTFB) — what a browser
+        # feels first; `body_ms` keeps the prefix-read time as evidence.
         all_ok = True
         all_reached = True          # did ANY answer come back (2xx..4xx)?
         throttled_any = False
@@ -647,14 +675,34 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
             # the node reached the host, but the page did not "load" for a
             # plain HTTP client. Evidence, not a byte count.
             rec["shell"] = sec == "js_shell"
+            # sustained-body evidence: EOF, or the whole line-derived cap
+            # streamed. Headers + stall/reset below the cap = thin, not ok.
+            _evidence_ok = bool(_f["complete"] or len(body) >= _cap)
+            rec["evidence_ok"] = _evidence_ok
             rec["ok"] = _target_verdict_ok(status, sec, rec["reached"],
-                                           _light)
+                                           _light, body_bytes=len(body),
+                                           complete=bool(_f["complete"]),
+                                           timed_out=bool(_f["timed_out"]),
+                                           min_bytes=0 if _light else _cap)
             rec["refused"] = bool(rec["ok"] and sec != "ok")
-            if (rec["shell"] and 200 <= (status or 0) < 300
-                    and shell_target_ok
-                    and await target_is_shell(turl, ua, verify_ssl)):
-                rec["shell_expected"] = True
-                rec["ok"] = True
+            if rec["shell"] and 200 <= (status or 0) < 300 and shell_target_ok:
+                # Google's homepage IS a JS shell to every plain HTTP client,
+                # and on a filtered line the direct (no-tunnel) baseline fetch
+                # cannot prove it — google.com is exactly what is blocked.
+                # For google.com a streamed shell + the finalist full-body
+                # proof is the honest evidence; other shells still need the
+                # direct-fetch baseline (target_is_shell).
+                from urllib.parse import urlparse as _urlparse
+                _known_shell_host = ((_urlparse(turl).hostname or "")
+                                     in ("www.google.com", "google.com"))
+                if _evidence_ok and (_known_shell_host
+                                     or await target_is_shell(turl, ua,
+                                                              verify_ssl)):
+                    rec["shell_expected"] = True
+                    rec["ok"] = True
+            if not _evidence_ok and sec in ("ok", "blocked", "cf_block",
+                                            "http_429", "http_503", "js_shell"):
+                rec["thin_body"] = not rec["ok"]
             if not rec["ok"]:
                 all_ok = False
             if not rec["reached"]:
@@ -681,46 +729,76 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
             result["target_latency"] = min(ok_lat) if ok_lat else None
 
     async def _load_proof():
-        """Browser-shape proof for finalists: one REAL payload inside a
-        deadline + several parallel small requests. Sequential probes pass on
-        lines where browsers hang (measured 2026-12-24: on MCI tunnel bodies
-        never complete within 20s; on TCI the same node carries 258KB in
-        ~5s, twice on one keep-alive connection). Runs only when the node
-        already proved alive + page, so its few seconds never tax the flood."""
+        """Browser-shape proof for finalists: one REAL payload read TO EOF
+        inside a deadline + several parallel small requests. Sequential
+        headers-only probes pass on lines where browsers hang (measured
+        2026-12-24: on MCI tunnel bodies never complete within 20s; on TCI
+        the same node carries 258KB in ~5s). `_test_via_socks` returns only
+        on EOF (an exception mid-body loses the bytes), so a pass here means
+        the tunnel sustained a full page transfer — the 2.7.3 field report
+        ("target-ok, but no real data crossed") is exactly this gate.
+        Runs only for alive + page-ok finalists, so its seconds never tax
+        the flood."""
         nonlocal result
         med_ok = False
         med_bytes = 0
         med_ms = None
+        med_reason = "medium-incomplete"
+        med_status = None
         _t = time.monotonic()
         try:
             _st, _bd, _hd = await asyncio.wait_for(
                 _test_via_socks(port, load_probe_url, load_deadline, ua, verify_ssl),
                 timeout=load_deadline + 2)
+            med_status = _st
             med_bytes = len(_bd or b"")
             med_ms = round((time.monotonic() - _t) * 1000)
-            med_ok = bool(200 <= _st < 400 and med_bytes >= load_min_bytes
+            _sec = classify_body(_st, _bd or b"", _hd or {})
+            _shell_ok = False
+            if _sec == "js_shell" and shell_target_ok:
+                from urllib.parse import urlparse as _urlparse
+                _known_shell_host = ((_urlparse(load_probe_url).hostname or "")
+                                     in ("www.google.com", "google.com"))
+                _shell_ok = bool(_known_shell_host or await target_is_shell(
+                    load_probe_url, ua, verify_ssl))
+            med_ok = bool(200 <= _st < 400
+                          and (_sec in ("ok",) or _shell_ok)
+                          and med_bytes >= load_min_bytes
                           and med_ms <= load_deadline * 1000)
-        except Exception:  # noqa: BLE001
+            if not med_ok:
+                if not (200 <= _st < 400):
+                    med_reason = "medium-status"
+                elif _sec == "js_shell" and not _shell_ok:
+                    med_reason = "medium-shell"
+                elif med_bytes < load_min_bytes:
+                    med_reason = "medium-small"
+                else:
+                    med_reason = "medium-slow"
+        except Exception:  # noqa: BLE001 — reset/stall mid-body: incomplete, not ok
             med_ms = round((time.monotonic() - _t) * 1000)
             med_ok = False
+            med_reason = "medium-incomplete"
 
         async def _small(u):
             try:
+                _lim = min(load_deadline, 15.0)
                 _st, _bd, _hd = await asyncio.wait_for(
-                    _test_via_socks(port, u, min(load_deadline, 8.0), ua, verify_ssl),
-                    timeout=min(load_deadline, 8.0) + 2)
-                return 200 <= _st < 400
+                    _test_via_socks(port, u, _lim, ua, verify_ssl),
+                    timeout=_lim + 2)
+                return bool(200 <= _st < 400
+                            and (_bd or _is_light_target(u)))
             except Exception:  # noqa: BLE001
                 return False
 
         _par_urls = ["https://www.gstatic.com/generate_204",
                      "https://example.com/",
                      echo_url or "https://www.google.com/generate_204",
-                     "https://www.gstatic.com/generate_204"]
+                     "https://en.wikipedia.org/wiki/Main_Page"]
         _res = await asyncio.gather(*(_small(u) for u in _par_urls))
         par_ok = sum(1 for x in _res if x)
         result["load_ms"] = med_ms
         result["load_bytes"] = med_bytes
+        result["load_status"] = med_status
         result["load_parallel_ok"] = par_ok
         result["load_kbps"] = round(med_bytes / 1024.0
                                      / max((med_ms or 1) / 1000.0, 0.05), 1)
@@ -729,8 +807,7 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
             result["load_reason"] = "ok"
         elif not med_ok:
             result["load_ok"] = False
-            result["load_reason"] = ("medium-small" if med_bytes < load_min_bytes
-                                     else "medium-slow")
+            result["load_reason"] = med_reason
         else:
             result["load_ok"] = False
             result["load_reason"] = "parallel-low"
@@ -754,7 +831,11 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
         raise
 
     # ── load proof: browser-shape check for finalists only ──
-    if load_proof and result.get("alive") and result.get("page_ok"):
+    # Finalist = alive + real page + targets not failed. A target-failed node
+    # never pays for the payload proof (it cannot enter the lists anyway);
+    # a target-ok node ALWAYS pays for it when load_proof is on.
+    if (load_proof and result.get("alive") and result.get("page_ok")
+            and result.get("target_ok") is not False):
         await _load_proof()
 
     # ── tunnel proof verdict ──
@@ -856,9 +937,9 @@ async def test_configs_batch(
     shell_target_ok: bool = True,
     retry_once: bool = False,
     load_proof: bool = False,
-    load_deadline: float = 9.0,
+    load_deadline: float = 20.0,
     load_min_bytes: int = 100000,
-    load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
+    load_probe_url: str = "https://www.google.com/",
     page_require_body: bool = False,
     line_params=None,
     hy2_up_mbps=None,
@@ -994,9 +1075,9 @@ async def test_config(cfg: dict, echo_url: str, target_url,
                       shell_target_ok: bool = True,
                       retry_once: bool = False,
                       load_proof: bool = False,
-                      load_deadline: float = 9.0,
+                      load_deadline: float = 20.0,
                       load_min_bytes: int = 100000,
-                      load_probe_url: str = "https://en.wikipedia.org/wiki/Main_Page",
+                      load_probe_url: str = "https://www.google.com/",
                       page_require_body: bool = False,
                       line_params=None,
                       hy2_up_mbps=None, hy2_down_mbps=None) -> dict:

@@ -125,6 +125,8 @@ def row(idx: int, ident: str, r: dict, width: int = 100) -> str:
         tgt = "?"          # last attempt failed; target verdict is last-good
     elif r.get("target_ok_now") is None:
         tgt = "live"          # liveness-only run: no target was configured
+    elif r.get("load_ok_now") is False:
+        tgt = "thin"          # targets answered, full payload never arrived
     else:
         tgt = "ok" if target_now(r) else "—"
     tag = (r.get("tag") or "").strip()[:24]
@@ -639,10 +641,10 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
                 verify_exit=verify_cfg.get("verify_exit_ip", True),
                 page_urls=verify_cfg["_page_urls"],
                 load_proof=bool(cfg.get("load_proof", False)),
-                load_deadline=float(cfg.get("load_deadline_sec", 9) or 9),
+                load_deadline=float(cfg.get("load_deadline_sec", 20) or 20),
                 load_min_bytes=int(cfg.get("load_min_bytes", 100000) or 100000),
                 load_probe_url=cfg.get("load_probe_url")
-                or "https://en.wikipedia.org/wiki/Main_Page",
+                or "https://www.google.com/",
                 page_require_body=bool(cfg.get("page_require_body", False)),
                 retry_once=True,
             )) if _parsed else None

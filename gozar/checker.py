@@ -442,6 +442,9 @@ def derive_line_params(profile, cfg) -> dict:
         "test_concurrency": int(cfg.get("test_concurrency", 24) or 24),
         "batch_size": int(cfg.get("batch_size", 3) or 3),
         "echo_timeout": float(cfg.get("timeout", 8) or 8),
+        # finalist proof deadline (full Google payload to EOF); the measured
+        # branch below widens it on slow lines, this is the unmeasured floor.
+        "proof_deadline": float(cfg.get("load_deadline_sec", 20) or 20),
     }
     if not kbps or float(kbps) <= 0:
         return out
@@ -479,6 +482,13 @@ def derive_line_params(profile, cfg) -> dict:
     out["batch_size"] = (6 if kbps >= 150 else 4 if kbps >= 60 else 3)
     out["echo_timeout"] = round(
         clamp(3.0 + 6 * rtt_s + 2 * jit_s, 8.0, 15.0), 1)
+    # Full-payload proof budget: headers allowance + the time a ~256KB page
+    # needs at the MEASURED line rate + slack, clamped [20, 50]s. A deadline
+    # derived from the 128KB probe cap would execute every honest node on a
+    # 9KB/s line (256KB ≈ 28s there) — the proof must stay passable, just
+    # not fakeable by headers alone.
+    out["proof_deadline"] = round(
+        clamp(headers_s + (256.0 / kbps) + 5.0, 20.0, 50.0), 1)
     return out
 
 
@@ -492,6 +502,11 @@ def apply_line_params(cfg, profile, defaults) -> dict:
             cfg[k] = derived[k]
     if cfg.get("timeout") == defaults.get("timeout"):
         cfg["timeout"] = derived["echo_timeout"]
+    # The proof deadline follows the measured line unless the user pinned it
+    # (same rule as concurrency/timeout above: explicit config wins).
+    if cfg.get("load_deadline_sec") == defaults.get("load_deadline_sec"):
+        cfg["load_deadline_sec"] = derived.get("proof_deadline",
+                                               cfg.get("load_deadline_sec"))
     cfg["_line_params"] = derived
     cfg["_line_profile"] = profile or {}
     return derived

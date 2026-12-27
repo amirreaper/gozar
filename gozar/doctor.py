@@ -131,14 +131,15 @@ async def _sample_test(cfg: dict | None = None):
 
 
 def _usable_count(cfg: dict) -> int:
-    """How many nodes this machine already has that pass their target."""
+    """How many nodes this machine already has PROVED (2.7.3 rule): targets
+    passed AND the full-payload proof did not fail."""
     try:
         from . import store as store
         data = Path(resolve_data_dir(cfg))
         state = store.load(data / "state.json")
         return sum(1 for r in state.values()
                    if r.get("successes", 0) >= 1 and not store.is_dead(r)
-                   and store.target_now(r))
+                   and store.proved_now(r))
     except Exception:                                    # noqa: BLE001
         return 0
 

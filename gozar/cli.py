@@ -319,7 +319,7 @@ def _write_outputs(cfg, state, meta):
         meta["best_degraded"] = True
     output.write_records(data, best_recs, bak_recs, state, meta, gen_recs=gen_recs)
     output.write_target_list(data, [r for r in (best_recs + bak_recs)
-                                         if store.target_now(r)])
+                                         if store.proved_now(r)])
     return best_recs, bak_recs
 
 
@@ -563,10 +563,10 @@ def cmd_run(cfg, n, mode, port, force):
                     page_urls=(cfg.get("page_probe_urls") or [])
                     if cfg.get("load_proof") else None,
                     load_proof=bool(cfg.get("load_proof", False)),
-                    load_deadline=float(cfg.get("load_deadline_sec", 9) or 9),
+                    load_deadline=float(cfg.get("load_deadline_sec", 20) or 20),
                     load_min_bytes=int(cfg.get("load_min_bytes", 100000) or 100000),
                     load_probe_url=cfg.get("load_probe_url")
-                    or "https://en.wikipedia.org/wiki/Main_Page",
+                    or "https://www.google.com/",
                     page_require_body=bool(cfg.get("page_require_body", False)),
                     retry_once=True)
                 ok = r.get("alive") and (not require_target or r.get("target_ok")) \
@@ -1483,10 +1483,10 @@ def cmd_verify(cfg, port=None, source="best", count=10, targets=None):
         page_urls=(cfg.get("page_probe_urls") or [])
         if cfg.get("load_proof") else None,
         load_proof=bool(cfg.get("load_proof", False)),
-        load_deadline=float(cfg.get("load_deadline_sec", 9) or 9),
+        load_deadline=float(cfg.get("load_deadline_sec", 20) or 20),
         load_min_bytes=int(cfg.get("load_min_bytes", 100000) or 100000),
         load_probe_url=cfg.get("load_probe_url")
-        or "https://en.wikipedia.org/wiki/Main_Page",
+        or "https://www.google.com/",
         page_require_body=bool(cfg.get("page_require_body", False)),
         retry_once=True,
         hy2_up_mbps=cfg.get("hy2_up_mbps"),

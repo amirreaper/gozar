@@ -110,6 +110,20 @@ def load_now(rec: dict) -> bool | None:
     return rec.get("load_ok_now")
 
 
+def proved_now(rec: dict) -> bool:
+    """List-grade proof, FRESH: targets passed AND no thin-body/load failure.
+
+    `target_now` alone is the headers-and-prefix verdict; since 2.7.3 a node
+    only earns best/bak/ok.txt when it also carried a full payload to EOF
+    (`load_ok_now is not False`) and opened a real page. A load proof that
+    never ran (None, e.g. load_proof disabled) stays neutral — the evidence
+    gate simply cannot convict it.
+    """
+    return bool(target_now(rec)
+                and rec.get("load_ok_now") is not False
+                and rec.get("page_ok") is not False)
+
+
 def quarantined_on(rec: dict, line_ip: str | None, now: int | None = None,
                    window_sec: int = 0) -> bool:
     """True when this record hard-failed on THIS line inside the quarantine
@@ -271,7 +285,7 @@ def upsert(state: dict, cfg: dict, result: dict, fast_thr: float,
         # keep the evidence, not just the verdict: the user must be able to see
         # WHY a node is in gen ("echo ok but the page came back 204/0B").
         for k in ("page_ok", "page_status", "page_bytes", "page_url",
-                  "page_ms", "page_kbps", "page_throttled",
+                  "page_ms", "page_kbps", "page_throttled", "page_security",
                   "target_reached", "target_throttled", "http_reached",
                   "target_shell", "target_bytes", "shell_expected"):
             if k in result:
@@ -280,8 +294,13 @@ def upsert(state: dict, cfg: dict, result: dict, fast_thr: float,
         rec.pop("last_error", None)
         rec.pop("last_fail", None)
         sec = result.get("security")
-        rec["last_result"] = sec if sec and sec != "ok" else (
-            "ok" if result.get("target_ok") else "no_target")
+        if result.get("target_ok") and result.get("load_ok") is False:
+            # answered everything sequentially, then failed to carry a full
+            # payload: the honest one-word verdict is thin_body, not "ok"
+            rec["last_result"] = "thin_body"
+        else:
+            rec["last_result"] = sec if sec and sec != "ok" else (
+                "ok" if result.get("target_ok") else "no_target")
         if result.get("target_ok"):
             rec["target_ok"] += 1
         # freshness contract: what happened NOW, not in the lifetime counter.
@@ -297,7 +316,9 @@ def upsert(state: dict, cfg: dict, result: dict, fast_thr: float,
         if _tg:
             rec["targets_now"] = {
                 u: {"ok": bool(v.get("ok")), "status": v.get("status"),
-                    "security": v.get("security"), "ms": v.get("latency")}
+                    "security": v.get("security"), "ms": v.get("latency"),
+                    "bytes": v.get("bytes"), "complete": v.get("complete"),
+                    "timed_out": v.get("timed_out")}
                 for u, v in _tg.items() if isinstance(v, dict)}
         # load-proof freshness, same contract as target_ok_now
         rec["load_ok_now"] = result.get("load_ok")
@@ -307,6 +328,7 @@ def upsert(state: dict, cfg: dict, result: dict, fast_thr: float,
             rec["load_ms"] = result.get("load_ms")
             rec["load_kbps"] = result.get("load_kbps")
             rec["load_parallel_ok"] = result.get("load_parallel_ok")
+            rec["load_status"] = result.get("load_status")
         rec["tier"] = tier_for(
             result.get("latency"), fast_thr, backup_max,
             target_ok=result.get("target_ok"),
@@ -405,7 +427,7 @@ def tier_counts(state: dict) -> dict:
         if r.get("target_ok_now") is None and tier in ("fast", "backup"):
             # liveness-only run: no target verdict exists, the node is simply alive
             c[tier] += 1
-        elif target_now(r) and tier in ("fast", "backup"):
+        elif proved_now(r) and tier in ("fast", "backup"):
             c[tier] += 1
         elif tier == "slow":
             c["slow"] += 1
@@ -442,7 +464,7 @@ def _select(state, tier, n, require_target, allow_recent_fails=2):
         if (r.get("consecutive_fails", 0) > allow_recent_fails
                 and not r.get("golden") and not r.get("suspect")):
             continue
-        if require_target and not target_now(r):
+        if require_target and not proved_now(r):
             continue
         if tier == "any":
             if r.get("tier") not in ANY_TIER:
@@ -482,7 +504,7 @@ def backup(state, n, require_target=True, exclude=None, tiers="passing"):
                 n + len(exclude), require_target)
     )
     if require_target:
-        candidates = [r for r in candidates if target_now(r)]
+        candidates = [r for r in candidates if proved_now(r)]
     seen = set(exclude)
     for r in candidates:
         k = ident(r)
@@ -520,7 +542,10 @@ def general(state, n=100, exclude=None, allow_recent_fails=2):
             continue
         # slow-but-alive is gen material: above the backup ceiling it must
         # not enter best/bak, but vanishing from every file was the bug.
-        if not target_now(r) or r.get("tier") in ("general", "slow"):
+        # A thin-body (load-proof failed) node is gen material for the same
+        # reason, whatever tier string a legacy record still carries.
+        if (not target_now(r) or r.get("load_ok_now") is False
+                or r.get("tier") in ("general", "slow")):
             items.append(r)
     items.sort(key=lambda r: (r.get("score", 0), -(r.get("avg_latency") or r.get("latency") or 9999)), reverse=True)
     return items[:n]
@@ -547,7 +572,7 @@ def all_alive(state, require_target=True, allow_recent_fails=2,
             continue
         if not include_dead and is_dead(r):
             continue
-        if require_target and not target_now(r):
+        if require_target and not proved_now(r):
             continue
         # stale nodes: 3+ consecutive failures drops them out of outputs
         # (they stay in state until prune and can rise again — the state

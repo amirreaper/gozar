@@ -138,10 +138,14 @@ async def score_sources(cfg, target: list[str], per_source: int = 20,
                                 if r.get("target_shell"):
                                     row["shell"] += 1
                                 if r.get("target_ok"):
-                                    row["target_ok"] += 1
-                                    if not r.get("target_shell"):
-                                        row["render_ok"] += 1
-                                    oks.append(r)
+                                    # since 2.7.3 the count is list-grade:
+                                    # a failed full-payload proof never counts
+                                    if r.get("load_ok") is not False \
+                                            and r.get("page_ok") is not False:
+                                        row["target_ok"] += 1
+                                        if not r.get("target_shell"):
+                                            row["render_ok"] += 1
+                                        oks.append(r)
                                 if r.get("target_reached"):
                                     row["reached"] += 1
                                 _sz = r.get("bytes") or r.get("page_bytes")

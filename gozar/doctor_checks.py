@@ -33,6 +33,14 @@ from .ui import FAIL, OK, WARN
 _REGISTRY: list[tuple[str, str, object]] = []
 
 
+def rec_proved(rec: dict) -> bool:
+    """List-grade proof as doctor reports it: fresh targets passed, and the
+    full-payload proof did not fail. Delegates to store so doctor can never
+    drift from the list rule again."""
+    from . import store as _store
+    return bool(rec.get("alive_now") and _store.proved_now(rec))
+
+
 def ok(msg: str):
     return (OK, msg)
 
@@ -207,7 +215,8 @@ def last_run_report(cfg: dict) -> None:
 
     alive = sum(1 for r in recs if r.get("alive_now"))
     tok = sum(1 for r in recs if r.get("alive_now") and r.get("target_ok_now") is True)
-    print(f"  stored nodes: {len(recs)}   alive: {alive}   target-OK: {tok}")
+    proved = sum(1 for r in recs if rec_proved(r))
+    print(f"  stored nodes: {len(recs)}   alive: {alive}   target-OK: {tok}   proved: {proved}")
     if not reasons:
         print("  nothing was rejected.")
     else:

@@ -13,7 +13,17 @@
   "import_files": [],
   "domestic_sources": [],
   "targets": [
-    "https://arena.ai/"
+    "https://www.google.com/generate_204",
+    "https://www.google.com/",
+    "https://en.wikipedia.org/wiki/Main_Page"
+  ],
+  "load_proof": true,
+  "load_deadline_sec": 20,
+  "load_min_bytes": 100000,
+  "load_probe_url": "https://www.google.com/",
+  "page_probe_urls": [
+    "https://example.com/",
+    "https://en.wikipedia.org/wiki/Main_Page"
   ],
   "echo_url": "https://www.google.com/generate_204",
   "verify_exit_ip": true,

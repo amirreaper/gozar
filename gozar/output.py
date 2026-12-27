@@ -43,11 +43,13 @@ def _write(out_dir: Path, best_recs, bak_recs, state: dict, meta: dict,
                 ex += " LEAK!"
             elif r.get("exit_verified") is False and r.get("exit_ip") is None:
                 ex += " unverified"
+            _proof = ("YES" if r.get("load_ok_now") is True
+                      else "thin" if r.get("load_ok_now") is False else "-")
             lines.append(
                 f"{r['type']:<11} {(r.get('latency') or 0):>7}ms  "
                 f"probe={(r.get('probe_ms') or 0):>6}ms  score={r.get('score',0):<6} "
                 f"stab={r.get('stability',0):<4} {r['server']}:{r['server_port']}  "
-                f"exit={ex:<24} {(r.get('tag') or '')[:36]}")
+                f"exit={ex:<24} proof={_proof:<5} {(r.get('tag') or '')[:36]}")
         return "\n".join(lines)
 
     (out_dir / "best.summary.txt").write_text(
@@ -69,7 +71,8 @@ def _write(out_dir: Path, best_recs, bak_recs, state: dict, meta: dict,
 
 
 def write_target_list(out_dir: Path, ok_recs) -> int:
-    """`ok.txt` — only the nodes that passed EVERY target.
+    """`ok.txt` — only the nodes that passed EVERY target AND the full-payload
+    proof (store.proved_now).
 
     best/bak are the default list (alive and usable, target-OK ranked first).
     This file is the strict subset, so the two questions -- "what works" and
@@ -150,9 +153,10 @@ def refresh_pool(out_dir: Path, state: dict, cfg: dict | None = None) -> int:
     # the connected-but-unproven pool (see live.split_lists)
     res = write_files(out_dir, state, n_best, n_bak, require_target, meta,
                       n_gen=n_gen, best_tiers=best_t, bak_tiers=bak_t)
-    # ok.txt is the strict subset: nodes that passed every target
+    # ok.txt is the strict subset: passed every target AND carried a full
+    # payload to EOF in its most recent check (proved_now, 2.7.3)
     try:
-        ok = [r for r in state.values() if store.target_now(r)]
+        ok = [r for r in state.values() if store.proved_now(r)]
         write_target_list(out_dir, ok)
     except Exception:                                    # noqa: BLE001
         pass
@@ -172,6 +176,7 @@ def write_files(out_dir: Path, state: dict, n_best: int, n_bak: int,
     """Select best/bak/gen from state and write.
 
     `best_tiers` / `bak_tiers` are the store's tier scopes ("fast", "passing",
+    "any") — see pool_tiers(). Defaults reproduce trs` are the store's tier scopes ("fast", "passing",
     "any") — see pool_tiers(). Defaults reproduce the classic behaviour.
     """
     best_recs = store.best(state, n_best, require_target=require_target,

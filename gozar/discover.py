@@ -293,19 +293,33 @@ def _short_source(url: str) -> str:
     return parts[-1] if parts else (url or "")
 
 
+def _proved_result(r: dict) -> bool:
+    """List-grade result, fresh: alive + targets passed + real page + the
+    full-payload proof did not fail. This is the ONE counting rule for goals,
+    tallies and source yield since 2.7.3 — a headers-only target_ok must
+    never satisfy a goal or fill best (field report: listed nodes that
+    carried no real data)."""
+    return bool(r.get("alive") and r.get("target_ok")
+                and r.get("load_ok") is not False
+                and r.get("page_ok") is not False)
+
+
 def _verdict_category(r: dict) -> str:
     """One-word outcome of one test result, for run tallies (round 14).
 
     The final summary must say HOW nodes were rejected, not only how many
     were tested: dead (no answer), target timeout (headers never came),
     no-page (the liveness gate), refused/shell (answered but not served),
-    leak, connected-only, or target_ok.
+    leak, connected-only, thin_body (answered, could not carry a full
+    payload), or target_ok.
     """
     if r.get("leak"):
         return "leak"
     if not r.get("alive"):
         return "no_page" if r.get("security") == "no_page" else "dead"
-    if r.get("target_ok"):
+    if r.get("target_ok") and r.get("load_ok") is False:
+        return "thin_body"
+    if _proved_result(r):
         return "target_ok"
     tg = r.get("targets") or {}
     if any(isinstance(v, dict) and v.get("security") == "error"
@@ -736,10 +750,10 @@ async def prepare_exit_proof(cfg: dict) -> None:
     # page proof URLs travel with the config; empty list disables the gate
     cfg["_page_urls"] = [u for u in (cfg.get("page_probe_urls") or []) if u]
     cfg["_load_proof"] = bool(cfg.get("load_proof", False))
-    cfg["_load_deadline"] = float(cfg.get("load_deadline_sec", 9) or 9)
+    cfg["_load_deadline"] = float(cfg.get("load_deadline_sec", 20) or 20)
     cfg["_load_min_bytes"] = int(cfg.get("load_min_bytes", 100000) or 100000)
     cfg["_load_probe_url"] = (cfg.get("load_probe_url")
-                              or "https://en.wikipedia.org/wiki/Main_Page")
+                              or "https://www.google.com/")
     cfg["_page_require_body"] = bool(cfg.get("page_require_body", False))
     if not cfg.get("verify_exit_ip", True):
         cfg["_own_ip"] = None
@@ -848,14 +862,14 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                 r["latency"] = tl
         is_fast = (r.get("alive")
                    and r.get("latency") is not None
-                   and (not cfg_set.get("target_url") or r.get("target_ok"))
+                   and (not cfg_set.get("target_url") or _proved_result(r))
                    and r["latency"] <= cfg_set.get("_fast_thr", 99999))
         async with lock:
             results.append((c, r))
             done += 1
             if r.get("alive"):
                 alive_n += 1
-                if r.get("target_ok"):
+                if _proved_result(r):
                     tok_n += 1
             if is_fast:
                 batch_fast += 1
@@ -927,11 +941,11 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                             shell_target_ok=cfg_set.get("shell_target_ok", True),
                             retry_once=retry_failed_once,
                             load_proof=cfg_set.get("_load_proof", False),
-                            load_deadline=cfg_set.get("_load_deadline", 9.0),
+                            load_deadline=cfg_set.get("_load_deadline", 20.0),
                             load_min_bytes=cfg_set.get("_load_min_bytes", 100000),
                             load_probe_url=cfg_set.get(
                                 "_load_probe_url",
-                                "https://en.wikipedia.org/wiki/Main_Page"),
+                                "https://www.google.com/"),
                             page_require_body=cfg_set.get(
                                 "_page_require_body", False),
                             line_params=cfg_set.get("_line_params"),
@@ -963,11 +977,11 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                             shell_target_ok=cfg_set.get("shell_target_ok", True),
                             retry_once=retry_failed_once,
                             load_proof=cfg_set.get("_load_proof", False),
-                            load_deadline=cfg_set.get("_load_deadline", 9.0),
+                            load_deadline=cfg_set.get("_load_deadline", 20.0),
                             load_min_bytes=cfg_set.get("_load_min_bytes", 100000),
                             load_probe_url=cfg_set.get(
                                 "_load_probe_url",
-                                "https://en.wikipedia.org/wiki/Main_Page"),
+                                "https://www.google.com/"),
                             page_require_body=cfg_set.get(
                                 "_page_require_body", False),
                             line_params=cfg_set.get("_line_params"),
@@ -1090,7 +1104,7 @@ def _update_state(state, results, fast_thr, backup_max, latency_basis="echo",
                      fail_threshold=fail_threshold)
         if r.get("alive"):
             alive += 1
-            if r.get("target_ok") and r.get("load_ok") is not False:
+            if _proved_result(r):
                 target_ok += 1
     return alive, target_ok
 
@@ -1206,6 +1220,7 @@ def _collect_run_rows(results, run_rows):
                 "type": c.get("type"), "server": c.get("server"),
                 "server_port": c.get("server_port"),
                 "latency": r.get("latency"), "target_ok": r.get("target_ok"),
+                "load_ok": r.get("load_ok"), "page_ok": r.get("page_ok"),
                 "probe_ms": r.get("probe_ms"),
                 })
     return run_rows
@@ -1409,14 +1424,13 @@ async def discover(cfg, state, state_path: Path):
         # stored records) showed fewer. Identity = the stored record's key.
         _ukey = known_key.get(store.ident(c), store.ident(c))
         _new_alive = bool(r.get("alive")) and _ukey not in alive_ids
-        _new_tok = bool(r.get("alive") and r.get("target_ok")) \
-            and _ukey not in tok_ids
+        _new_tok = bool(_proved_result(r)) and _ukey not in tok_ids
         _new_fast = bool(_new_tok and (r.get("latency") or 1e9) <= fast_thr)
         if r.get("alive"):
             alive_ids.add(_ukey)
-            if r.get("target_ok"):
+            if _proved_result(r):
                 tok_ids.add(_ukey)
-            if r.get("target_ok") and (r.get("latency") or 1e9) <= fast_thr:
+            if _proved_result(r) and (r.get("latency") or 1e9) <= fast_thr:
                 fast_ids.add(_ukey)
             if r.get("latency"):
                 view.spark.append(r["latency"])
@@ -1441,13 +1455,13 @@ async def discover(cfg, state, state_path: Path):
                     _srcn, {"tested": 0, "alive": 0, "tok": 0})
                 _ps["tested"] += 1
                 _ps["alive"] += int(bool(r.get("alive")))
-                _ps["tok"] += int(bool(r.get("alive")
-                                       and r.get("target_ok")))
+                _ps["tok"] += int(bool(_proved_result(r)))
         if r.get("alive"):
             run_rows.append({
                 "type": c.get("type"), "server": c.get("server"),
                 "server_port": c.get("server_port"),
                 "latency": r.get("latency"), "target_ok": r.get("target_ok"),
+                "load_ok": r.get("load_ok"), "page_ok": r.get("page_ok"),
                 "probe_ms": r.get("probe_ms"),
                 })
         now = time.monotonic()
@@ -1519,7 +1533,7 @@ async def discover(cfg, state, state_path: Path):
                 retry_failed_once=True,
                 goal_reached=_goals_met, goal_reason=_stop_reason)
             a = sum(1 for _, r in results if r.get("alive"))
-            t = sum(1 for _, r in results if r.get("alive") and r.get("target_ok"))
+            t = sum(1 for _, r in results if _proved_result(r))
             fast_total = nfast
             _flush_state_and_outputs(cfg, state, state_path, baseline, fast_thr)
             log.info("Known nodes: alive=%d target_ok=%d (fast total=%d/%d)",
@@ -1596,7 +1610,7 @@ async def discover(cfg, state, state_path: Path):
                     stop_event=stop_event, on_result=_on_live_result,
                     goal_reached=_goals_met, goal_reason=_stop_reason)
                 a = sum(1 for _, r in results if r.get("alive"))
-                tk = sum(1 for _, r in results if r.get("alive") and r.get("target_ok"))
+                tk = sum(1 for _, r in results if _proved_result(r))
                 fast_total = nfast
                 tier_stats[tier_name] = {"tested": len(results), "alive": a,
                                          "target_ok": tk, "fast_total": fast_total,

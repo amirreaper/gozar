@@ -1476,8 +1476,10 @@ def t_default_is_alive_and_usable():
     check("the shipped targets are three, not one", len(tg) == 3)
     check("one of them is a real page, not only generate_204",
           any("wikipedia" in u for u in tg))
-    check("one of them is a host the filter actually blocks",
-          any("telegram" in u for u in tg))
+    check("Google itself is a default target (2.7.3: Google-first mode)",
+          any(u.rstrip("/").endswith("google.com") for u in tg))
+    check("a Telegram-only node cannot qualify by default (2.7.3)",
+          not any("telegram" in u for u in tg))
     check("youtube/twitter are NOT default targets (they are SNI-blocked)",
           not any(d in u for u in tg
                   for d in ("youtube", "twitter", "instagram", "x.com")))
@@ -1983,6 +1985,7 @@ def main() -> int:
     t_line_change_resilience()
     t_special_gone_and_placement()
     t_target_verdicts()
+    t_strict_proof_273()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2882,6 +2885,105 @@ def t_line_change_resilience():
     psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
     check("pick persists its verify verdict (no stale refusals)",
           "retry_once=True" in psrc and "_update_state(state, [(_parsed, res)]" in psrc)
+
+
+def t_strict_proof_273() -> None:
+    """2.7.3 field report: nodes listed target-ok carried no real data, and
+    some only reached Telegram. Locked behaviour:
+      * the shipped targets are Google-first and the finalist proof is ON
+        by default, carrying the FULL Google page to EOF;
+      * a heavy target whose body stalls below the read cap is NOT ok,
+        however good its headers looked (thin_body);
+      * page proof never passes on a bare canary when a real page URL exists;
+      * a load-failed node is gen material only: proved_now=False, thin in
+        the UI, and ok.txt excludes it.
+    """
+    print("\n36) strict proof: headers are not data (2.7.3)")
+    from gozar.config import DEFAULTS
+    from gozar.runner import _target_verdict_ok
+    from gozar.discover import _verdict_category, _proved_result
+    from gozar import store as store
+    from gozar import output as output
+    import tempfile as _tf
+
+    check("load proof is ON by default", DEFAULTS.get("load_proof") is True)
+    check("the proof payload is Google itself",
+          DEFAULTS.get("load_probe_url") == "https://www.google.com/")
+    check("page proof leads with a real page, not a canary",
+          bool(DEFAULTS.get("page_probe_urls"))
+          and "generate_204" not in DEFAULTS["page_probe_urls"][0]
+          and any("wikipedia" in u or "example" in u
+                  for u in DEFAULTS["page_probe_urls"]))
+    check("headers + stalled trickle is NOT a served target",
+          not _target_verdict_ok(200, "ok", True, False, body_bytes=900,
+                                 complete=False, timed_out=True,
+                                 min_bytes=128 * 1024))
+    check("a refused answer with a stalled body is NOT ok either",
+          not _target_verdict_ok(403, "blocked", True, False, body_bytes=300,
+                                 complete=False, timed_out=True,
+                                 min_bytes=128 * 1024))
+    check("complete small refusal still counts as reached-ok",
+          _target_verdict_ok(403, "blocked", True, False, body_bytes=3344,
+                             complete=True, timed_out=False,
+                             min_bytes=128 * 1024))
+    check("streaming the full cap counts even without seeing EOF",
+          _target_verdict_ok(200, "ok", True, False, body_bytes=128 * 1024,
+                             complete=False, timed_out=False,
+                             min_bytes=128 * 1024))
+    check("tally names the thin-body shape",
+          _verdict_category({"alive": True, "target_ok": True,
+                             "load_ok": False}) == "thin_body"
+          and _verdict_category({"alive": True, "target_ok": True,
+                                 "load_ok": True,
+                                 "page_ok": True}) == "target_ok")
+    check("proved counting requires the payload proof",
+          _proved_result({"alive": True, "target_ok": True,
+                          "load_ok": True, "page_ok": True})
+          and not _proved_result({"alive": True, "target_ok": True,
+                                  "load_ok": False, "page_ok": True}))
+
+    st: dict = {}
+    store.upsert(st, node("vless", "10.73.0.1"),
+                 ok_result(latency=300, load_ok=False,
+                           load_reason="medium-incomplete", load_bytes=0),
+                 1200, 4000)
+    rec = next(iter(st.values()))
+    check("thin node is recorded as thin_body, not ok",
+          rec.get("last_result") == "thin_body"
+          and rec.get("load_ok_now") is False)
+    check("thin node is NOT proved (no best/bak/ok eligibility)",
+          not store.proved_now(rec)
+          and not store.best(st, 10, require_target=True))
+    check("thin node stays alive in gen",
+          bool(store.general(st, 10))
+          and any(r["server"] == "10.73.0.1" for r in store.general(st, 10)))
+    with _tf.TemporaryDirectory() as td:
+        tmp = Path(td)
+        output.refresh_pool(tmp, st, dict(DEFAULTS))
+        check("ok.txt excludes the thin node",
+              "10.73.0.1" not in (tmp / "ok.txt").read_text())
+        check("gen.txt keeps the thin node (visible, not lost)",
+              "10.73.0.1" in (tmp / "gen.txt").read_text())
+    from gozar.display import node_mark as _nm, last_verdict as _lv
+    check("thin node never gets a star", "★" not in _nm(rec))
+    import io as _io, contextlib as _cl
+    _buf = _io.StringIO()
+    with _cl.redirect_stdout(_buf):
+        _lv(rec)
+    # (last_verdict is colour-wrapped; the word itself must be present)
+    check("last verdict says thin_body", "thin_body" in _lv(rec))
+
+    runner_src = (ROOT / "gozar" / "runner.py").read_text()
+    check("page proof skips canaries when a heavy URL exists",
+          "_has_heavy" in runner_src and "_evidence_ok" in runner_src)
+    check("finalist proof requires EOF semantics + status reason",
+          "medium-incomplete" in runner_src
+          and "medium-status" in runner_src)
+    check("proof only runs for non-failed finalists",
+          'result.get("target_ok") is not False' in runner_src)
+    checker_src = (ROOT / "gozar" / "checker.py").read_text()
+    check("proof deadline is derived from the measured line",
+          "proof_deadline" in checker_src)
 
 
 def t_docs_document_the_flags():

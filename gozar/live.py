@@ -62,6 +62,11 @@ def verdict(rec: dict) -> str:
         return "no_target"
     if rec.get("target_ok_now") is False:
         return "no_target"
+    # Since 2.7.3 the thin verdict travels with the record (answer without a
+    # full payload): it is live material only, never "usable" list material.
+    # The field report showed headers-passing nodes that carried no real data.
+    if rec.get("last_result") == "thin_body" or rec.get("load_ok_now") is False:
+        return "no_target"
     return "usable"
 
 
@@ -87,10 +92,10 @@ def is_usable(rec: dict, allow_recent_fails: bool = True,
 
 
 def _sort_key(rec: dict):
-    """Target-OK first, then fastest. Speed NEVER decides the verdict, only
+    """Proved first, then fastest. Speed NEVER decides the verdict, only
     the order of two nodes that both earned their place."""
     lat = rec.get("avg_latency") or rec.get("latency") or 99999
-    return (0 if store.target_now(rec) else 1, lat, -(rec.get("score") or 0))
+    return (0 if store.proved_now(rec) else 1, lat, -(rec.get("score") or 0))
 
 
 def live_recs(state: dict, n: int = 200, exclude=None,
@@ -141,8 +146,7 @@ def split_lists(state: dict, n_best: int, n_bak: int, exclude=None,
     # load proof FAILED is in the same boat: it answered (targets passed on a
     # sequential probe) but cannot carry a browser on this line — gen
     # material with the reason recorded, never best/bak.
-    ok = [r for r in live if store.target_now(r) and r.get("tier") != "slow"
-          and r.get("load_ok_now") is not False]
+    ok = [r for r in live if store.proved_now(r) and r.get("tier") != "slow"]
     _ok_ids = {id(r) for r in ok}
     rest = [r for r in live if id(r) not in _ok_ids]
     if max_per_subnet and max_per_subnet > 0:
@@ -208,8 +212,7 @@ def mix(state: dict, n: int, exclude=None):
     # n=0 -> the whole live pool: capping here would starve bak of exactly the
     # nodes best did not take (a 9-node pool with n=4 used to give bak=0).
     live = live_recs(state, n=0, exclude=exclude)
-    ok = [r for r in live if store.target_now(r) and r.get("tier") != "slow"
-          and r.get("load_ok_now") is not False]
+    ok = [r for r in live if store.proved_now(r) and r.get("tier") != "slow"]
     _ok_ids = {id(r) for r in ok}
     rest = [r for r in live if id(r) not in _ok_ids]
     ordered = ok + rest

@@ -71,6 +71,10 @@ def last_verdict(r: dict, now: int | None = None) -> str:
         # alive but target failed: the honest label is "no_target" (or "no_page"
         # when it could not even open a page), never a bare "error".
         res = "no_page" if r.get("page_ok") is False else "no_target"
+    elif r.get("alive_now") and r.get("load_ok_now") is False:
+        # targets answered, full payload did not come through: thin_body,
+        # never a green "ok" (2.7.3 field report)
+        res = "thin_body"
     col = GRN if res == "ok" else (CYN if res == "no_target" else YEL)
     return c(col, f"{res}·{age}")
 
@@ -112,6 +116,9 @@ def node_mark(r: dict, fast_ms=1200) -> str:
         if lat is not None and lat <= fast_ms:
             return c(GRN, "★")
         return c(YEL, "●")
+    if r.get("load_ok_now") is False:
+        # answered but could not carry a full payload: gen material, ◆
+        return c(CYN, "◆")
     if r.get("tier") == "general" or not target_now(r):
         # ◆ = alive and usable (it IS listed in best/bak now), but it did not
         # clear every target on its last check: that is a rank, not a rejection.
@@ -700,6 +707,7 @@ def _tally_text(tally: dict) -> str:
                        ("no_page", "no-page"),
                        ("refused_or_shell", "refused/shell"),
                        ("leak", "leak"), ("connected", "connected-only"),
+                       ("thin_body", "thin-body"),
                        ("target_ok", "target-ok")):
         if tally.get(key):
             parts.append(f"{label} {tally[key]}")
@@ -783,12 +791,17 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
     if not rows:
         return
     fast_thr = summary.get("fast_threshold_ms") or 1200
+
+    def _proved(r):
+        return bool(r.get("target_ok") and r.get("load_ok") is not False
+                    and r.get("page_ok") is not False)
+
     groups = [
-        ("fast  · best", [r for r in rows if r.get("target_ok")
+        ("fast  · best", [r for r in rows if _proved(r)
                           and (r.get("latency") or 1e9) <= fast_thr], "★"),
-        ("slower · bak", [r for r in rows if r.get("target_ok")
+        ("slower · bak", [r for r in rows if _proved(r)
                           and (r.get("latency") or 1e9) > fast_thr], "●"),
-        ("connected · no target", [r for r in rows if not r.get("target_ok")], "◆"),
+        ("connected · not proved", [r for r in rows if not _proved(r)], "◆"),
     ]
     total = len(rows)
     print(f"\n  {c(BOLD, 'alive in this run')} "
@@ -807,21 +820,21 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
             # the glyph must agree with the GROUP: a fast-but-target-failed node
             # is ◆ here, never ★ (the run table said both, which is worse than
             # saying neither)
-            mark = "◆" if not r.get("target_ok") else (
+            mark = "◆" if not _proved(r) else (
                 "★" if (r.get("latency") or 1e9) <= fast_thr else "●")
-            print(f"    {c(GRY if not r.get('target_ok') else '', mark)} "
+            print(f"    {c(GRY if not _proved(r) else '', mark)} "
                   f"{c(BLU, str(r['type']).ljust(10))} {srv:<30}"
                   f" {bar_ms(lat)} {lat_s:>7}")
             shown += 1
         if len(items) > cap:
             print(c(GRY, f"    … and {len(items) - cap} more "
                              f"(see `gozar list`)"))
-    _fast5 = sorted([r for r in rows if r.get("target_ok")],
+    _fast5 = sorted([r for r in rows if _proved(r)],
                     key=lambda r: r.get("latency") or 1e9)[:5]
     if _fast5:
         print(c(GRY, "\n  fastest:  ")
               + " · ".join(f"{c(YEL, '★')} {r['type']} "
                            f"{r['server']}:{r['server_port']} "
                            f"{(r.get('latency') or 0):.0f}ms" for r in _fast5))
-    print(c(GRY, "\n  ★ fast  ● slower-but-working  ◆ connected, target not reached"
+    print(c(GRY, "\n  ★ fast  ● slower-but-working  ◆ connected, not proved (thin/no-target)"
                      "   · full lists: gozar list"))
