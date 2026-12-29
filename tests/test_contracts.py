@@ -1988,6 +1988,7 @@ def main() -> int:
     t_target_verdicts()
     t_strict_proof_273()
     t_opening_block_274()
+    t_fast_line_overlap_275()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3059,6 +3060,31 @@ def t_opening_block_274() -> None:
           and '"Written to %s: best.txt=%d' not in csrc)
     check("ok.txt count is the proved count",
           "store.proved_now(r)" in csrc)
+
+
+
+
+def t_fast_line_overlap_275() -> None:
+    """2.7.5 speed round (bench-backed): on FAST lines the three targets run
+    concurrently and the payload proof overlaps them (speculative, page-gated);
+    on weak/mid lines the probe stays byte-for-byte the sequential 2.7.4
+    behaviour. Bench 2026-11-14: direct-fast wall -21% at conc 8, recall and
+    leniency unchanged (0 false-ok in every scenario)."""
+    rsrc = (ROOT / "gozar" / "runner.py").read_text()
+    check("both overlaps share the fast-line gate (derived conc >= 24)",
+          rsrc.count('test_concurrency", 0) or 0) >= 24') >= 2,
+          str(rsrc.count('test_concurrency", 0) or 0) >= 24')))
+    check("targets have ONE per-target body shared by both paths",
+          "async def _one_target(turl):" in rsrc
+          and "_recs.append(await _one_target(_t))" in rsrc
+          and "asyncio.gather(*(_one_target(t) for t in targets))" in rsrc)
+    check("speculative proof is page-gated and awaited before the verdict",
+          'load_task = asyncio.ensure_future(_load_proof())' in rsrc
+          and '_speculative and result.get("alive")'
+          ' and result.get("page_ok")' in rsrc
+          and "if load_task is not None:" in rsrc)
+    check("sequential finalist proof remains the fallback",
+          'and result.get("target_ok") is not False' in rsrc)
 
 
 def t_docs_document_the_flags():

@@ -624,10 +624,11 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
         # get different budgets); without a profile the legacy fixed numbers
         # apply. `latency` per target is ms-to-headers (TTFB) — what a browser
         # feels first; `body_ms` keeps the prefix-read time as evidence.
+        _parallel_targets = int(_lp.get("test_concurrency", 0) or 0) >= 24
         all_ok = True
         all_reached = True          # did ANY answer come back (2xx..4xx)?
         throttled_any = False
-        for turl in targets:
+        async def _one_target(turl):
             rec = {"status": None, "security": None, "ok": False}
             _light = _is_light_target(turl)
             _cap = int(_lp.get("target_body_cap_light" if _light
@@ -648,10 +649,7 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
                 rec["security"] = "error"
                 rec["error"] = _f["error"] or "no answer"
                 rec["latency"] = round(_f["ms_total"], 1)
-                result["targets"][turl] = rec
-                all_ok = False
-                all_reached = False
-                continue
+                return rec
             status = _f["status"]
             body = _f["body"] or b""
             sec = classify_body(status, body, _f["headers"],
@@ -703,13 +701,27 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
             if not _evidence_ok and sec in ("ok", "blocked", "cf_block",
                                             "http_429", "http_503", "js_shell"):
                 rec["thin_body"] = not rec["ok"]
-            if not rec["ok"]:
-                all_ok = False
-            if not rec["reached"]:
-                all_reached = False
-            if rec["throttled"]:
-                throttled_any = True
+            return rec
+
+        # 2.7.5: on FAST lines (derived concurrency >= 24, i.e. kbps >= 400)
+        # the targets run concurrently — three sequential header waits were
+        # pure latency there. Weak/mid lines keep the sequential order:
+        # three heavy fetches at once through a 60KB/s tunnel would push
+        # each past its deadline and manufacture thin verdicts.
+        if _parallel_targets:
+            _recs = await asyncio.gather(*(_one_target(t) for t in targets))
+        else:
+            _recs = []
+            for _t in targets:
+                _recs.append(await _one_target(_t))
+        for turl, rec in zip(targets, _recs):
             result["targets"][turl] = rec
+            if not rec.get("ok"):
+                all_ok = False
+            if not rec.get("reached"):
+                all_reached = False
+            if rec.get("throttled"):
+                throttled_any = True
         if result["targets"]:
             first = result["targets"][targets[0]]
             result["target_status"] = first["status"]
@@ -814,6 +826,15 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
 
     tgt_task = asyncio.ensure_future(_targets()) if targets else None
     page_task = asyncio.ensure_future(_page()) if page_urls else None
+    load_task = None
+    # 2.7.5: on fast lines the payload proof starts as soon as the page
+    # proof lands, overlapped with the targets instead of serialized after
+    # them. The VERDICT is unchanged (listing still requires target_ok);
+    # only the waiting moves. Weak lines keep the sequential finalist-only
+    # proof — speculative payloads there would steal the very bandwidth the
+    # targets need to answer in time.
+    _speculative = bool(load_proof
+                        and int((_lp or {}).get("test_concurrency", 0) or 0) >= 24)
     try:
         if exit_task is not None:
             eip, eloc, _colo = await exit_task
@@ -822,10 +843,12 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
             result["exit_verified"] = bool(eip)
         if page_task is not None:
             await page_task
+        if (_speculative and result.get("alive") and result.get("page_ok")):
+            load_task = asyncio.ensure_future(_load_proof())
         if tgt_task is not None:
             await tgt_task
     except asyncio.CancelledError:
-        for t in (exit_task, tgt_task, page_task):
+        for t in (exit_task, tgt_task, page_task, load_task):
             if t is not None and not t.done():
                 t.cancel()
         raise
@@ -834,7 +857,9 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
     # Finalist = alive + real page + targets not failed. A target-failed node
     # never pays for the payload proof (it cannot enter the lists anyway);
     # a target-ok node ALWAYS pays for it when load_proof is on.
-    if (load_proof and result.get("alive") and result.get("page_ok")
+    if load_task is not None:
+        await load_task
+    elif (load_proof and result.get("alive") and result.get("page_ok")
             and result.get("target_ok") is not False):
         await _load_proof()
 
