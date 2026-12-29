@@ -19,6 +19,7 @@ from __future__ import annotations
 from .config import resolve_data_dir
 
 import asyncio
+import json
 import logging
 import sys
 from pathlib import Path
@@ -228,13 +229,14 @@ def resort(nodes: list) -> None:
 
 # Default view = exactly what the user asked for: the pool that PASSED the
 # targets. The gen pool (alive but no target) is one keypress away ('g').
-FILTER_CYCLE = ["golden", None, "fast", "backup", "general", "slow", "dead", "all"]
+FILTER_CYCLE = ["golden", None, "fast", "backup", "general", "tun2", "slow", "dead", "all"]
 FILTER_LABEL = {
     "golden": "golden only (pinned)",
     None: "TARGET-OK (fast+bak)  ← default",
     "fast": "fast (target-ok)",
     "backup": "backup (target-ok, slower)",
     "general": "gen (alive, not in best/bak — no-target or slow)",
+    "tun2": "tun2 (proved THROUGH the pinned carrier — connect chains via it)",
     "slow": "slow (connected, above backup ceiling)",
     "dead": "DEAD (failed last check — d deletes)",
     "all": "everything except dead",
@@ -251,6 +253,8 @@ def _node_matches(r: dict, flt) -> bool:
         return r.get("alive_now") is False or r.get("tier") == "dead"
     if is_dead(r):
         return False           # dead nodes only ever appear under the dead filter
+    if r.get("_tun2") and flt not in ("tun2", "all"):
+        return False           # tun2 lives in its own view; never mixed into gen
     from .store import target_now
     if flt is None:
         # default view = every node that passed the targets in its LAST check,
@@ -261,6 +265,11 @@ def _node_matches(r: dict, flt) -> bool:
         # stay visible on top, whatever their state.
         return bool(r.get("golden")) or (target_now(r)
                                          and r.get("load_ok_now") is not False)
+    if flt == "tun2":
+        # tun2 view = nodes proved THROUGH the pinned carrier (the same
+        # definition that fills tun2.txt), dead/thin excluded by is_dead above
+        from .store import proved_now
+        return bool(r.get("_tun2")) and proved_now(r)
     if flt == "all":
         return (r.get("tier") in USABLE_TIERS or r.get("tier") == "slow"
                 or bool(r.get("golden")))
@@ -583,6 +592,21 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
     except Exception:  # noqa: BLE001
         _cur_line = None
     nodes = load_nodes(state, require_target=False, current_line=_cur_line)
+    # tun2 pool (2.7.7): marked COPIES appended for its own filter view.
+    # The main state dict is never polluted with carrier-path verdicts.
+    _tsp = data / "tun2-work" / "state-tun2.json"
+    _tstate = store.load(_tsp) if _tsp.exists() else {}
+    _tun2_meta = {}
+    _tmp_path = data / "meta-tun2.json"
+    if _tmp_path.exists():
+        try:
+            _tun2_meta = json.loads(_tmp_path.read_text(encoding="utf-8")) or {}
+        except Exception:                                # noqa: BLE001
+            _tun2_meta = {}
+    for _tid, _trec in _tstate.items():
+        _copy = dict(_trec)
+        _copy["_tun2"] = True
+        nodes.append((f"tun2:{_tid}", _copy))
     if not nodes:
         log.error("No nodes in state. Run discover first.")
         return 2
@@ -600,11 +624,41 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
     else:
         ident = _menu(nodes, state, sp, start_filter=start_filter, cfg=cfg)
 
-    _persist_all(cfg, state, sp)
+    _is_tun2 = bool(ident and str(ident).startswith("tun2:"))
+    _sel_state = _tstate if _is_tun2 else state
+    _sel_sp = _tsp if _is_tun2 else sp
+    _carrier_cfgd = None
+    if _is_tun2:
+        ident = str(ident)[5:]
+        _craw = (_tun2_meta.get("carrier") or {}).get("raw")
+        if _craw:
+            from . import parser as _parser
+            _carrier_cfgd = _parser.parse(_craw)
+        if _carrier_cfgd is None:
+            log.error("tun2 node selected but the pinned carrier is unknown "
+                      "(meta-tun2.json has no carrier raw). Re-run "
+                      "`gozar discover --via-carrier` to re-pin one.")
+            return 2
+
+    def _persist_sel():
+        if _is_tun2:
+            from . import carrier as _carrier_mod
+            store.save(_tsp, _sel_state)
+            try:
+                _carrier_mod.write_tun2_outputs(
+                    data, _sel_state, _tun2_meta.get("carrier") or {},
+                    float(_tun2_meta.get("carrier_max_ms")
+                          or cfg.get("carrier_max_ms") or 3000), cfg)
+            except Exception:                            # noqa: BLE001
+                pass
+        else:
+            _persist_all(cfg, state, sp)
+
+    _persist_sel()
     if ident is None:
         log.info("Saved state and output files. Nothing selected to connect.")
         return 0
-    rec = state.get(ident)
+    rec = _sel_state.get(ident)
     if rec is None:
         log.error("Selected node vanished from state.")
         return 2
@@ -647,6 +701,7 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
                 or "https://www.google.com/",
                 page_require_body=bool(cfg.get("page_require_body", False)),
                 retry_once=True,
+                carrier_cfg=_carrier_cfgd,
             )) if _parsed else None
             if res is not None and _parsed:
                 # Persist the verdict: a refusal that left the record "alive"
@@ -658,13 +713,16 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
                 res.setdefault("line_loc", own_loc)
                 from .checker import compute_fast_threshold as _cft
                 _fthr = _cft(None, cfg)
-                ct._update_state(state, [(_parsed, res)], _fthr,
+                if _is_tun2:
+                    res.setdefault("via_carrier",
+                                   (_tun2_meta.get("carrier") or {}).get("ident"))
+                ct._update_state(_sel_state, [(_parsed, res)], _fthr,
                                  cfg.get("backup_max_ms", 4000),
                                  cfg.get("latency_basis", "echo"),
                                  key_of=lambda _c: ident,
                                  fail_threshold=cfg.get("fail_demote_after"))
-                _persist_all(cfg, state, sp)
-                rec = state.get(ident) or rec
+                _persist_sel()
+                rec = _sel_state.get(ident) or rec
         except Exception as e:                                  # noqa: BLE001
             log.warning("pre-connect verification could not run (%s) — connecting anyway", e)
             res = None
@@ -692,11 +750,19 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
                      res.get("exit_ip") or "unverified",
                      f" ({res.get('exit_loc')})" if res.get("exit_loc") else "")
 
-    log.info("Connecting to %s:%s (%s, %s)...", rec.get("server"),
-             rec.get("server_port"), rec.get("type"), _lat(rec))
+    if _is_tun2:
+        log.info("Connecting to %s:%s (%s, %s) THROUGH pinned carrier %s:%s...",
+                 rec.get("server"), rec.get("server_port"), rec.get("type"),
+                 _lat(rec),
+                 (_tun2_meta.get("carrier") or {}).get("server"),
+                 (_tun2_meta.get("carrier") or {}).get("server_port"))
+    else:
+        log.info("Connecting to %s:%s (%s, %s)...", rec.get("server"),
+                 rec.get("server_port"), rec.get("type"), _lat(rec))
     return asyncio.run(connect.run_connect(
         data, mode=mode, port=port, pin_index=0, source="best", recs=[rec],
-        quic_block=bool(cfg.get("quic_block", False))))
+        quic_block=bool(cfg.get("quic_block", False)),
+        carrier_cfg=_carrier_cfgd))
 
 
 def cmd_drop(cfg, short_id: str) -> int:

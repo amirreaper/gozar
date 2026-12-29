@@ -1,5 +1,5 @@
-"""Via-carrier mode (2.7.6): find ONE good node, then test/find the rest
-THROUGH it.
+"""Via-carrier mode (2.7.6+, refined 2.7.7): find ONE good node, then
+test/find the rest THROUGH it.
 
 The premise (field request, 2026-11-14): on a filtered line most servers
 cannot even be dialled directly, so a direct discover starves — sources
@@ -17,13 +17,16 @@ gen list — a thin node is useless here, the carrier itself is the gen
 node). Main state/best/bak/ok.txt are never touched by a carrier run.
 
 Dependency risk is explicit: if the carrier dies, verdicts earned through
-it stop meaning anything. Mitigations shipped here: a health watchdog
-before every tier (discover aborts the cascade instead of mass-producing
-false-dead verdicts), a carrier that must itself carry a FULL page +
-payload proof before it is trusted, and SS/hy2/tuic preference because
-vless/reality carriers were measured breaking nested-TLS transports
-(every vmess/vless/trojan target behind them judged dead while SS/hy2
-passed — a path artifact, but it would poison a whole run).
+it stop meaning anything. Mitigations: a health watchdog before every tier
+(discover aborts the cascade instead of mass-producing false-dead
+verdicts), a carrier that must itself carry a FULL page + payload proof
+before it is trusted, SS/hy2/tuic preference because vless/reality
+carriers were measured breaking nested-TLS transports, and PINNING
+(2.7.7): a tun2 pool stays bound to the carrier that earned its verdicts.
+Re-runs re-validate and reuse that carrier; it is replaced only when it
+fails validation (or --repick-carrier says so), and every record carries
+`via_carrier` = the carrier ident that earned it, so a change is visible
+per node instead of silently rewriting history.
 """
 from __future__ import annotations
 
@@ -45,6 +48,9 @@ log = logging.getLogger("gozar.carrier")
 SAFE_CARRIER_TYPES = {"shadowsocks", "hysteria2", "tuic"}
 _TYPE_PRIORITY = {"shadowsocks": 0, "hysteria2": 1, "tuic": 2,
                   "vmess": 3, "vless": 3, "trojan": 3, "anytls": 3}
+#: a carrier under this payload throughput makes every proof crawl; such a
+#: candidate is kept only as a fallback when nothing better exists.
+CARRIER_MIN_KBPS = 100
 
 UA = runner.DEFAULT_UA
 
@@ -85,11 +91,17 @@ async def validate_candidate(cfgd: dict, cfg: dict, max_ms: float,
         carrier_cfg=carrier_cfg,
     )
     lat = res.get("latency")
+    load_ms = res.get("load_ms") or 0
+    load_bytes = res.get("load_bytes") or 0
     meta = {"latency_ms": round(lat) if lat else None,
             "load_ms": res.get("load_ms"), "page_ms": res.get("page_ms"),
+            "load_bytes": load_bytes,
+            "load_kbps": round(load_bytes / 1024.0 / max(load_ms / 1000.0, 0.01), 1)
+            if load_bytes and load_ms else None,
             "exit_ip": res.get("exit_ip"),
             "type": cfgd.get("type"), "server": cfgd.get("server"),
-            "server_port": cfgd.get("server_port")}
+            "server_port": cfgd.get("server_port"),
+            "ident": store.ident(cfgd)}
     if not _proved(res):
         return False, meta, (res.get("load_reason")
                              or res.get("error") or res.get("security") or "not proved")
@@ -114,10 +126,12 @@ def pool_candidates(state: dict) -> list[tuple[dict, dict]]:
     return out
 
 
-def file_candidates(path) -> list[dict]:
+def file_candidates(path) -> list[tuple[dict, str]]:
     """Parse a user carrier file: one link per line (a gozar list file works).
     Endpoints (wireguard) cannot carry detour traffic as an outbound in our
-    builder, so they are skipped with a note instead of failing obscurely."""
+    builder, so they are skipped with a note instead of failing obscurely.
+    Returns (cfg_dict, raw_link) pairs — the raw link is what pick/connect
+    need later to rebuild the same carrier."""
     from .discover import _extract_links
     text = Path(path).read_text(encoding="utf-8", errors="ignore")
     out = []
@@ -130,18 +144,17 @@ def file_candidates(path) -> list[dict]:
                         "(wireguard cannot detour other nodes)",
                         cfgd.get("server"), cfgd.get("server_port"))
             continue
-        out.append(cfgd)
+        out.append((cfgd, link))
     return out
 
 
 async def _tls_canary(carrier_cfgd, cfg, state, max_ms) -> bool | None:
     """Can a TLS-transport node (vmess/vless/trojan) be proved THROUGH this
     carrier? None = no canary available in the pool."""
-    from . import store as _store
     canary = None
     for cfgd, rec in pool_candidates(state):
         if cfgd.get("type") in ("vmess", "vless", "trojan") \
-                and _store.ident(cfgd) != _store.ident(carrier_cfgd):
+                and store.ident(cfgd) != store.ident(carrier_cfgd):
             canary = cfgd
             break
     if canary is None:
@@ -158,61 +171,132 @@ def deadline_bump_sec(meta: dict) -> float:
     return round(min(10.0, 4.0 * lat / 1000.0), 1) if lat else 0.0
 
 
+async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap):
+    """Validate candidates sequentially. Returns (found, fallback):
+    found = passing with decent throughput (up to `want`), fallback = first
+    passing-but-slow candidate kept in case nothing better exists."""
+    found, fallback, probes = [], None, 0
+    for cfgd, raw in pairs:
+        if len(found) >= want or probes >= probe_cap:
+            break
+        ident = store.ident(cfgd)
+        if ident in tried:
+            continue
+        tried.add(ident)
+        probes += 1
+        ok, meta, why = await validate_candidate(cfgd, cfg, max_ms)
+        kbps = meta.get("load_kbps") or 0
+        log.info("carrier candidate %s (%s:%s): %s",
+                 source, cfgd.get("server"), cfgd.get("server_port"),
+                 f"OK {meta.get('latency_ms')}ms @{kbps:.0f}KB/s" if ok
+                 else f"rejected ({why})")
+        if not ok:
+            continue
+        meta = dict(meta, source=source, raw=raw)
+        if kbps >= CARRIER_MIN_KBPS:
+            found.append((cfgd, meta))
+        elif fallback is None:
+            fallback = (cfgd, meta)
+            log.info("carrier candidate %s:%s passes but is slow "
+                     "(%.0fKB/s < %dKB/s floor) — kept as fallback only",
+                     cfgd.get("server"), cfgd.get("server_port"), kbps,
+                     CARRIER_MIN_KBPS)
+    return found, fallback
+
+
+def _choose(found, fallback):
+    if found:
+        return min(found, key=lambda cm: (cm[1].get("latency_ms") or 99999))
+    return fallback
+
+
 async def find_carrier(cfg: dict, state: dict, carrier_file=None,
-                       max_ms: float = 3000, hunt: bool = True):
-    """Pick THE carrier. Order: explicit file > stored pool > fresh hunt.
+                       max_ms: float = 3000, hunt: bool = True,
+                       pin: dict | None = None, repick: bool = False,
+                       find_n: int = 1):
+    """Pick THE carrier. Order: explicit file > pinned carrier > stored
+    pool > fresh hunt. First-fit by default (start working as soon as a
+    GOOD carrier passes: latency <= ceiling AND throughput >= floor);
+    `find_n > 1` (--carrier-find N) validates up to N good candidates and
+    picks the fastest — the "find me 3 good ones" mode.
 
-    Returns (carrier_cfg_dict, meta). Raises CarrierError with a human
-    reason when nothing qualifies (explicit file that fails validation is
-    an error, never a silent substitution)."""
+    A pin (previous meta-tun2 carrier block) is re-validated and reused
+    as-is: tun2 verdicts stay comparable across runs until the pinned
+    carrier actually fails (or --repick-carrier overrides). Returns
+    (carrier_cfg_dict, meta); meta always carries raw + ident so the same
+    carrier can be rebuilt at pick/connect time. Raises CarrierError."""
     explicit = carrier_file is not None
+    want = max(1, int(find_n or 1))
     tried: set[str] = set()
+    probe_cap = max(5, want * 3)
+    collected, fallback = [], None
 
-    async def _try(cands, source):
-        for cfgd in cands:
-            ident = store.ident(cfgd)
-            if ident in tried:
-                continue
-            tried.add(ident)
-            ok, meta, why = await validate_candidate(cfgd, cfg, max_ms)
-            log.info("carrier candidate %s (%s:%s): %s",
-                     source, cfgd.get("server"), cfgd.get("server_port"),
-                     f"OK {meta.get('latency_ms')}ms" if ok else f"rejected ({why})")
-            if ok:
-                meta = dict(meta, source=source)
-                return cfgd, meta
-        return None, None
+    def _absorb(f, fb):
+        nonlocal fallback
+        collected.extend(f)
+        if fallback is None and fb is not None:
+            fallback = fb
 
     if explicit:
-        cands = file_candidates(carrier_file)
-        if not cands:
+        pairs = file_candidates(carrier_file)
+        if not pairs:
             raise CarrierError(f"carrier file {carrier_file} holds no usable "
                                "plain-outbound node link")
-        got, meta = await _try(cands, "file")
+        f, fb = await _try(pairs, "file", cfg, max_ms, want, tried,
+                           probe_cap)
+        _absorb(f, fb)
+        got = _choose(collected, fallback)
         if got is None:
             raise CarrierError(f"carrier file node(s) failed validation "
                                f"({carrier_file}) — the file is explicit, so "
                                "nothing was substituted. Fix the file or "
                                "drop --carrier-file to hunt in the pool.")
-        return await _finish(got, meta, cfg, state, max_ms)
+        return await _finish(got[0], got[1], cfg, state, max_ms)
 
-    got, meta = await _try([c for c, _r in pool_candidates(state)[:5]], "pool")
-    if got is not None:
-        return await _finish(got, meta, cfg, state, max_ms)
+    if pin and pin.get("raw") and not repick:
+        pcfg = gparser.parse(pin["raw"])
+        if pcfg and not runner.uses_endpoint(pcfg):
+            f, fb = await _try([(pcfg, pin["raw"])], "pin", cfg, max_ms, 1,
+                               tried, 1)
+            _absorb(f, fb)
+            if collected and len(collected) >= want:
+                log.info("carrier pinned from the last tun2 run "
+                         "(%s:%s) — reusing it so verdicts stay comparable",
+                         pcfg.get("server"), pcfg.get("server_port"))
+                return await _finish(collected[0][0], collected[0][1],
+                                     cfg, state, max_ms)
+            if collected:
+                # --carrier-find N: the pin is candidate #1, but the user
+                # asked for a best-of-N comparison — keep searching.
+                log.info("carrier pinned (%s:%s) counts as candidate 1 of "
+                         "%d — validating more for a fastest-of comparison",
+                         pcfg.get("server"), pcfg.get("server_port"), want)
+            if not collected:
+                log.warning("pinned carrier %s:%s no longer validates — "
+                            "falling back to pool/hunt; old tun2 verdicts were "
+                            "earned through it (see via_carrier stamps)",
+                            pcfg.get("server"), pcfg.get("server_port"))
 
-    if hunt:
-        log.info("no carrier in the stored pool — hunting a fresh one with a "
-                 "short discover (stops at the first proved fast node)...")
-        hunted = await _hunt(cfg)
-        if hunted:
-            got, meta = await _try([c for c, _r in hunted], "hunt")
-            if got is not None:
-                return await _finish(got, meta, cfg, state, max_ms)
-    raise CarrierError("no usable carrier found (pool exhausted"
-                       + (", fresh hunt found none" if hunt else "")
-                       + f"). A carrier must carry a full Google page + payload "
-                         f"proof at <= {max_ms:.0f}ms. Run a normal discover "
-                         "first, or pass --carrier-file.")
+    pool_pairs = [(c, r.get("raw") or "") for c, r in pool_candidates(state)]
+    f, fb = await _try(pool_pairs, "pool", cfg, max_ms,
+                       want - len(collected), tried, probe_cap)
+    _absorb(f, fb)
+    if len(collected) < want and hunt:
+        log.info("no good carrier yet — hunting fresh node(s) with a short "
+                 "discover (stops at %d proved fast node(s))...", want)
+        hunted = await _hunt(cfg, want=want)
+        f, fb = await _try([(c, r.get("raw") or "") for c, r in hunted],
+                           "hunt", cfg, max_ms, want - len(collected),
+                           tried, probe_cap)
+        _absorb(f, fb)
+    got = _choose(collected, fallback)
+    if got is None:
+        raise CarrierError("no usable carrier found (pool exhausted"
+                           + (", fresh hunt found none" if hunt else "")
+                           + f"). A carrier must carry a full Google page + "
+                             f"payload proof at <= {max_ms:.0f}ms. Run a "
+                             "normal discover first, or pass --carrier-file.")
+    return await _finish(got[0], got[1], cfg, state, max_ms)
 
 
 async def _finish(cfgd, meta, cfg, state, max_ms):
@@ -230,13 +314,14 @@ async def _finish(cfgd, meta, cfg, state, max_ms):
                         "validate nested-TLS through it — watch the first "
                         "tier's vmess/vless results", cfgd.get("server"),
                         cfgd.get("type"))
-    log.info("carrier: %s %s:%s · %sms · load %sms · source=%s",
+    log.info("carrier: %s %s:%s · %sms · load %sms · %sKB/s · source=%s",
              meta.get("type"), meta.get("server"), meta.get("server_port"),
-             meta.get("latency_ms"), meta.get("load_ms"), meta.get("source"))
+             meta.get("latency_ms"), meta.get("load_ms"),
+             meta.get("load_kbps"), meta.get("source"))
     return cfgd, meta
 
 
-async def _hunt(cfg: dict):
+async def _hunt(cfg: dict, want: int = 1):
     """Short sub-discover into a scratch state; returns its proved plain
     candidates. The main cfg/state are untouched."""
     from . import discover as _disc
@@ -246,7 +331,9 @@ async def _hunt(cfg: dict):
     sub = dict(cfg)
     sub.pop("_carrier_cfg", None); sub.pop("_carrier_server", None)
     sub.pop("_via_carrier", None); sub.pop("_view", None); sub["_hunt"] = True
-    sub["fast_n"] = 1; sub["best_n"] = 1; sub["bak_n"] = 0; sub["conn_n"] = 1
+    want = max(1, int(want or 1))
+    sub["fast_n"] = want; sub["best_n"] = want; sub["bak_n"] = 0
+    sub["conn_n"] = want
     sub["tier_max"] = 400
     sp = work / "state.json"
     tstate = store.load(sp) if sp.exists() else {}
@@ -321,8 +408,6 @@ class CarrierServer:
                 pass
 
 
-
-
 def tun2_lists(state: dict, max_ms: float, n_best: int, n_bak: int):
     """tun2 selection (pure): proved-through-carrier nodes at <= max_ms,
     fastest first. Returns (best_recs, bak_recs). No gen, by design."""
@@ -339,4 +424,26 @@ def tun2_lists(state: dict, max_ms: float, n_best: int, n_bak: int):
     recs.sort(key=lambda r: (r.get("avg_latency") or r.get("latency") or 99999))
     best = recs[:max(0, n_best)]
     bak = recs[max(0, n_best):max(0, n_best) + max(0, n_bak)]
+    return best, bak
+
+
+def write_tun2_outputs(data_dir, tstate: dict, meta: dict, max_ms: float,
+                       cfg: dict, summary: dict | None = None):
+    """Publish tun2.txt/tun2bak.txt + meta-tun2.json from a tun2 state.
+    Shared by discover --via-carrier, check --via-carrier and pick, so the
+    three can never drift on what tun2 means."""
+    data = Path(data_dir)
+    n_best = int(cfg.get("best_n") or 30)
+    n_bak = int(cfg.get("bak_n") or 60)
+    best, bak = tun2_lists(tstate, max_ms, n_best, n_bak)
+    for fname, recs in (("tun2.txt", best), ("tun2bak.txt", bak)):
+        (data / fname).write_text(
+            "".join(r["raw"].rstrip() + "\n" for r in recs), encoding="utf-8")
+    summary = summary or {}
+    (data / "meta-tun2.json").write_text(json.dumps(
+        {"ts": int(time.time()), "mode": "tun2", "carrier": meta,
+         "carrier_max_ms": max_ms, "tun2": len(best), "tun2bak": len(bak),
+         "alive": summary.get("alive"), "proved": summary.get("target_ok"),
+         "tested": summary.get("tested")},
+        ensure_ascii=False, indent=1), encoding="utf-8")
     return best, bak

@@ -287,7 +287,8 @@ def upsert(state: dict, cfg: dict, result: dict, fast_thr: float,
         for k in ("page_ok", "page_status", "page_bytes", "page_url",
                   "page_ms", "page_kbps", "page_throttled", "page_security",
                   "target_reached", "target_throttled", "http_reached",
-                  "target_shell", "target_bytes", "shell_expected"):
+                  "target_shell", "target_bytes", "shell_expected",
+                  "via_carrier"):
             if k in result:
                 rec[k] = result[k]
         rec.pop("leak", None)

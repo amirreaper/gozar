@@ -836,6 +836,10 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
         if cfg_set.get("_own_ip"):
             r.setdefault("line_ip", cfg_set.get("_own_ip"))
             r.setdefault("line_loc", cfg_set.get("_own_loc"))
+        if cfg_set.get("_carrier_ident"):
+            # which carrier earned this verdict (2.7.7 pinning): tun2 history
+            # stays attributable per node even after the carrier changes
+            r.setdefault("via_carrier", cfg_set.get("_carrier_ident"))
         if r.get("leak"):
             LEAK_STATS["leak"] += 1
             if LEAK_STATS["leak"] <= _MAX_LEAK_LOGS:

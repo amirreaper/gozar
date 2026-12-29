@@ -71,6 +71,8 @@ complete -c gozar -n "__fish_seen_subcommand_from discover" -l domestic -d "use 
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l via-carrier -d "hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier."
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-file -r -d "carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-max-ms -r -d "carrier ceiling + tun2 latency ceiling in ms (default 3000)"
+complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-find -r -d "validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)"
+complete -c gozar -n "__fish_seen_subcommand_from discover" -l repick-carrier -d "ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)"
 
 # check
 complete -c gozar -n "__fish_seen_subcommand_from check" -s c -l config -r -F -d "Config file path (default: config.json)"
@@ -116,6 +118,11 @@ complete -c gozar -n "__fish_seen_subcommand_from check" -l safe-ports -d "keep 
 complete -c gozar -n "__fish_seen_subcommand_from check" -l domestic -d "use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l prune-failures -r -d "Drop node after N consecutive failures"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l drop-dead -d "immediately delete nodes failing THIS check (skip prune_failures wait)"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l via-carrier -d "re-check the tun2 pool through its pinned carrier (see discover via-carrier)"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-file -r -d "carrier node file, checked first"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-max-ms -r -d "carrier ceiling in ms (default 3000)"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-find -r -d "validate up to N carriers, keep fastest"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l repick-carrier -d "ignore the pinned carrier and pick a fresh one"
 
 # loop
 complete -c gozar -n "__fish_seen_subcommand_from loop" -s c -l config -r -F -d "Config file path (default: config.json)"

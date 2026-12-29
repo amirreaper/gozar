@@ -218,10 +218,12 @@ def urltest_outbound(tags: list[str], url: str | None = None) -> dict:
     }
 
 
-def build_singbox_config(recs, mixed_port=2080, tun=False, quic_block=False):
+def build_singbox_config(recs, mixed_port=2080, tun=False, quic_block=False,
+                         carrier_cfg=None):
     """Build a sing-box config with urltest over all nodes.
     If mixed_port is None, no inbound is added (group-only build)."""
     outbounds = []
+    endpoints = []
     tags = []
     for i, r in enumerate(recs):
         if not r.get("raw"):
@@ -231,11 +233,23 @@ def build_singbox_config(recs, mixed_port=2080, tun=False, quic_block=False):
         if not cfg:
             continue
         tag = f"n{i}"
-        ob = runner.build_outbound(cfg, tag)
-        outbounds.append(ob)
+        if runner.uses_endpoint(cfg):
+            # wireguard is an ENDPOINT in sing-box, never an outbound
+            # (2.7.7: WG nodes now connect through pick/carrier too)
+            ob = runner.build_endpoint(cfg, tag)
+            if carrier_cfg is not None:
+                ob["detour"] = "carrier"
+            endpoints.append(ob)
+        else:
+            ob = runner.build_outbound(cfg, tag)
+            if carrier_cfg is not None:
+                ob["detour"] = "carrier"
+            outbounds.append(ob)
         tags.append(tag)
     if not tags:
         return None
+    if carrier_cfg is not None:
+        outbounds.append(runner.build_outbound(carrier_cfg, "carrier"))
     outbounds.append(urltest_outbound(tags))
     outbounds.append({"type": "direct", "tag": "direct"})
     outbounds.append({"type": "block", "tag": "block"})
@@ -275,6 +289,7 @@ def build_singbox_config(recs, mixed_port=2080, tun=False, quic_block=False):
             "strategy": "prefer_ipv4",
         },
         "inbounds": inbounds,
+        **({"endpoints": endpoints} if endpoints else {}),
         "outbounds": outbounds,
         "route": route,
         "experimental": {"cache_file": {"enabled": True}},

@@ -33,7 +33,7 @@ async def _prepare_nodes(recs, data_dir):
 async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
                       pin_index: int | None = None, source: str = "best",
                       recs=None, allow_no_target: bool = False,
-                      quic_block: bool = False):
+                      quic_block: bool = False, carrier_cfg=None):
     if recs is None:
         state_path = data_dir / "state.json"
         state = store.load(state_path)
@@ -85,13 +85,22 @@ async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
             if not cfg:
                 log.error("Invalid config")
                 return 2
+            if runner.uses_endpoint(cfg):
+                _pin_out = runner.build_endpoint(cfg, "proxy")
+                _pin_eps = [_pin_out]
+                _pin_outs = []
+            else:
+                _pin_out = runner.build_outbound(cfg, "proxy")
+                _pin_eps = []
+                _pin_outs = [_pin_out]
+            if carrier_cfg is not None:
+                _pin_out["detour"] = "carrier"
+                _pin_outs.append(runner.build_outbound(carrier_cfg, "carrier"))
             sb_cfg = {
                 "log": {"level": "warn", "timestamp": True},
                 "inbounds": _inbounds(mode, port),
-                "outbounds": [
-                    runner.build_outbound(cfg, "proxy"),
-                    {"type": "direct", "tag": "direct"},
-                ],
+                **({"endpoints": _pin_eps} if _pin_eps else {}),
+                "outbounds": _pin_outs + [{"type": "direct", "tag": "direct"}],
                 "route": {"final": "proxy", "auto_detect_interface": True},
             }
             if quic_block and mode == "tun":
@@ -102,7 +111,8 @@ async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
                     f"({chosen.get('latency')}ms) — {(chosen.get('tag') or '')[:40]}"
         else:
             sb_cfg = out.build_singbox_config(recs, mixed_port=port if mode != "tun" else None,
-                                              tun=(mode == "tun"), quic_block=quic_block)
+                                              tun=(mode == "tun"), quic_block=quic_block,
+                                              carrier_cfg=carrier_cfg)
             label = f"Auto group with {len(recs)} nodes (urltest)"
 
         if sb_cfg is None:

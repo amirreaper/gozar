@@ -799,7 +799,7 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
         _vals.append(f"concurrency {derived['test_concurrency']}")
     if _vals:
         lines.append(("line", " · ".join(_vals)))
-    if kind == "check":
+    if kind in ("check", "tun2check"):
         if summary.get("tested"):
             lines.append(("re-checked",
                           f"{summary['tested']} stored node(s)"))
@@ -855,6 +855,7 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
                           + (f"   → {lists['dir']}" if lists.get("dir") else "")))
     if lines:
         _title = ("check summary" if kind == "check"
+                  else "tun2 check summary" if kind == "tun2check"
                   else "tun2 summary" if kind == "tun2" else "run summary")
         if interrupted:
             _title += " — interrupted, partial"
@@ -868,7 +869,7 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
         return bool(r.get("target_ok") and r.get("load_ok") is not False
                     and r.get("page_ok") is not False)
 
-    _tun2 = kind == "tun2"
+    _tun2 = kind in ("tun2", "tun2check")
     groups = [
         ("fast  · tun2" if _tun2 else "fast  · best",
          [r for r in rows if _proved(r)
@@ -911,7 +912,7 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
               + " · ".join(f"{c(YEL, '★')} {r['type']} "
                            f"{r['server']}:{r['server_port']} "
                            f"{(r.get('latency') or 0):.0f}ms" for r in _fast5))
-    if kind == "tun2":
+    if kind in ("tun2", "tun2check"):
         print(c(GRY, "\n  ★ fast  ● slower-but-working  ◆ connected, not proved (thin/no-target)"
                          "   · lists: tun2.txt / tun2bak.txt (proved through the carrier)"))
     else:

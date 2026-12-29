@@ -1990,6 +1990,7 @@ def main() -> int:
     t_opening_block_274()
     t_fast_line_overlap_275()
     t_carrier_276()
+    t_carrier_stability_277()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2888,7 +2889,8 @@ def t_line_change_resilience():
           "_f[\"status\"] is None" in rsrc and "retry_once" in rsrc)
     psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
     check("pick persists its verify verdict (no stale refusals)",
-          "retry_once=True" in psrc and "_update_state(state, [(_parsed, res)]" in psrc)
+          "retry_once=True" in psrc and "_update_state(_sel_state, [(_parsed, res)]" in psrc
+          and "_persist_sel()" in psrc)
 
 
 def t_strict_proof_273() -> None:
@@ -3136,9 +3138,10 @@ def t_carrier_276() -> None:
     dsrc = (ROOT / "gozar" / "discover.py").read_text()
     rsrc = (ROOT / "gozar" / "runner.py").read_text()
     clisrc = (ROOT / "gozar" / "cli.py").read_text()
-    check("selection order is file > pool > hunt, depth exactly 1",
-          'source="file"' not in csrc and 'await _try(cands, "file")' in csrc
-          and '"pool")' in csrc and '"hunt")' in csrc
+    check("selection order is file > pin > pool > hunt, depth exactly 1",
+          'source="file"' not in csrc and 'await _try(pairs, "file"' in csrc
+          and '"pin", cfg' in csrc and '"pool", cfg' in csrc
+          and '"hunt", cfg' in csrc and "source=source" in csrc
           and 'sub.pop("_carrier_cfg"' in csrc)
     check("explicit carrier file is never silently substituted",
           "never silently substituted" in csrc or "nothing was substituted" in csrc
@@ -3160,6 +3163,70 @@ def t_carrier_276() -> None:
           "state-tun2.json" in clisrc and "meta-tun2.json" in clisrc
           and "tun2.txt" in clisrc and "tun2bak.txt" in clisrc)
 
+
+
+def t_carrier_stability_277() -> None:
+    """2.7.7: carrier is PINNED across runs (a switched carrier would change
+    the meaning of every tun2 verdict), first good carrier starts the work
+    immediately (--carrier-find N opts into best-of-multiple), and pick
+    treats tun2 as its own view chained through the pinned carrier."""
+    from gozar import carrier as C
+    from gozar.config import DEFAULTS as _D
+
+    check("carrier_find default is first-fit (1)", _D.get("carrier_find_n") == 1)
+    check("carrier throughput floor is 100KB/s", C.CARRIER_MIN_KBPS == 100)
+
+    # pin reuse: a valid pinned carrier is revalidated and returned as-is
+    # (no pool/hunt search happens); --repick-carrier skips it entirely.
+    import asyncio as _aio
+    pin = {"raw": "ss://YWVzLTI1Ni1nY206cGFzcw==@ss.example:443#s",
+           "ident": "pinned1", "server": "ss.example", "server_port": 443,
+           "latency": 210}
+    orig = C.validate_candidate
+    async def _fake(*a, **k):
+        return True, {"latency_ms": 210, "load_kbps": 500,
+                      "type": "shadowsocks", "server": "ss.example",
+                      "server_port": 443, "ident": "pinned1"}, ""
+    C.validate_candidate = _fake
+    try:
+        cfg, meta = _aio.run(C.find_carrier({}, {}, pin=pin, max_ms=3000,
+                                            hunt=False))
+        check("pinned carrier is revalidated and reused as-is",
+              meta.get("source") == "pin" and meta.get("load_kbps") == 500
+              and cfg is not None)
+        try:
+            _aio.run(C.find_carrier({}, {}, pin=pin, max_ms=3000,
+                                    repick=True, hunt=False))
+            check("repick ignores the pin (searches the pool instead)", False)
+        except C.CarrierError:
+            check("repick ignores the pin (searches the pool instead)", True)
+    finally:
+        C.validate_candidate = orig
+
+    csrc = (ROOT / "gozar" / "carrier.py").read_text()
+    dsrc = (ROOT / "gozar" / "discover.py").read_text()
+    clisrc = (ROOT / "gozar" / "cli.py").read_text()
+    psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
+    check("first-fit stops at the first good carrier unless --carrier-find",
+          'if len(found) >= want' in csrc and "CARRIER_MIN_KBPS" in csrc
+          and '"_repick_carrier"' in clisrc)
+    check("records are stamped with the carrier that earned the verdict",
+          '"via_carrier"' in dsrc and '"via_carrier"' in
+          (ROOT / "gozar" / "store.py").read_text())
+    check("check --via-carrier re-checks tun2 through the pinned carrier",
+          "cmd_check_carrier" in clisrc and "tun2check" in
+          (ROOT / "gozar" / "display.py").read_text())
+    check("pick has a tun2 view, never mixed into the main views",
+          '"tun2"' in psrc and 'not in ("tun2", "all")' in psrc
+          and 'state-tun2.json' in psrc)
+    check("pick verifies AND connects tun2 nodes through the pinned carrier",
+          psrc.count("carrier_cfg=_carrier_cfgd") >= 1
+          and 'carrier_cfg=_carrier_cfgd' in psrc
+          and "_carrier_cfgd" in psrc)
+    check("connect threads the carrier detour (group urltest included)",
+          "def build_singbox_config(recs, mixed_port=2080, tun=False, quic_block=False," in
+          (ROOT / "gozar" / "output.py").read_text()
+          and "carrier_cfg" in (ROOT / "gozar" / "connect.py").read_text())
 
 def t_docs_document_the_flags():
     """Flags that exist in the parser must exist in the docs, or nobody finds them.

@@ -1,5 +1,33 @@
 # تغییرات — gozar (سابقاً rahyab)
 
+## v2.7.7 — ۲۰۲۶-۱۱-۱۴ · پایداری حامل: pin، first-good و pick درست برای tun2
+
+سه اصلاح روی تجربهٔ ۲.۷.۶:
+
+- **حامل pin می‌شود.** حاملِ ران قبل در `meta-tun2.json` (با raw و ident)
+  ذخیره و در ران بعدی revalidate و reuse می‌شود — verdictهای tun2 بین
+  ران‌ها قابل‌مقایسه می‌مانند. اگر pin دیگر پاس نکند، fallback به pool/hunt
+  با هشدار واضح انجام می‌شود؛ `--repick-carrier` انتخاب تازه را اجباری
+  می‌کند. هر رکورد با `via_carrier` مهر می‌خورد تا معلوم باشد verdict از
+  پشت کدام حامل به دست آمده. `check --via-carrier` هم poolِ tun2 را از پشت
+  همان pin حامل re-check می‌کند (نمایش «tun2 check summary»).
+- **اولین حامل خوب کافی است.** پیش‌فرض first-fit: به محض اینکه حاملی با
+  پینگ ≤ سقف و throughput ≥ ‏۱۰۰KB/s پیدا شود کار شروع می‌شود (کاندید
+  کندِ پاس‌کننده فقط fallback می‌ماند). `--carrier-find N` یعنی «N حامل خوب
+  پیدا کن، سریع‌ترین را بردار» — pin در این حالت کاندید اول است و با بقیه
+  مقایسه می‌شود (تست زنده: pin ‏۱۴۷ms در برابر pool ‏۴۶۲ و ۵۹۵ms برنده شد).
+- **`pick` برای tun2 آماده است.** ویوی تازهٔ `tun2` در pick (با چرخهٔ فیلتر):فقط نودهای proved از پشت حامل، جدا از ویوهای اصلی و بدون آلوده‌کردن
+  state اصلی (`tun2-work/state-tun2.json`). انتخاب نود tun2 هم verify و هم
+  connect را از پشت حامل pin‌شده انجام می‌دهد (detour). در این مسیر یک باگ
+  قدیمی هم بسته شد: نودهای WireGuard در کانفیگ connect به صورت endpoint
+  ساخته می‌شوند (sing-box آن‌ها را در outbounds رد می‌کرد) — حالا WG هم از
+  pick و هم از پشت حامل وصل می‌شود.
+- تست زنده (ایزوله): ران اول حامل SS ‏۲۶۴ms@۸۱۱KB/s از pool گرفت و pin کرد؛
+  ران دوم «pinned … reusing» همان ident؛ `check --via-carrier` از پشت pin؛
+  هر ۶ رکورد tun2.txt مهر via_carrier داشتند؛ کانفیگ connect با detour
+  (از جمله endpoint وایرگارد) با `sing-box check` پاس شد. Contracts:
+  ‏۷۰۶ PASS / ۰ FAIL.
+
 ## v2.7.6 — ۲۰۲۶-۱۱-۱۴ · حالت via-carrier: اول یک حامل خوب، بعد شکار از پشت آن (لیست tun2)
 
 ایده: روی خط فیلتر خیلی از سرورها مستقیم dial نمی‌شوند و discover گرسنه

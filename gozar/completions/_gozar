@@ -47,6 +47,7 @@ _gozar() {
             '--baseline-ms[==SUPPRESS==]' \
             '--breaker[accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)]' \
             '--carrier-file[carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted]' \
+            '--carrier-find[validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)]' \
             '--carrier-max-ms[carrier ceiling + tun2 latency ceiling in ms (default 3000)]' \
             '--cdn[test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive national internet phases]' \
             '--concurrency[Concurrent sing-box tests (default 14)]' \
@@ -75,6 +76,7 @@ _gozar() {
             '--probe-concurrency[Concurrent TCP probes (default 400)]' \
             '--protocols[Protocols, comma-separated: hysteria2,vless,trojan,...]' \
             '--quiet[Warnings and results only (less log noise)]' \
+            '--repick-carrier[ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)]' \
             '--reset[start from an EMPTY pool (the old state.json is archived, not deleted)]' \
             '--safe-ports[keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)]' \
             '--startup-delay[sing-box startup delay per test]' \
@@ -94,6 +96,9 @@ _gozar() {
             '--bak-max[Latencies above this are not stored at all]' \
             '--baseline-ms[==SUPPRESS==]' \
             '--breaker[accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)]' \
+            '--carrier-file[carrier node file, checked first]' \
+            '--carrier-find[validate up to N carriers, keep fastest]' \
+            '--carrier-max-ms[carrier ceiling in ms (default 3000)]' \
             '--cdn[test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive national internet phases]' \
             '--concurrency[Concurrent sing-box tests (default 14)]' \
             '--config[Config file path (default: config.json)]' \
@@ -123,6 +128,7 @@ _gozar() {
             '--protocols[Protocols, comma-separated: hysteria2,vless,trojan,...]' \
             '--prune-failures[Drop node after N consecutive failures]' \
             '--quiet[Warnings and results only (less log noise)]' \
+            '--repick-carrier[ignore the pinned carrier and pick a fresh one]' \
             '--reset[start from an EMPTY pool (the old state.json is archived, not deleted)]' \
             '--safe-ports[keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)]' \
             '--startup-delay[sing-box startup delay per test]' \
@@ -134,6 +140,7 @@ _gozar() {
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
             '--version[Show app name and version]' \
+            '--via-carrier[re-check the tun2 pool through its pinned carrier (see discover via-carrier)]' \
             '-nf[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
             '-nt[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' ;;
         loop)

@@ -107,6 +107,10 @@ def apply_overrides(cfg: dict, args) -> dict:
         cfg["_carrier_file"] = g("carrier_file")
     if g("carrier_max_ms") is not None:
         cfg["carrier_max_ms"] = g("carrier_max_ms")
+    if g("carrier_find") is not None:
+        cfg["carrier_find_n"] = g("carrier_find")
+    if g("repick_carrier"):
+        cfg["_repick_carrier"] = True
     if g("fast_factor") is not None:
         cfg["fast_factor"] = g("fast_factor")
     if g("min_speed_ms") is not None:
@@ -415,6 +419,30 @@ def cmd_discover(cfg):
         interrupted=bool(summary.get("interrupted")))
     return best, bak
 
+def _tun2_pin(data):
+    """The carrier block pinned by the last tun2 run (meta-tun2.json), or
+    None. Reused across runs so tun2 verdicts stay comparable until the
+    carrier actually fails validation (2.7.7)."""
+    mp = Path(data) / "meta-tun2.json"
+    if not mp.exists():
+        return None
+    try:
+        return (json.loads(mp.read_text(encoding="utf-8")) or {}).get("carrier")
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _tun2_warn_change(pin, meta):
+    if pin and meta and pin.get("ident") and meta.get("ident") \
+            and pin["ident"] != meta["ident"]:
+        log.warning("carrier CHANGED: pinned %s:%s -> %s:%s. Old tun2 "
+                    "verdicts were earned through the pinned carrier "
+                    "(per-record via_carrier stamps); new ones will be "
+                    "earned through the new path.",
+                    pin.get("server"), pin.get("server_port"),
+                    meta.get("server"), meta.get("server_port"))
+
+
 def cmd_discover_carrier(cfg):
     """--via-carrier: pick ONE fast, lightly-filtered node as carrier, then
     hunt THROUGH it (sources fetched via its socks, candidates detoured
@@ -423,26 +451,33 @@ def cmd_discover_carrier(cfg):
     here; the carrier itself is the gen node) — and never touches the main
     state/best/bak/ok.txt. Depth is capped at one carrier: bench measured
     depth 2 at the same recall with throughput collapsed to the weakest hop.
-    """
+    The carrier is PINNED across runs (meta-tun2.json): re-validated and
+    reused until it fails or --repick-carrier; --carrier-find N validates
+    up to N good carriers and keeps the fastest (default 1 = first good
+    carrier wins and the hunt starts immediately)."""
     from . import carrier as carrier_mod
     _require_engine()
     data, sp = _paths(cfg)
     ct.data_dir_hint[0] = data            # breakers + source stats live here
     main_state = load_or_reset_state(cfg, sp)
     max_ms = float(cfg.get("carrier_max_ms") or 3000)
+    find_n = int(cfg.get("carrier_find_n") or 1)
+    pin = _tun2_pin(data)
     tc = cfg_for_test(cfg)
     tc["_data_dir"] = str(data)
 
     async def _run():
         carrier_cfg, meta = await carrier_mod.find_carrier(
             tc, main_state, carrier_file=cfg.get("_carrier_file"),
-            max_ms=max_ms)
+            max_ms=max_ms, pin=pin, repick=bool(cfg.get("_repick_carrier")),
+            find_n=find_n)
         server = carrier_mod.CarrierServer(carrier_cfg)
         await server.start()
         tc["_via_carrier"] = True
         tc["_carrier_cfg"] = carrier_cfg
         tc["_carrier_meta"] = meta
         tc["_carrier_server"] = server
+        tc["_carrier_ident"] = meta.get("ident")
         tc["_carrier_bump_sec"] = carrier_mod.deadline_bump_sec(meta)
         ct._fetch_proxy[0] = server.proxy_url
         work = Path(data) / "tun2-work"
@@ -465,20 +500,11 @@ def cmd_discover_carrier(cfg):
     except carrier_mod.CarrierError as e:
         log.error("%s", e)
         return [], []
+    _tun2_warn_change(pin, meta)
     tstate = store.prune(tstate, cfg.get("prune_failures", 6))
     store.save(tsp, tstate)
-    n_best = int(cfg.get("best_n") or 30)
-    n_bak = int(cfg.get("bak_n") or 60)
-    best, bak = carrier_mod.tun2_lists(tstate, max_ms, n_best, n_bak)
-    for fname, recs in (("tun2.txt", best), ("tun2bak.txt", bak)):
-        (Path(data) / fname).write_text(
-            "".join(r["raw"].rstrip() + "\n" for r in recs), encoding="utf-8")
-    (Path(data) / "meta-tun2.json").write_text(json.dumps(
-        {"ts": int(time.time()), "mode": "tun2", "carrier": meta,
-         "carrier_max_ms": max_ms, "tun2": len(best), "tun2bak": len(bak),
-         "alive": summary.get("alive"), "proved": summary.get("target_ok"),
-         "tested": summary.get("tested")},
-        ensure_ascii=False, indent=1), encoding="utf-8")
+    best, bak = carrier_mod.write_tun2_outputs(data, tstate, meta, max_ms,
+                                               cfg, summary)
     if not best and not bak:
         log.warning("tun2 empty: nothing proved through the carrier at "
                     "<= %.0fms this run.", max_ms)
@@ -489,9 +515,74 @@ def cmd_discover_carrier(cfg):
     return best, bak
 
 
+def cmd_check_carrier(cfg, drop_dead=False):
+    """check --via-carrier: re-check the tun2 pool THROUGH its pinned
+    carrier (re-picked only when it fails validation or --repick-carrier).
+    Same carrier = comparable verdicts; a change is logged loudly."""
+    from . import carrier as carrier_mod
+    _require_engine()
+    data, sp = _paths(cfg)
+    ct.data_dir_hint[0] = data
+    max_ms = float(cfg.get("carrier_max_ms") or 3000)
+    find_n = int(cfg.get("carrier_find_n") or 1)
+    pin = _tun2_pin(data)
+    work = Path(data) / "tun2-work"
+    tsp = work / "state-tun2.json"
+    if not tsp.exists():
+        log.error("No tun2 state. Run `gozar discover --via-carrier` first.")
+        return [], []
+    main_state = store.load(sp)
+    pool_src = dict(main_state)
+    tstate = store.load(tsp)
+    pool_src.update(tstate)
+    tc = cfg_for_test(cfg)
+    tc["_data_dir"] = str(data)
+    if drop_dead:
+        tc["drop_dead_now"] = True
+
+    async def _run():
+        carrier_cfg, meta = await carrier_mod.find_carrier(
+            tc, pool_src, carrier_file=cfg.get("_carrier_file"),
+            max_ms=max_ms, pin=pin, repick=bool(cfg.get("_repick_carrier")),
+            find_n=find_n)
+        server = carrier_mod.CarrierServer(carrier_cfg)
+        await server.start()
+        tc["_via_carrier"] = True
+        tc["_carrier_cfg"] = carrier_cfg
+        tc["_carrier_meta"] = meta
+        tc["_carrier_server"] = server
+        tc["_carrier_ident"] = meta.get("ident")
+        tc["_carrier_bump_sec"] = carrier_mod.deadline_bump_sec(meta)
+        try:
+            summary = await ct.check(tc, tstate, tsp)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            store.save(tsp, tstate)
+            log.warning("Interrupted. Partial tun2 state saved.")
+            summary = {"interrupted": True}
+        finally:
+            await server.stop()
+        return summary, meta
+
+    try:
+        summary, meta = asyncio.run(_run())
+    except carrier_mod.CarrierError as e:
+        log.error("%s", e)
+        return [], []
+    _tun2_warn_change(pin, meta)
+    tstate = store.prune(tstate, cfg.get("prune_failures", 6))
+    store.save(tsp, tstate)
+    best, bak = carrier_mod.write_tun2_outputs(data, tstate, meta, max_ms,
+                                               cfg, summary)
+    _print_run_table(
+        summary, kind="tun2check",
+        lists={"tun2": len(best), "tun2bak": len(bak), "dir": data},
+        interrupted=bool(summary.get("interrupted")))
+    return best, bak
 
 
 def cmd_check(cfg, drop_dead=False):
+    if cfg.get("_via_carrier"):
+        return cmd_check_carrier(cfg, drop_dead=drop_dead)
     _require_engine()
     data, sp = _paths(cfg)
     ct.data_dir_hint[0] = data            # check-phase breakers are journaled too
@@ -2164,6 +2255,14 @@ def build_parser():
                     metavar="MS",
                     help="carrier ceiling + tun2 latency ceiling in ms "
                          "(default 3000)")
+    dv.add_argument("--carrier-find", dest="carrier_find", type=int,
+                    metavar="N",
+                    help="validate up to N good carriers and keep the fastest "
+                         "(default 1: first good carrier wins, work starts now)")
+    dv.add_argument("--repick-carrier", dest="repick_carrier",
+                    action="store_true",
+                    help="ignore the carrier pinned by the last tun2 run and "
+                         "pick fresh (old verdicts stay stamped via_carrier)")
 
 
     sp = sub.add_parser("check", parents=[common, search],
@@ -2174,6 +2273,18 @@ def build_parser():
                     help="Drop node after N consecutive failures")
     sp.add_argument("--drop-dead", dest="drop_dead", action="store_true",
                     help="immediately delete nodes failing THIS check (skip prune_failures wait)")
+    sp.add_argument("--via-carrier", dest="via_carrier", action="store_true",
+                    help="re-check the tun2 pool through its pinned carrier "
+                         "(see discover --via-carrier)")
+    sp.add_argument("--carrier-file", dest="carrier_file", metavar="FILE",
+                    help="carrier node file, checked first")
+    sp.add_argument("--carrier-max-ms", dest="carrier_max_ms", type=int,
+                    metavar="MS", help="carrier ceiling in ms (default 3000)")
+    sp.add_argument("--carrier-find", dest="carrier_find", type=int,
+                    metavar="N", help="validate up to N carriers, keep fastest")
+    sp.add_argument("--repick-carrier", dest="repick_carrier",
+                    action="store_true",
+                    help="ignore the pinned carrier and pick a fresh one")
 
     sp = sub.add_parser("loop", parents=[common, search],
                         help="Run continuously: discover + periodic check",

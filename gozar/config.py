@@ -70,6 +70,9 @@ DEFAULTS = {
     # via-carrier mode (2.7.6): tun2 keeps only proved nodes at/under this
     # measured latency — deeper chains and slow paths are not list material.
     "carrier_max_ms": 3000,
+    # --carrier-find N (2.7.7): validate up to N good carriers and keep the
+    # fastest. Default 1 = first good carrier wins, work starts immediately.
+    "carrier_find_n": 1,
     "load_probe_url": "https://www.google.com/",
     # page proof must carry a body (a bare 204 never counts as "page opened")
     "page_require_body": False,

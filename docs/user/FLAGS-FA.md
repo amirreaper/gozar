@@ -78,6 +78,8 @@ Fetches configs from public sources, runs TCP probes, and tests with sing-box un
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 
 ```bash
 gozar discover -t https://example.com/ -n 20
@@ -134,6 +136,11 @@ Re-checks currently stored best/bak nodes, drops dead ones, and re-tiers fast/sl
 | `--domestic` | use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown |
 | `--prune-failures VALUE` | Drop node after N consecutive failures |
 | `--drop-dead` | immediately delete nodes failing THIS check (skip prune_failures wait) |
+| `--via-carrier` | re-check the tun2 pool through its pinned carrier (see discover --via-carrier) |
+| `--carrier-file VALUE` | carrier node file, checked first |
+| `--carrier-max-ms VALUE` | carrier ceiling in ms (default 3000) |
+| `--carrier-find VALUE` | validate up to N carriers, keep fastest |
+| `--repick-carrier` | ignore the pinned carrier and pick a fresh one |
 
 ```bash
 gozar check                           # re-test what is stored
