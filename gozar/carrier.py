@@ -193,14 +193,15 @@ async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap):
         if not ok:
             continue
         meta = dict(meta, source=source, raw=raw)
-        if kbps >= CARRIER_MIN_KBPS:
+        _floor = float(cfg.get("_carrier_min_kbps") or CARRIER_MIN_KBPS)
+        if kbps >= _floor:
             found.append((cfgd, meta))
         elif fallback is None:
             fallback = (cfgd, meta)
             log.info("carrier candidate %s:%s passes but is slow "
-                     "(%.0fKB/s < %dKB/s floor) — kept as fallback only",
+                     "(%.0fKB/s < %.0fKB/s floor) — kept as fallback only",
                      cfgd.get("server"), cfgd.get("server_port"), kbps,
-                     CARRIER_MIN_KBPS)
+                     _floor)
     return found, fallback
 
 

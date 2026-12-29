@@ -318,19 +318,25 @@ _gozar() {
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
         hop)
-          _arguments '--carrier-file[carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted]' \
+          _arguments '1:subcommand:(discover check pick find forget)' \
+            '--carrier-file[carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted]' \
             '--carrier-find[validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)]' \
             '--carrier-max-ms[carrier ceiling + tun2 latency ceiling in ms (default 3000)]' \
             '--config[Config file path (default: config.json)]' \
+            '--connected-n[for bare `gozar hop`: connected tun2 goal (default 12)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
+            '--fast-n[for bare `gozar hop`: hunt this many fast tun2 nodes first (default 9)]' \
             '--help[show this help message and exit]' \
             '--mode[connect mode for bare `gozar hop` (default: config)]' \
             '--port[local proxy port for bare `gozar hop` (default: config)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--repick-carrier[ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)]' \
+            '--strict[stricter hop: bigger load proof (150KB real data) and, for bare `gozar hop`, the fastest of the top tun2 nodes that pass — reliability over speed]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' \
-            '--via-carrier[hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.)]' ;;
+            '--via-carrier[hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.)]' \
+            '-nf[for bare `gozar hop`: hunt this many fast tun2 nodes first (default 9)]' \
+            '-nt[for bare `gozar hop`: connected tun2 goal (default 12)]' ;;
         drop)
           _arguments '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \

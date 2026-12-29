@@ -231,6 +231,8 @@ gozar pick --from best                # start with only the best list visible
 gozar drop 26e0e391                   # delete node by short id or list index
 gozar check --drop-dead               # live re-check, purge nodes proven dead (suspect kept)
 gozar connect                         # urltest group over best nodes (proxy on :2080)
+gozar hop                             # hop mode: best tun2 node via the pinned carrier
+gozar hop find                        # pin a good carrier as the hop default
 gozar swap -n 3                       # 3 nodes live behind ONE port; Ctrl+N swaps
 gozar status                          # stats & current config summary
 gozar list                            # best/bak/gen with short ids
@@ -246,6 +248,49 @@ pass (latency + real fetch + CF/poson detection). Config file equivalent:
 ```json
 "targets": ["https://example.com/", "https://www.gstatic.com/generate_204"]
 ```
+
+## Hop mode — one good carrier, everything through it
+
+On a badly filtered line most nodes cannot even be dialed directly, and a
+plain hunt starves. Hop mode flips the order: **first** find ONE good node —
+fast, lightly filtered, real throughput — pin it as the carrier, then fetch
+sources and test every candidate *through* it. Depth is exactly 1 (measured:
+a second hop added no recall and collapsed throughput to the weakest link).
+
+```bash
+gozar hop                # connect the best tun2 node through the pinned carrier
+gozar hop find           # find a good carrier and pin it as the default
+gozar hop discover       # hunt through the carrier -> tun2.txt / tun2bak.txt
+gozar hop check          # re-check the tun2 pool through the same pin
+gozar hop pick           # choose a tun2 node yourself (starts on the tun2 filter)
+gozar hop forget         # unpin the current carrier
+gozar hop --strict       # 150KB load proof + throughput floor; fastest of top-3 verified wins
+gozar hop -nf 20 -nt 30  # bare-hop cold start goals (defaults: 9 fast + 12 connected)
+```
+
+How the carrier is chosen and kept:
+
+- **First good wins** by default: latency ≤ `--carrier-max-ms` (3000) and a
+  full Google page + payload proof at ≥100 KB/s. `--carrier-find N` validates
+  up to N good carriers and keeps the fastest instead.
+- **Sticky pin**: the carrier is stored in `meta-tun2.json` and revalidated
+  (not re-chosen) on the next run, so tun2 verdicts stay comparable. It is
+  replaced only when it stops validating, with `--repick-carrier`, or by
+  `hop find` / `hop forget`. Every tun2 record is stamped `via_carrier` with
+  the ident that earned the verdict.
+- **Bare `gozar hop`** live-verifies the best tun2 node *through* the carrier
+  before connecting (refusal → verdict saved, next node tried). With no
+  working pin it offers to find one (prompt on a tty, automatic in a pipe),
+  hunts a small batch, then connects.
+- Output is isolated: `tun2.txt`/`tun2bak.txt` (proved through the carrier,
+  **no gen list** — a thin node is useless here, the carrier is the gen node)
+  and `tun2-work/state-tun2.json`. Main `best/bak/gen/ok` are never touched.
+- The legacy spellings `discover --via-carrier` / `check --via-carrier` keep
+  working.
+
+One more connect comfort (all modes): if the local port is busy (2080 taken
+by a leftover proxy, say), gozar steps to the next free port — 2081, 2082… —
+and tells you, instead of erroring. `--port` sets the starting point.
 
 ## Swap mode — N nodes behind one port, Ctrl+N to change
 

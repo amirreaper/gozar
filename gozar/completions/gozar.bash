@@ -28,7 +28,7 @@ _gozar() {
         pick)
             COMPREPLY=( $(compgen -W "--config --data-dir --from --help --mode --port --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         hop)
-            COMPREPLY=( $(compgen -W "--carrier-file --carrier-find --carrier-max-ms --config --data-dir --help --mode --port --quiet --repick-carrier --verbose --version --via-carrier -c -h -o -q -v" -- "$cur") ) ;;
+            COMPREPLY=( $(compgen -W "--carrier-file --carrier-find --carrier-max-ms --config --connected-n --data-dir --fast-n --help --mode --port --quiet --repick-carrier --strict --verbose --version --via-carrier -c -h -nf -nt -o -q -v discover check pick find forget" -- "$cur") ) ;;
         drop)
             COMPREPLY=( $(compgen -W "--config --data-dir --help --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         list)

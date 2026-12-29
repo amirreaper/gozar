@@ -1992,6 +1992,7 @@ def main() -> int:
     t_carrier_276()
     t_carrier_stability_277()
     t_hop_278()
+    t_release_280()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3268,6 +3269,54 @@ def t_hop_278() -> None:
     fish = (ROOT / "gozar" / "completions" / "gozar.fish").read_text()
     check("fish completes hop and its subcommands",
           "-a hop " in fish and "discover check pick find" in fish)
+
+
+def t_release_280() -> None:
+    """2.8.0: --help must never crash (non-UTF-8 consoles), a busy local
+    port steps aside instead of erroring, and hop gains --strict, forget,
+    and 9+12 cold-start goals. Docs carry the hop story in both languages."""
+    import os as _os, subprocess as _sp2, sys as _sys
+    env = dict(_os.environ, PYTHONIOENCODING="ascii", LC_ALL="C")
+    r = _sp2.run([_sys.executable, "-m", "gozar", "--help"], capture_output=True,
+                 text=True, timeout=120, cwd=str(ROOT), env=env)
+    check("`gozar --help` survives an ASCII stdout (no encoding crash)",
+          r.returncode == 0 and "hop" in r.stdout, (r.returncode, r.stderr[-200:]))
+    r = _sp2.run([_sys.executable, "-m", "gozar"], capture_output=True,
+                 text=True, timeout=120, cwd=str(ROOT), env=env)
+    check("bare `gozar` survives an ASCII stdout too", r.returncode == 0)
+
+    from gozar.connect import _free_port
+    import socket as _sock
+    probe = _sock.socket()
+    probe.bind(("127.0.0.1", 0))
+    busy = probe.getsockname()[1]
+    check("_free_port returns a free port unchanged, steps past a busy one",
+          _free_port(busy) > busy)
+    probe.close()
+    check("_free_port returns the requested port when it is free",
+          _free_port(busy) == busy)
+
+    from gozar.cli import build_parser
+    p = build_parser()
+    a = p.parse_args(["hop", "--strict", "-nf", "5"])
+    check("bare hop takes --strict and -nf",
+          a.strict is True and a.fast_n == 5 and a.hop_cmd is None)
+    a = p.parse_args(["hop", "forget"])
+    check("hop forget is a subcommand", a.hop_cmd == "forget")
+    a = p.parse_args(["hop", "discover", "--strict"])
+    check("hop discover takes --strict", a.strict is True and a.hop_cmd == "discover")
+
+    clisrc = (ROOT / "gozar" / "cli.py").read_text()
+    check("hop strict bumps the load proof to 150KB + throughput floors",
+          "150000" in clisrc and "_load_min" in clisrc
+          and "_carrier_min_kbps" in (ROOT / "gozar" / "carrier.py").read_text())
+    check("bare-hop cold start defaults to 9 fast + 12 connected",
+          "int(fast_n or 9)" in clisrc and "int(conn_n or 12)" in clisrc)
+    check("hop forget unpins via cmd_hop_forget",
+          "def cmd_hop_forget" in clisrc and 'doc.pop("carrier"' in clisrc)
+    check("READMEs document hop mode in both languages",
+          "Hop mode" in (ROOT / "README.md").read_text()
+          and "حالت hop" in (ROOT / "README-FA.md").read_text())
 
 def t_docs_document_the_flags():
     """Flags that exist in the parser must exist in the docs, or nobody finds them.

@@ -190,6 +190,10 @@ def build_bash() -> str:
         flags = sorted({o for a in sp._actions for o in a.option_strings
                         if o.startswith("-")})
         words = " ".join(flags)
+        nested = next((a for a in sp._actions
+                       if isinstance(a, argparse._SubParsersAction)), None)
+        if nested is not None:      # e.g. `gozar hop <TAB>` -> its subcommands
+            words += " " + " ".join(nested.choices)
         out.append(f"        {name})")
         out.append(f'            COMPREPLY=( $(compgen -W "{words}" -- "$cur") ) ;;')
     out += ["        *)",
@@ -247,6 +251,10 @@ def build_zsh() -> str:
                          if o.startswith("-") and not o.startswith("--") and len(o) > 2})
         out.append(f"        {name})")
         specs = []
+        nested = next((a for a in sp._actions
+                       if isinstance(a, argparse._SubParsersAction)), None)
+        if nested is not None:
+            specs.append("'1:subcommand:(%s)'" % " ".join(nested.choices))
         for f in flags:
             act = next(a for a in sp._actions if f in a.option_strings)
             # zsh single-quoted specs cannot contain an apostrophe

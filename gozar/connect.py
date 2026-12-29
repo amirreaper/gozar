@@ -30,10 +30,33 @@ async def _prepare_nodes(recs, data_dir):
     return list(recs), []
 
 
+def _free_port(port: int, tries: int = 50) -> int:
+    """First bindable loopback port at/after `port`. A busy 2080 (leftover
+    browser proxy, a second gozar, anything) must never be a hard error:
+    step 2080 -> 2081 -> ... and say so (2.8.0)."""
+    import socket as _sock
+    for cand in range(int(port), int(port) + tries):
+        sk = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+        try:
+            sk.bind(("127.0.0.1", cand))
+            return cand
+        except OSError:
+            continue
+        finally:
+            sk.close()
+    return int(port)
+
+
 async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
                       pin_index: int | None = None, source: str = "best",
                       recs=None, allow_no_target: bool = False,
                       quic_block: bool = False, carrier_cfg=None):
+    if mode != "tun":
+        _want = _free_port(port)
+        if _want != port:
+            log.warning("port %s is busy — using %s instead (pass --port %s "
+                        "to choose another start)", port, _want, _want)
+            port = _want
     if recs is None:
         state_path = data_dir / "state.json"
         state = store.load(state_path)

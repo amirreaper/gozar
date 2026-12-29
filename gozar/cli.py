@@ -111,6 +111,8 @@ def apply_overrides(cfg: dict, args) -> dict:
         cfg["carrier_find_n"] = g("carrier_find")
     if g("repick_carrier"):
         cfg["_repick_carrier"] = True
+    if g("strict"):
+        cfg["_hop_strict"] = True
     if g("fast_factor") is not None:
         cfg["fast_factor"] = g("fast_factor")
     if g("min_speed_ms") is not None:
@@ -465,6 +467,9 @@ def cmd_discover_carrier(cfg):
     pin = _tun2_pin(data)
     tc = cfg_for_test(cfg)
     tc["_data_dir"] = str(data)
+    if cfg.get("_hop_strict"):
+        tc["load_min_bytes"] = max(int(tc.get("load_min_bytes") or 100000),
+                                   150000)
 
     async def _run():
         carrier_cfg, meta = await carrier_mod.find_carrier(
@@ -537,6 +542,9 @@ def cmd_check_carrier(cfg, drop_dead=False):
     pool_src.update(tstate)
     tc = cfg_for_test(cfg)
     tc["_data_dir"] = str(data)
+    if cfg.get("_hop_strict"):
+        tc["load_min_bytes"] = max(int(tc.get("load_min_bytes") or 100000),
+                                   150000)
     if drop_dead:
         tc["drop_dead_now"] = True
 
@@ -610,6 +618,11 @@ def cmd_hop_find(cfg) -> int:
     pool.update(tstate)
     tc = cfg_for_test(cfg)
     tc["_data_dir"] = str(data)
+    if cfg.get("_hop_strict"):
+        # strict carrier: same 100KB proof (the Google document is not much
+        # bigger — 2.8.0 first cut at 300KB rejected every carrier), but a
+        # 250KB/s throughput floor (`_carrier_min_kbps` in carrier._try)
+        tc["_carrier_min_kbps"] = 250
     try:
         _ccfg, meta = asyncio.run(carrier_mod.find_carrier(
             tc, pool, carrier_file=cfg.get("_carrier_file"),
@@ -637,7 +650,8 @@ def cmd_hop_find(cfg) -> int:
     return 0
 
 
-def cmd_hop_autoconnect(cfg, mode=None, port=None) -> int:
+def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
+                        conn_n=None) -> int:
     """Bare `gozar hop`: connect to the best node proved through the pinned
     carrier. No working pin / no tun2 nodes -> offer to find a carrier and
     hunt a small tun2 batch first. The chosen node is live-verified THROUGH
@@ -687,8 +701,11 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None) -> int:
                      "`gozar hop discover` hunts through it.")
             return 2
         small = dict(cfg)
-        small["fast_n"] = 3
-        small["connected_n"] = 5
+        # bare-hop populate defaults (2.8.0): 9 fast + 12 connected — enough
+        # choice to pick a reliable one without a 50-node marathon; -nf/-nt
+        # on `gozar hop` override.
+        small["fast_n"] = int(fast_n or 9)
+        small["connected_n"] = int(conn_n or 12)
         cmd_discover_carrier(small)
         tstate, meta_doc, best, bak = _load()
         pin = (meta_doc or {}).get("carrier")
@@ -710,6 +727,10 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None) -> int:
     except Exception:                                    # noqa: BLE001
         own_ip = own_loc = None
     _fthr = _cft(None, cfg)
+    _strict = bool(cfg.get("_hop_strict"))
+    _load_min = (150000 if _strict
+                 else int(cfg.get("load_min_bytes", 100000) or 100000))
+    _passed: list = []
     for rec in (best + bak)[:5]:
         parsed = gparser.parse(rec.get("raw", ""))
         if not parsed:
@@ -730,7 +751,7 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None) -> int:
             page_urls=[u for u in (cfg.get("page_probe_urls") or []) if u],
             load_proof=bool(cfg.get("load_proof", False)),
             load_deadline=float(cfg.get("load_deadline_sec", 20) or 20),
-            load_min_bytes=int(cfg.get("load_min_bytes", 100000) or 100000),
+            load_min_bytes=_load_min,
             load_probe_url=cfg.get("load_probe_url")
             or "https://www.google.com/",
             page_require_body=bool(cfg.get("page_require_body", False)),
@@ -771,7 +792,36 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None) -> int:
                         res.get("load_reason") or "load",
                         res.get("load_bytes") or 0)
             continue
-        log.info("Hop-connecting THROUGH pinned carrier %s:%s to %s:%s (%s)...",
+        if _strict:
+            _kbps = res.get("load_kbps") or (
+                (res.get("load_bytes") or 0) / 1024.0
+                / max((res.get("load_ms") or 0) / 1000.0, 0.01))
+            if _kbps < 150:
+                log.warning("REFUSED %s:%s — strict throughput floor "
+                            "(%.0fKB/s < 150KB/s); trying the next",
+                            rec.get("server"), rec.get("server_port"), _kbps)
+                continue
+        if not _strict:
+            log.info("Hop-connecting THROUGH pinned carrier %s:%s to "
+                     "%s:%s (%s)...",
+                     (pin or {}).get("server"),
+                     (pin or {}).get("server_port"),
+                     rec.get("server"), rec.get("server_port"),
+                     rec.get("type"))
+            return asyncio.run(connect_mod.run_connect(
+                data, mode=mode, port=port, pin_index=0, source="best",
+                recs=[rec], quic_block=bool(cfg.get("quic_block", False)),
+                carrier_cfg=carrier_cfgd))
+        # strict: collect passing candidates, connect the fastest of them
+        _passed.append((res.get("latency") or 99999, rec))
+        if len(_passed) >= 3:
+            break
+    if _passed:
+        _passed.sort(key=lambda t: t[0])
+        rec = _passed[0][1]
+        log.info("Hop-connecting (strict: fastest of %d verified) THROUGH "
+                 "pinned carrier %s:%s to %s:%s (%s)...",
+                 len(_passed),
                  (pin or {}).get("server"), (pin or {}).get("server_port"),
                  rec.get("server"), rec.get("server_port"),
                  rec.get("type"))
@@ -782,6 +832,33 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None) -> int:
     log.error("hop: no tun2 node verified through the carrier this time. "
               "Run `gozar hop check` to refresh the pool.")
     return 3
+
+
+def cmd_hop_forget(cfg) -> int:
+    """`gozar hop forget`: unpin the current carrier. Tun2 lists/records are
+    kept (their via_carrier stamps remain as history); the next hop run
+    will offer to find and pin a fresh carrier."""
+    data, _sp = _paths(cfg)
+    _require_engine()
+    mp = Path(data) / "meta-tun2.json"
+    if not mp.exists():
+        log.info("hop: no pinned carrier (meta-tun2.json absent).")
+        return 0
+    try:
+        doc = json.loads(mp.read_text(encoding="utf-8")) or {}
+    except Exception:                                    # noqa: BLE001
+        doc = {}
+    pin = doc.pop("carrier", None)
+    if not pin:
+        log.info("hop: no carrier was pinned; nothing to forget.")
+        return 0
+    mp.write_text(json.dumps(doc, ensure_ascii=False, indent=1),
+                  encoding="utf-8")
+    log.info("hop carrier forgotten: %s:%s was %s. Tun2 verdicts keep "
+             "their via_carrier stamps; run `gozar hop` or `gozar hop find` "
+             "to pin a new one.",
+             pin.get("server"), pin.get("server_port"), pin.get("source"))
+    return 0
 
 
 def cmd_hop(cfg, args) -> int:
@@ -805,8 +882,12 @@ def cmd_hop(cfg, args) -> int:
             start_from=getattr(args, "pick_from", "tun2"))
     if sub == "find":
         return cmd_hop_find(cfg)
+    if sub == "forget":
+        return cmd_hop_forget(cfg)
     return cmd_hop_autoconnect(cfg, mode=getattr(args, "mode", None),
-                               port=getattr(args, "port", None))
+                               port=getattr(args, "port", None),
+                               fast_n=getattr(args, "fast_n", None),
+                               conn_n=getattr(args, "conn_n", None))
 
 
 def cmd_check(cfg, drop_dead=False):
@@ -2151,6 +2232,8 @@ _EXAMPLES = {
         "gozar hop discover -n 10              # hunt through the carrier",
         "gozar hop check                       # re-check tun2 through the pin",
         "gozar hop pick                        # choose a tun2 node yourself",
+        "gozar hop --strict                    # most reliable tun2 node wins",
+        "gozar hop forget                      # unpin the current carrier",
     ],
     "list": [
         "gozar list",
@@ -2615,17 +2698,32 @@ def build_parser():
                      help="connect mode for bare `gozar hop` (default: config)")
     hop.add_argument("--port", type=int, default=None,
                      help="local proxy port for bare `gozar hop` (default: config)")
+    hop.add_argument("--strict", action="store_true",
+                     help="stricter hop: bigger load proof (150KB real data) and, "
+                          "for bare `gozar hop`, the fastest of the top tun2 "
+                          "nodes that pass — reliability over speed")
+    hop.add_argument("-nf", "--fast-n", dest="fast_n", type=int, metavar="N",
+                     default=argparse.SUPPRESS,
+                     help="for bare `gozar hop`: hunt this many fast tun2 nodes "
+                          "first (default 9)")
+    hop.add_argument("-nt", "--connected-n", dest="conn_n", type=int,
+                     metavar="N", default=argparse.SUPPRESS,
+                     help="for bare `gozar hop`: connected tun2 goal (default 12)")
     hsub = hop.add_subparsers(dest="hop_cmd", metavar="<subcommand>")
-    hsub.add_parser("discover", parents=[common, search, carrier_flags],
+    _hd = hsub.add_parser("discover", parents=[common, search, carrier_flags],
                     help="Hunt through the pinned carrier; publish tun2 lists",
                     description="Same engine as `discover --via-carrier`: "
                                 "carrier pinned in meta-tun2.json, tun2/tun2bak "
                                 "published, main lists untouched.")
+    _hd.add_argument("--strict", action="store_true",
+                     help="require a bigger load proof (150KB real data) per node")
     _hc = hsub.add_parser("check", parents=[common, search, carrier_flags],
                           help="Re-check the tun2 pool through the pinned carrier")
     _hc.add_argument("--drop-dead", dest="drop_dead", action="store_true",
                      help="immediately delete nodes failing THIS check "
                           "(skip prune_failures wait)")
+    _hc.add_argument("--strict", action="store_true",
+                     help="require a bigger load proof (150KB real data) per node")
     _hp = hsub.add_parser("pick", parents=[common, carrier_flags],
                           help="Pick a tun2 node and connect through the carrier",
                           description="Opens the picker on the tun2 filter; the "
@@ -2638,11 +2736,19 @@ def build_parser():
                      choices=["best", "bak", "gen", "all", "tun2"],
                      default="tun2",
                      help="starting filter (default tun2 under hop)")
-    hsub.add_parser("find", parents=[common, carrier_flags],
+    _hf = hsub.add_parser("find", parents=[common, carrier_flags],
                     help="Find a good carrier node and pin it as the hop default",
                     description="Validates a fresh carrier (first good wins, "
                                 "or --carrier-find N fastest-of) and pins it "
                                 "in meta-tun2.json for later `gozar hop ...` runs.")
+    _hf.add_argument("--strict", action="store_true",
+                     help="carrier must sustain 250KB/s on its proof load")
+    hsub.add_parser("forget", parents=[common],
+                    help="Remove the pinned hop carrier (next hop run finds a fresh one)",
+                    description="Deletes the carrier block from meta-tun2.json. "
+                                "Tun2 verdicts keep their via_carrier stamps "
+                                "(history); the next `gozar hop` will offer to "
+                                "find and pin a new carrier.")
 
     dr = sub.add_parser("drop", parents=[common],
                         help="Delete a node from state by id or index",
@@ -2880,6 +2986,15 @@ def _adopt_old_pool(cfg):
 
 
 def main(argv=None):
+    # The fancy --help screen contains —/·/●; on a non-UTF-8 console
+    # (LANG=C, cp1252, ...) writing it used to crash with
+    # UnicodeEncodeError before printing anything (2.8.0). Degrade to
+    # backslash-escapes instead of dying: help must never be the error.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(errors="backslashreplace")
+        except Exception:                                # noqa: BLE001
+            pass
     import sys as _s
     _argv = list(argv) if argv is not None else _s.argv[1:]
     # -q works ANYWHERE (before or after the subcommand); argparse placement

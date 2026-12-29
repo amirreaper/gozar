@@ -343,6 +343,9 @@ One good node becomes the carrier; sources are fetched and candidates tested THR
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 | `--mode VALUE` | connect mode for bare `gozar hop` (default: config) |
 | `--port VALUE` | local proxy port for bare `gozar hop` (default: config) |
+| `--strict` | stricter hop: bigger load proof (150KB real data) and, for bare `gozar hop`, the fastest of the top tun2 nodes that pass — reliability over speed |
+| `-nf, --fast-n VALUE` | for bare `gozar hop`: hunt this many fast tun2 nodes first (default 9) |
+| `-nt, --connected-n VALUE` | for bare `gozar hop`: connected tun2 goal (default 12) |
 
 ### `gozar hop discover`
 
@@ -396,6 +399,7 @@ Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
 | `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
+| `--strict` | require a bigger load proof (150KB real data) per node |
 
 ### `gozar hop check`
 
@@ -448,6 +452,7 @@ Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/
 | `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 | `--drop-dead` | immediately delete nodes failing THIS check (skip prune_failures wait) |
+| `--strict` | require a bigger load proof (150KB real data) per node |
 
 ### `gozar hop pick`
 
@@ -485,6 +490,19 @@ Validates a fresh carrier (first good wins, or --carrier-find N fastest-of) and 
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
 | `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
+| `--strict` | carrier must sustain 250KB/s on its proof load |
+
+### `gozar hop forget`
+
+Deletes the carrier block from meta-tun2.json. Tun2 verdicts keep their via_carrier stamps (history); the next `gozar hop` will offer to find and pin a new carrier.
+
+| پرچم | کارش |
+|---|---|
+| `-c, --config VALUE` | Config file path (default: config.json) |
+| `-v, --verbose` | Verbose logging |
+| `-q, --quiet` | Warnings and results only (less log noise) |
+| `--version` | Show app name and version |
+| `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
 
 ```bash
 gozar hop                             # best tun2 node via pinned carrier
@@ -492,6 +510,8 @@ gozar hop find                        # pin a good carrier as default
 gozar hop discover -n 10              # hunt through the carrier
 gozar hop check                       # re-check tun2 through the pin
 gozar hop pick                        # choose a tun2 node yourself
+gozar hop --strict                    # most reliable tun2 node wins
+gozar hop forget                      # unpin the current carrier
 ```
 
 ## `gozar drop`

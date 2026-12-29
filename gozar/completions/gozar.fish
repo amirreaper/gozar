@@ -293,7 +293,7 @@ complete -c gozar -n "__fish_seen_subcommand_from pick" -l port -r
 complete -c gozar -n "__fish_seen_subcommand_from pick" -l from -r -a "best bak gen all" -d "which pool to show first: best (proved, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool."
 
 # hop
-complete -c gozar -n "__fish_seen_subcommand_from hop" -a "discover check pick find" -d ""
+complete -c gozar -n "__fish_seen_subcommand_from hop" -a "discover check pick find forget" -d ""
 complete -c gozar -n "__fish_seen_subcommand_from hop" -s c -l config -r -F -d "Config file path (default: config.json)"
 complete -c gozar -n "__fish_seen_subcommand_from hop" -s v -l verbose -d "Verbose logging"
 complete -c gozar -n "__fish_seen_subcommand_from hop" -s q -l quiet -d "Warnings and results only (less log noise)"
@@ -306,6 +306,9 @@ complete -c gozar -n "__fish_seen_subcommand_from hop" -l carrier-find -r -d "va
 complete -c gozar -n "__fish_seen_subcommand_from hop" -l repick-carrier -d "ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)"
 complete -c gozar -n "__fish_seen_subcommand_from hop" -l mode -r -a "proxy tun" -d "connect mode for bare `gozar hop` (default: config)"
 complete -c gozar -n "__fish_seen_subcommand_from hop" -l port -r -d "local proxy port for bare `gozar hop` (default: config)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -l strict -d "stricter hop: bigger load proof (150KB real data) and, for bare `gozar hop`, the fastest of the top tun2 nodes that pass — reliability over speed"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -o nf -l fast-n -r -d "for bare `gozar hop`: hunt this many fast tun2 nodes first (default 9)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -o nt -l connected-n -r -d "for bare `gozar hop`: connected tun2 goal (default 12)"
 
 # drop
 complete -c gozar -n "__fish_seen_subcommand_from drop" -s c -l config -r -F -d "Config file path (default: config.json)"
