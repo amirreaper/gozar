@@ -529,7 +529,7 @@ def cmd_check_carrier(cfg, drop_dead=False):
     work = Path(data) / "tun2-work"
     tsp = work / "state-tun2.json"
     if not tsp.exists():
-        log.error("No tun2 state. Run `gozar discover --via-carrier` first.")
+        log.error("No tun2 state. Run `gozar hop discover` first.")
         return [], []
     main_state = store.load(sp)
     pool_src = dict(main_state)
@@ -578,6 +578,235 @@ def cmd_check_carrier(cfg, drop_dead=False):
         lists={"tun2": len(best), "tun2bak": len(bak), "dir": data},
         interrupted=bool(summary.get("interrupted")))
     return best, bak
+
+
+def _hop_ask(prompt: str) -> bool:
+    """Interactive yes/no for the bare `gozar hop` offer. Non-tty (scripts)
+    proceeds without asking — a prompt in a pipe would hang forever."""
+    if not sys.stdin.isatty():
+        return True
+    try:
+        ans = input(prompt).strip().lower()
+    except EOFError:
+        return False
+    return ans in ("", "y", "yes")
+
+
+def cmd_hop_find(cfg) -> int:
+    """`gozar hop find`: validate a fresh carrier and pin it as THE hop
+    default (meta-tun2.json). First good carrier wins unless --carrier-find
+    N asks for fastest-of-N. Existing tun2 verdicts keep their via_carrier
+    stamps; refresh them with `gozar hop discover` / `hop check`."""
+    from . import carrier as carrier_mod
+    _require_engine()
+    data, sp = _paths(cfg)
+    ct.data_dir_hint[0] = data
+    max_ms = float(cfg.get("carrier_max_ms") or 3000)
+    find_n = int(cfg.get("carrier_find_n") or 1)
+    old_pin = _tun2_pin(data)
+    tsp = Path(data) / "tun2-work" / "state-tun2.json"
+    tstate = store.load(tsp) if tsp.exists() else {}
+    pool = dict(store.load(sp))
+    pool.update(tstate)
+    tc = cfg_for_test(cfg)
+    tc["_data_dir"] = str(data)
+    try:
+        _ccfg, meta = asyncio.run(carrier_mod.find_carrier(
+            tc, pool, carrier_file=cfg.get("_carrier_file"),
+            max_ms=max_ms, pin=None, repick=True, find_n=find_n))
+    except carrier_mod.CarrierError as e:
+        log.error("%s", e)
+        return 2
+    _tun2_warn_change(old_pin, meta)
+    if tsp.exists():
+        carrier_mod.write_tun2_outputs(data, tstate, meta, max_ms, cfg)
+    else:
+        (Path(data) / "meta-tun2.json").write_text(json.dumps(
+            {"ts": int(time.time()), "mode": "tun2", "carrier": meta,
+             "carrier_max_ms": max_ms, "tun2": 0, "tun2bak": 0},
+            ensure_ascii=False, indent=1), encoding="utf-8")
+    log.info("hop default carrier pinned: %s:%s (%sms, %sKB/s, source=%s) "
+             "— saved in meta-tun2.json",
+             meta.get("server"), meta.get("server_port"),
+             meta.get("latency_ms"), round(meta.get("load_kbps") or 0),
+             meta.get("source"))
+    if tstate:
+        log.info("Existing tun2 verdicts were earned through the previous "
+                 "carrier (per-record via_carrier stamps). Refresh with "
+                 "`gozar hop discover` or `gozar hop check`.")
+    return 0
+
+
+def cmd_hop_autoconnect(cfg, mode=None, port=None) -> int:
+    """Bare `gozar hop`: connect to the best node proved through the pinned
+    carrier. No working pin / no tun2 nodes -> offer to find a carrier and
+    hunt a small tun2 batch first. The chosen node is live-verified THROUGH
+    the carrier before connecting; refusals persist and the next best is
+    tried."""
+    from . import carrier as carrier_mod
+    from . import parser as gparser
+    _require_engine()
+    data, sp = _paths(cfg)
+    ct.data_dir_hint[0] = data
+    max_ms = float(cfg.get("carrier_max_ms") or 3000)
+    n_best = int(cfg.get("best_n") or 30)
+    n_bak = int(cfg.get("bak_n") or 60)
+    tsp = Path(data) / "tun2-work" / "state-tun2.json"
+
+    def _load():
+        ts = store.load(tsp) if tsp.exists() else {}
+        md = {}
+        mp = Path(data) / "meta-tun2.json"
+        if mp.exists():
+            try:
+                md = json.loads(mp.read_text(encoding="utf-8")) or {}
+            except Exception:                            # noqa: BLE001
+                md = {}
+        b, k = (carrier_mod.tun2_lists(ts, max_ms, n_best, n_bak)
+                if ts else ([], []))
+        return ts, md, b, k
+
+    tstate, meta_doc, best, bak = _load()
+    pin = (meta_doc or {}).get("carrier")
+    carrier_cfgd = None
+    if pin and (best or bak):
+        pool = dict(store.load(sp))
+        pool.update(tstate)
+        tc = cfg_for_test(cfg)
+        tc["_data_dir"] = str(data)
+        try:
+            carrier_cfgd, _cm = asyncio.run(carrier_mod.find_carrier(
+                tc, pool, max_ms=max_ms, pin=pin, hunt=False, find_n=1))
+        except carrier_mod.CarrierError:
+            carrier_cfgd = None
+    if carrier_cfgd is None:
+        if not _hop_ask("No working pinned carrier / proven tun2 node. "
+                        "Find a suitable carrier and hunt tun2 nodes now? "
+                        "[Y/n] "):
+            log.info("Aborted. `gozar hop find` pins a carrier when ready; "
+                     "`gozar hop discover` hunts through it.")
+            return 2
+        small = dict(cfg)
+        small["fast_n"] = 3
+        small["connected_n"] = 5
+        cmd_discover_carrier(small)
+        tstate, meta_doc, best, bak = _load()
+        pin = (meta_doc or {}).get("carrier")
+        craw = (pin or {}).get("raw")
+        carrier_cfgd = gparser.parse(craw) if craw else None
+    if carrier_cfgd is None or not (best or bak):
+        log.error("hop: nothing proved through a carrier. Run "
+                  "`gozar hop find`, then `gozar hop discover`.")
+        return 2
+
+    from . import connect as connect_mod
+    from . import runner as runner_mod
+    from . import ui_pick as _up
+    from .checker import compute_fast_threshold as _cft
+    port = port or cfg.get("connect", {}).get("port", 2080)
+    mode = mode or cfg.get("connect", {}).get("mode", "proxy")
+    try:
+        own_ip, own_loc = asyncio.run(_up._own_ip_for_verify(cfg))
+    except Exception:                                    # noqa: BLE001
+        own_ip = own_loc = None
+    _fthr = _cft(None, cfg)
+    for rec in (best + bak)[:5]:
+        parsed = gparser.parse(rec.get("raw", ""))
+        if not parsed:
+            continue
+        log.info("Verifying %s:%s through the carrier before hop-connect...",
+                 rec.get("server"), rec.get("server_port"))
+        res = asyncio.run(runner_mod.test_config(
+            parsed,
+            echo_url=cfg.get("echo_url"),
+            target_url=cfg.get("targets") or [],
+            timeout=cfg.get("timeout", 8),
+            target_timeout=cfg.get("target_timeout", 12),
+            startup=cfg.get("startup_delay", 0.8),
+            verify_ssl=cfg.get("verify_ssl", False),
+            exit_urls=cfg.get("exit_probe_urls"),
+            own_ip=own_ip,
+            verify_exit=cfg.get("verify_exit_ip", True),
+            page_urls=[u for u in (cfg.get("page_probe_urls") or []) if u],
+            load_proof=bool(cfg.get("load_proof", False)),
+            load_deadline=float(cfg.get("load_deadline_sec", 20) or 20),
+            load_min_bytes=int(cfg.get("load_min_bytes", 100000) or 100000),
+            load_probe_url=cfg.get("load_probe_url")
+            or "https://www.google.com/",
+            page_require_body=bool(cfg.get("page_require_body", False)),
+            retry_once=True,
+            carrier_cfg=carrier_cfgd,
+        ))
+        if res is None:
+            log.warning("%s:%s unparsable on verify — skipping",
+                        rec.get("server"), rec.get("server_port"))
+            continue
+        res.setdefault("line_ip", own_ip)
+        res.setdefault("line_loc", own_loc)
+        res.setdefault("via_carrier", (pin or {}).get("ident"))
+        _k = next((kk for kk, vv in tstate.items()
+                   if vv.get("raw") == rec.get("raw")),
+                  store.ident(parsed))
+        ct._update_state(tstate, [(parsed, res)], _fthr,
+                         cfg.get("backup_max_ms", 4000),
+                         cfg.get("latency_basis", "echo"),
+                         key_of=lambda _c, _kk=_k: _kk,
+                         fail_threshold=cfg.get("fail_demote_after"))
+        store.save(tsp, tstate)
+        try:
+            carrier_mod.write_tun2_outputs(data, tstate, pin or {},
+                                           max_ms, cfg)
+        except Exception:                                # noqa: BLE001
+            pass
+        rec = tstate.get(_k) or rec
+        if res.get("alive") is False:
+            log.warning("REFUSED %s:%s — dead through the carrier; trying "
+                        "the next tun2 node", rec.get("server"),
+                        rec.get("server_port"))
+            continue
+        if res.get("load_ok") is False:
+            log.warning("REFUSED %s:%s — handshake ok but load proof failed "
+                        "(%s, %sB); trying the next tun2 node",
+                        rec.get("server"), rec.get("server_port"),
+                        res.get("load_reason") or "load",
+                        res.get("load_bytes") or 0)
+            continue
+        log.info("Hop-connecting THROUGH pinned carrier %s:%s to %s:%s (%s)...",
+                 (pin or {}).get("server"), (pin or {}).get("server_port"),
+                 rec.get("server"), rec.get("server_port"),
+                 rec.get("type"))
+        return asyncio.run(connect_mod.run_connect(
+            data, mode=mode, port=port, pin_index=0, source="best",
+            recs=[rec], quic_block=bool(cfg.get("quic_block", False)),
+            carrier_cfg=carrier_cfgd))
+    log.error("hop: no tun2 node verified through the carrier this time. "
+              "Run `gozar hop check` to refresh the pool.")
+    return 3
+
+
+def cmd_hop(cfg, args) -> int:
+    """`gozar hop [discover|check|pick|find]` — the tun2 mode as a command
+    instead of the --via-carrier flag (which stays as a legacy alias)."""
+    sub = getattr(args, "hop_cmd", None)
+    if sub == "discover":
+        cfg["_via_carrier"] = True
+        cmd_discover_carrier(cfg)
+        return 0
+    if sub == "check":
+        cfg["_via_carrier"] = True
+        cmd_check_carrier(cfg, drop_dead=getattr(args, "drop_dead", False))
+        return 0
+    if sub == "pick":
+        cfg["_via_carrier"] = True
+        from . import ui_pick
+        return ui_pick.cmd_pick(
+            cfg, port=getattr(args, "port", None),
+            mode=getattr(args, "mode", None),
+            start_from=getattr(args, "pick_from", "tun2"))
+    if sub == "find":
+        return cmd_hop_find(cfg)
+    return cmd_hop_autoconnect(cfg, mode=getattr(args, "mode", None),
+                               port=getattr(args, "port", None))
 
 
 def cmd_check(cfg, drop_dead=False):
@@ -1916,6 +2145,13 @@ _EXAMPLES = {
         "gozar pick                            # interactive table, Enter = connect",
         "gozar pick --from gen                 # start on the general pool",
     ],
+    "hop": [
+        "gozar hop                             # best tun2 node via pinned carrier",
+        "gozar hop find                        # pin a good carrier as default",
+        "gozar hop discover -n 10              # hunt through the carrier",
+        "gozar hop check                       # re-check tun2 through the pin",
+        "gozar hop pick                        # choose a tun2 node yourself",
+    ],
     "list": [
         "gozar list",
         "gozar list --pin 2 --drop 5",
@@ -2238,34 +2474,37 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", metavar="<command>", required=False)
 
 
-    dv = sub.add_parser("discover", parents=[common, search],
-                        help="Broadly gather and test until best is full",
-                        description="Fetches configs from public sources, runs TCP probes, "
-                                    "and tests with sing-box until enough good nodes are found.")
-    dv.add_argument("--via-carrier", dest="via_carrier", action="store_true",
+    carrier_flags = argparse.ArgumentParser(add_help=False)
+    carrier_flags.add_argument("--via-carrier", dest="via_carrier",
+                    action="store_true",
                     help="hunt THROUGH one fast carrier node: pick it (explicit "
                          "--carrier-file first, then the stored pool, then a short "
                          "hunt), fetch sources and test candidates through it, and "
                          "publish tun2.txt/tun2bak.txt (proved only, no gen). "
-                         "Main lists/state are untouched. Depth is 1 carrier.")
-    dv.add_argument("--carrier-file", dest="carrier_file", metavar="FILE",
+                         "Main lists/state are untouched. Depth is 1 carrier. "
+                         "(Legacy spelling of `gozar hop ...`.)")
+    carrier_flags.add_argument("--carrier-file", dest="carrier_file",
+                    metavar="FILE",
                     help="carrier node file (one node link, or a gozar list file); "
                          "checked FIRST and never silently substituted")
-    dv.add_argument("--carrier-max-ms", dest="carrier_max_ms", type=int,
-                    metavar="MS",
+    carrier_flags.add_argument("--carrier-max-ms", dest="carrier_max_ms",
+                    type=int, metavar="MS",
                     help="carrier ceiling + tun2 latency ceiling in ms "
                          "(default 3000)")
-    dv.add_argument("--carrier-find", dest="carrier_find", type=int,
-                    metavar="N",
+    carrier_flags.add_argument("--carrier-find", dest="carrier_find",
+                    type=int, metavar="N",
                     help="validate up to N good carriers and keep the fastest "
                          "(default 1: first good carrier wins, work starts now)")
-    dv.add_argument("--repick-carrier", dest="repick_carrier",
+    carrier_flags.add_argument("--repick-carrier", dest="repick_carrier",
                     action="store_true",
                     help="ignore the carrier pinned by the last tun2 run and "
                          "pick fresh (old verdicts stay stamped via_carrier)")
 
-
-    sp = sub.add_parser("check", parents=[common, search],
+    dv = sub.add_parser("discover", parents=[common, search, carrier_flags],
+                        help="Broadly gather and test until best is full",
+                        description="Fetches configs from public sources, runs TCP probes, "
+                                    "and tests with sing-box until enough good nodes are found.")
+    sp = sub.add_parser("check", parents=[common, search, carrier_flags],
                         help="Re-check stored nodes and drop dead ones",
                         description="Re-checks currently stored best/bak nodes, "
                                     "drops dead ones, and re-tiers fast/slow.")
@@ -2273,18 +2512,6 @@ def build_parser():
                     help="Drop node after N consecutive failures")
     sp.add_argument("--drop-dead", dest="drop_dead", action="store_true",
                     help="immediately delete nodes failing THIS check (skip prune_failures wait)")
-    sp.add_argument("--via-carrier", dest="via_carrier", action="store_true",
-                    help="re-check the tun2 pool through its pinned carrier "
-                         "(see discover --via-carrier)")
-    sp.add_argument("--carrier-file", dest="carrier_file", metavar="FILE",
-                    help="carrier node file, checked first")
-    sp.add_argument("--carrier-max-ms", dest="carrier_max_ms", type=int,
-                    metavar="MS", help="carrier ceiling in ms (default 3000)")
-    sp.add_argument("--carrier-find", dest="carrier_find", type=int,
-                    metavar="N", help="validate up to N carriers, keep fastest")
-    sp.add_argument("--repick-carrier", dest="repick_carrier",
-                    action="store_true",
-                    help="ignore the pinned carrier and pick a fresh one")
 
     sp = sub.add_parser("loop", parents=[common, search],
                         help="Run continuously: discover + periodic check",
@@ -2376,6 +2603,46 @@ def build_parser():
                     help="which pool to show first: best (proved, the default), "
                          "gen (alive but target NOT passed), all (everything). "
                          "Inside pick: f cycles filters, G toggles the gen pool.")
+
+    hop = sub.add_parser("hop", parents=[common, carrier_flags],
+                         help="Through ONE pinned carrier node (hop mode)",
+                         description="One good node becomes the carrier; sources "
+                                     "are fetched and candidates tested THROUGH "
+                                     "it (depth is exactly 1). Bare `gozar hop` "
+                                     "connects the best tun2 node through the "
+                                     "pinned carrier.")
+    hop.add_argument("--mode", choices=["proxy", "tun"], default=None,
+                     help="connect mode for bare `gozar hop` (default: config)")
+    hop.add_argument("--port", type=int, default=None,
+                     help="local proxy port for bare `gozar hop` (default: config)")
+    hsub = hop.add_subparsers(dest="hop_cmd", metavar="<subcommand>")
+    hsub.add_parser("discover", parents=[common, search, carrier_flags],
+                    help="Hunt through the pinned carrier; publish tun2 lists",
+                    description="Same engine as `discover --via-carrier`: "
+                                "carrier pinned in meta-tun2.json, tun2/tun2bak "
+                                "published, main lists untouched.")
+    _hc = hsub.add_parser("check", parents=[common, search, carrier_flags],
+                          help="Re-check the tun2 pool through the pinned carrier")
+    _hc.add_argument("--drop-dead", dest="drop_dead", action="store_true",
+                     help="immediately delete nodes failing THIS check "
+                          "(skip prune_failures wait)")
+    _hp = hsub.add_parser("pick", parents=[common, carrier_flags],
+                          help="Pick a tun2 node and connect through the carrier",
+                          description="Opens the picker on the tun2 filter; the "
+                                      "chosen node is verified and connected "
+                                      "THROUGH the pinned carrier.")
+    _hp.add_argument("--mode", choices=["proxy", "tun"],
+                     default=argparse.SUPPRESS)
+    _hp.add_argument("--port", type=int, default=argparse.SUPPRESS)
+    _hp.add_argument("--from", dest="pick_from",
+                     choices=["best", "bak", "gen", "all", "tun2"],
+                     default="tun2",
+                     help="starting filter (default tun2 under hop)")
+    hsub.add_parser("find", parents=[common, carrier_flags],
+                    help="Find a good carrier node and pin it as the hop default",
+                    description="Validates a fresh carrier (first good wins, "
+                                "or --carrier-find N fastest-of) and pins it "
+                                "in meta-tun2.json for later `gozar hop ...` runs.")
 
     dr = sub.add_parser("drop", parents=[common],
                         help="Delete a node from state by id or index",
@@ -2712,6 +2979,8 @@ def main(argv=None):
         from . import ui_pick
         return ui_pick.cmd_pick(cfg, port=args.port, mode=args.mode,
                                 start_from=getattr(args, "pick_from", "all"))
+    elif args.cmd == "hop":
+        return cmd_hop(cfg, args)
     elif args.cmd == "drop":
         from . import ui_pick
         return ui_pick.cmd_drop(cfg, args.node_id)

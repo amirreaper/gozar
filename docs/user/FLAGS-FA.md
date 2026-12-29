@@ -14,6 +14,7 @@
 - [`gozar run`](#gozar-run)
 - [`gozar list`](#gozar-list)
 - [`gozar pick`](#gozar-pick)
+- [`gozar hop`](#gozar-hop)
 - [`gozar drop`](#gozar-drop)
 - [`gozar verify`](#gozar-verify)
 - [`gozar status`](#gozar-status)
@@ -75,7 +76,7 @@ Fetches configs from public sources, runs TCP probes, and tests with sing-box un
 | `--open-sni` | keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list) |
 | `--safe-ports` | keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083) |
 | `--domestic` | use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown |
-| `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. |
+| `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
 | `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
@@ -134,13 +135,13 @@ Re-checks currently stored best/bak nodes, drops dead ones, and re-tiers fast/sl
 | `--open-sni` | keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list) |
 | `--safe-ports` | keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083) |
 | `--domestic` | use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown |
+| `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
+| `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
+| `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 | `--prune-failures VALUE` | Drop node after N consecutive failures |
 | `--drop-dead` | immediately delete nodes failing THIS check (skip prune_failures wait) |
-| `--via-carrier` | re-check the tun2 pool through its pinned carrier (see discover --via-carrier) |
-| `--carrier-file VALUE` | carrier node file, checked first |
-| `--carrier-max-ms VALUE` | carrier ceiling in ms (default 3000) |
-| `--carrier-find VALUE` | validate up to N carriers, keep fastest |
-| `--repick-carrier` | ignore the pinned carrier and pick a fresh one |
 
 ```bash
 gozar check                           # re-test what is stored
@@ -322,6 +323,175 @@ Opens an interactive picker (curses TUI on a terminal, numbered menu otherwise);
 ```bash
 gozar pick                            # interactive table, Enter = connect
 gozar pick --from gen                 # start on the general pool
+```
+
+## `gozar hop`
+
+One good node becomes the carrier; sources are fetched and candidates tested THROUGH it (depth is exactly 1). Bare `gozar hop` connects the best tun2 node through the pinned carrier.
+
+| پرچم | کارش |
+|---|---|
+| `-c, --config VALUE` | Config file path (default: config.json) |
+| `-v, --verbose` | Verbose logging |
+| `-q, --quiet` | Warnings and results only (less log noise) |
+| `--version` | Show app name and version |
+| `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
+| `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
+| `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
+| `--mode VALUE` | connect mode for bare `gozar hop` (default: config) |
+| `--port VALUE` | local proxy port for bare `gozar hop` (default: config) |
+
+### `gozar hop discover`
+
+Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/tun2bak published, main lists untouched.
+
+| پرچم | کارش |
+|---|---|
+| `-c, --config VALUE` | Config file path (default: config.json) |
+| `-v, --verbose` | Verbose logging |
+| `-q, --quiet` | Warnings and results only (less log noise) |
+| `--version` | Show app name and version |
+| `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `-t, --target VALUE` | Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode. |
+| `--no-target` | liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' . |
+| `-n, --count VALUE` | How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'. |
+| `-nf, --fast-n VALUE` | Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n. |
+| `-nt, --connected-n VALUE` | Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes. |
+| `--bak VALUE` | Extra backup slots on top of -nf (only used when -nt is not given) |
+| `-p, --protocols VALUE` | Protocols, comma-separated: hysteria2,vless,trojan,... |
+| `--baseline-ms VALUE` | _(internal)_ |
+| `--fast-factor VALUE` | _(internal)_ |
+| `--fast-max VALUE` | Max latency for 'fast' tier (default 500) |
+| `--min-speed VALUE` | Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. |
+| `--bak-max VALUE` | Latencies above this are not stored at all |
+| `--max-per-proto VALUE` | Max initial samples per protocol (0 = unlimited) |
+| `--max-per-subnet VALUE` | Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off) |
+| `--reset` | start from an EMPTY pool (the old state.json is archived, not deleted) |
+| `--list-mode VALUE` | target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first |
+| `--strict-target` | OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first) |
+| `--concurrency VALUE` | Concurrent sing-box tests (default 14) |
+| `--probe-concurrency VALUE` | Concurrent TCP probes (default 400) |
+| `--probe VALUE` | TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test. |
+| `--no-probe` | alias for --probe off |
+| `--timeout VALUE` | Echo timeout |
+| `--target-timeout VALUE` | Per-target timeout |
+| `--startup-delay VALUE` | sing-box startup delay per test |
+| `--verify-ssl` | Enforce strict TLS verification |
+| `--no-exit-proof` | disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node) |
+| `--strict-exit` | reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines) |
+| `--no-verify-ssl` | Disable TLS verification |
+| `--pace VALUE` | spread test/probe starts (random jitter 0..MS) — anti rate-limit for lines that die after ~200 nodes |
+| `--breaker` | accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py) |
+| `--latency-basis VALUE` | latency ranking basis: echo (default) or target (download time of the target site — closest to real UX) |
+| `--cdn` | test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive 'national internet' phases |
+| `-i, --import VALUE` | local file with raw node links (mixed lines or base64 sub content); parsed+deduped links are tested FIRST, before known nodes and tiers (repeatable) |
+| `--open-sni` | keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list) |
+| `--safe-ports` | keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083) |
+| `--domestic` | use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown |
+| `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
+| `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
+| `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
+
+### `gozar hop check`
+
+| پرچم | کارش |
+|---|---|
+| `-c, --config VALUE` | Config file path (default: config.json) |
+| `-v, --verbose` | Verbose logging |
+| `-q, --quiet` | Warnings and results only (less log noise) |
+| `--version` | Show app name and version |
+| `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `-t, --target VALUE` | Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode. |
+| `--no-target` | liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' . |
+| `-n, --count VALUE` | How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'. |
+| `-nf, --fast-n VALUE` | Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n. |
+| `-nt, --connected-n VALUE` | Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes. |
+| `--bak VALUE` | Extra backup slots on top of -nf (only used when -nt is not given) |
+| `-p, --protocols VALUE` | Protocols, comma-separated: hysteria2,vless,trojan,... |
+| `--baseline-ms VALUE` | _(internal)_ |
+| `--fast-factor VALUE` | _(internal)_ |
+| `--fast-max VALUE` | Max latency for 'fast' tier (default 500) |
+| `--min-speed VALUE` | Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. |
+| `--bak-max VALUE` | Latencies above this are not stored at all |
+| `--max-per-proto VALUE` | Max initial samples per protocol (0 = unlimited) |
+| `--max-per-subnet VALUE` | Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off) |
+| `--reset` | start from an EMPTY pool (the old state.json is archived, not deleted) |
+| `--list-mode VALUE` | target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first |
+| `--strict-target` | OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first) |
+| `--concurrency VALUE` | Concurrent sing-box tests (default 14) |
+| `--probe-concurrency VALUE` | Concurrent TCP probes (default 400) |
+| `--probe VALUE` | TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test. |
+| `--no-probe` | alias for --probe off |
+| `--timeout VALUE` | Echo timeout |
+| `--target-timeout VALUE` | Per-target timeout |
+| `--startup-delay VALUE` | sing-box startup delay per test |
+| `--verify-ssl` | Enforce strict TLS verification |
+| `--no-exit-proof` | disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node) |
+| `--strict-exit` | reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines) |
+| `--no-verify-ssl` | Disable TLS verification |
+| `--pace VALUE` | spread test/probe starts (random jitter 0..MS) — anti rate-limit for lines that die after ~200 nodes |
+| `--breaker` | accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py) |
+| `--latency-basis VALUE` | latency ranking basis: echo (default) or target (download time of the target site — closest to real UX) |
+| `--cdn` | test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive 'national internet' phases |
+| `-i, --import VALUE` | local file with raw node links (mixed lines or base64 sub content); parsed+deduped links are tested FIRST, before known nodes and tiers (repeatable) |
+| `--open-sni` | keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list) |
+| `--safe-ports` | keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083) |
+| `--domestic` | use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown |
+| `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
+| `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
+| `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
+| `--drop-dead` | immediately delete nodes failing THIS check (skip prune_failures wait) |
+
+### `gozar hop pick`
+
+Opens the picker on the tun2 filter; the chosen node is verified and connected THROUGH the pinned carrier.
+
+| پرچم | کارش |
+|---|---|
+| `-c, --config VALUE` | Config file path (default: config.json) |
+| `-v, --verbose` | Verbose logging |
+| `-q, --quiet` | Warnings and results only (less log noise) |
+| `--version` | Show app name and version |
+| `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
+| `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
+| `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
+| `--mode VALUE` | _(internal)_ |
+| `--port VALUE` | _(internal)_ |
+| `--from VALUE` | starting filter (default tun2 under hop) |
+
+### `gozar hop find`
+
+Validates a fresh carrier (first good wins, or --carrier-find N fastest-of) and pins it in meta-tun2.json for later `gozar hop ...` runs.
+
+| پرچم | کارش |
+|---|---|
+| `-c, --config VALUE` | Config file path (default: config.json) |
+| `-v, --verbose` | Verbose logging |
+| `-q, --quiet` | Warnings and results only (less log noise) |
+| `--version` | Show app name and version |
+| `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
+| `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
+| `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
+
+```bash
+gozar hop                             # best tun2 node via pinned carrier
+gozar hop find                        # pin a good carrier as default
+gozar hop discover -n 10              # hunt through the carrier
+gozar hop check                       # re-check tun2 through the pin
+gozar hop pick                        # choose a tun2 node yourself
 ```
 
 ## `gozar drop`

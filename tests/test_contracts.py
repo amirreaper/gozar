@@ -1228,7 +1228,7 @@ def t_selector_and_diagnostics():
     chk = src[src.index('sub.add_parser("check"'):]
     chk = chk[: chk.index('sub.add_parser("loop"')]
     check("check reuses the search parent (== --probe/--no-probe available)",
-          "parents=[common, search]" in chk and "no_probe" not in chk)
+          "parents=[common, search, carrier_flags]" in chk and "no_probe" not in chk)
     check("no duplicate --probe definition (argparse would refuse to start)",
           src.count('"--probe", dest="probe_mode"') == 1)
     check("calibrate accepts a profile", '"--profile"' in src and "conservative" in src)
@@ -1991,6 +1991,7 @@ def main() -> int:
     t_fast_line_overlap_275()
     t_carrier_276()
     t_carrier_stability_277()
+    t_hop_278()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3227,6 +3228,46 @@ def t_carrier_stability_277() -> None:
           "def build_singbox_config(recs, mixed_port=2080, tun=False, quic_block=False," in
           (ROOT / "gozar" / "output.py").read_text()
           and "carrier_cfg" in (ROOT / "gozar" / "connect.py").read_text())
+
+
+def t_hop_278() -> None:
+    """2.7.8: the tun2 mode is a COMMAND family (`gozar hop ...`), not just
+    the --via-carrier flag. Bare hop autoconnects the best tun2 node through
+    the pinned carrier; hop find pins a fresh default. Legacy flags stay."""
+    from gozar.cli import build_parser
+    import argparse as _ap
+    p = build_parser()
+    sub = next(a for a in p._actions if isinstance(a, _ap._SubParsersAction))
+    check("hop is a top-level command", "hop" in sub.choices)
+    hop = sub.choices.get("hop")
+    nested = (next((a for a in hop._actions
+                    if isinstance(a, _ap._SubParsersAction)), None)
+              if hop is not None else None)
+    subs = list(nested.choices) if nested is not None else []
+    check("hop has discover/check/pick/find subcommands",
+          all(n in subs for n in ("discover", "check", "pick", "find")),
+          str(subs))
+    a = p.parse_args(["hop", "pick"])
+    check("hop pick starts on the tun2 filter",
+          getattr(a, "pick_from", None) == "tun2")
+    a = p.parse_args(["hop"])
+    check("bare hop parses with no subcommand",
+          getattr(a, "hop_cmd", None) is None)
+    disc_flags = {o for act in sub.choices["discover"]._actions
+                  for o in act.option_strings}
+    check("legacy --via-carrier still parses on discover",
+          "--via-carrier" in disc_flags and "--carrier-find" in disc_flags)
+    clisrc = (ROOT / "gozar" / "cli.py").read_text()
+    check("hop dispatch routes find/autoconnect/discover/check/pick",
+          "def cmd_hop_autoconnect" in clisrc
+          and "def cmd_hop_find" in clisrc
+          and 'args.cmd == "hop"' in clisrc
+          and "cmd_discover_carrier(cfg)" in clisrc)
+    check("pick can open directly on the tun2 filter",
+          '"tun2": "tun2"' in (ROOT / "gozar" / "ui_pick.py").read_text())
+    fish = (ROOT / "gozar" / "completions" / "gozar.fish").read_text()
+    check("fish completes hop and its subcommands",
+          "-a hop " in fish and "discover check pick find" in fish)
 
 def t_docs_document_the_flags():
     """Flags that exist in the parser must exist in the docs, or nobody finds them.

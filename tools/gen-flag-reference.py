@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "user" / "FLAGS-FA.md"
 VERSION = (ROOT / "gozar" / "__init__.py").read_text().split('"')[1]
 
-ORDER = ["discover", "check", "loop", "connect", "run", "list", "pick", "drop",
+ORDER = ["discover", "check", "loop", "connect", "run", "list", "pick", "hop", "drop",
          "verify", "status", "config", "calibrate", "sources", "diag",
          "selfcheck", "doctor", "engine", "completion"]
 
@@ -70,6 +70,19 @@ def build() -> str:
         rows = _rows(sp)
         if rows:
             out += ["| پرچم | کارش |", "|---|---|"] + rows + [""]
+        nested = next((a for a in sp._actions
+                       if isinstance(a, argparse._SubParsersAction)), None)
+        if nested:
+            for sname, ssp in nested.choices.items():
+                out.append(f"### `gozar {name} {sname}`")
+                out.append("")
+                sdesc = (ssp.description or "").strip().splitlines()
+                if sdesc:
+                    out.append(sdesc[0])
+                    out.append("")
+                srows = _rows(ssp)
+                if srows:
+                    out += ["| پرچم | کارش |", "|---|---|"] + srows + [""]
         if _EXAMPLES.get(name):
             out.append("```bash")
             out += list(_EXAMPLES[name])

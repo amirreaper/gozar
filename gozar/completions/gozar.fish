@@ -2,7 +2,7 @@
 # Do not edit by hand: python3 tools/gen-completions.py rewrites it,
 # and tests/test_contracts.py fails when it is out of date.
 
-set -l gozar_cmds discover check loop connect swap run pick drop list status verify calibrate sources config selfcheck diag doctor completion engine
+set -l gozar_cmds discover check loop connect swap run pick hop drop list status verify calibrate sources config selfcheck diag doctor completion engine
 complete -c gozar -f
 
 # subcommands
@@ -13,6 +13,7 @@ complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a connect -d
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a swap -d "Keep N nodes live behind one port; swap with Ctrl+N"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a run -d "Find N good nodes, verify, then connect"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a pick -d "Interactively pick a node and connect"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a hop -d "Through ONE pinned carrier node (hop mode)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a drop -d "Delete a node from state by id or index"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a list -d "Show best and backup nodes"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a status -d "Overall stats and active config"
@@ -68,7 +69,7 @@ complete -c gozar -n "__fish_seen_subcommand_from discover" -s i -l import -r -d
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l open-sni -d "keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l safe-ports -d "keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l domestic -d "use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown"
-complete -c gozar -n "__fish_seen_subcommand_from discover" -l via-carrier -d "hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier."
+complete -c gozar -n "__fish_seen_subcommand_from discover" -l via-carrier -d "hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-file -r -d "carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-max-ms -r -d "carrier ceiling + tun2 latency ceiling in ms (default 3000)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-find -r -d "validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)"
@@ -116,13 +117,13 @@ complete -c gozar -n "__fish_seen_subcommand_from check" -s i -l import -r -d "l
 complete -c gozar -n "__fish_seen_subcommand_from check" -l open-sni -d "keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list)"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l safe-ports -d "keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l domestic -d "use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l via-carrier -d "hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.)"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-file -r -d "carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-max-ms -r -d "carrier ceiling + tun2 latency ceiling in ms (default 3000)"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-find -r -d "validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l repick-carrier -d "ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l prune-failures -r -d "Drop node after N consecutive failures"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l drop-dead -d "immediately delete nodes failing THIS check (skip prune_failures wait)"
-complete -c gozar -n "__fish_seen_subcommand_from check" -l via-carrier -d "re-check the tun2 pool through its pinned carrier (see discover via-carrier)"
-complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-file -r -d "carrier node file, checked first"
-complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-max-ms -r -d "carrier ceiling in ms (default 3000)"
-complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-find -r -d "validate up to N carriers, keep fastest"
-complete -c gozar -n "__fish_seen_subcommand_from check" -l repick-carrier -d "ignore the pinned carrier and pick a fresh one"
 
 # loop
 complete -c gozar -n "__fish_seen_subcommand_from loop" -s c -l config -r -F -d "Config file path (default: config.json)"
@@ -290,6 +291,21 @@ complete -c gozar -n "__fish_seen_subcommand_from pick" -s o -l data-dir -r -F -
 complete -c gozar -n "__fish_seen_subcommand_from pick" -l mode -r -a "proxy tun"
 complete -c gozar -n "__fish_seen_subcommand_from pick" -l port -r
 complete -c gozar -n "__fish_seen_subcommand_from pick" -l from -r -a "best bak gen all" -d "which pool to show first: best (proved, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool."
+
+# hop
+complete -c gozar -n "__fish_seen_subcommand_from hop" -a "discover check pick find" -d ""
+complete -c gozar -n "__fish_seen_subcommand_from hop" -s c -l config -r -F -d "Config file path (default: config.json)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -s v -l verbose -d "Verbose logging"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -s q -l quiet -d "Warnings and results only (less log noise)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -l version -d "Show app name and version"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -l via-carrier -d "hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -l carrier-file -r -d "carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -l carrier-max-ms -r -d "carrier ceiling + tun2 latency ceiling in ms (default 3000)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -l carrier-find -r -d "validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -l repick-carrier -d "ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -l mode -r -a "proxy tun" -d "connect mode for bare `gozar hop` (default: config)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -l port -r -d "local proxy port for bare `gozar hop` (default: config)"
 
 # drop
 complete -c gozar -n "__fish_seen_subcommand_from drop" -s c -l config -r -F -d "Config file path (default: config.json)"

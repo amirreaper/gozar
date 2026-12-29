@@ -5,7 +5,7 @@ _gozar() {
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local cmds="discover check loop connect swap run pick drop list status verify calibrate sources config selfcheck diag doctor completion engine"
+    local cmds="discover check loop connect swap run pick hop drop list status verify calibrate sources config selfcheck diag doctor completion engine"
 
     if [ "$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )
@@ -27,6 +27,8 @@ _gozar() {
             COMPREPLY=( $(compgen -W "--bak --bak-max --baseline-ms --breaker --cdn --concurrency --config --connected-n --count --data-dir --domestic --fast-factor --fast-max --fast-n --force --help --import --latency-basis --list-mode --max-per-proto --max-per-subnet --min-speed --mode --no-exit-proof --no-probe --no-target --no-verify-ssl --open-sni --pace --port --probe --probe-concurrency --protocols --quiet --reset --safe-ports --startup-delay --strict-exit --strict-target --target --target-timeout --timeout --verbose --verify-ssl --version -c -h -i -n -nf -nt -o -p -q -t -v" -- "$cur") ) ;;
         pick)
             COMPREPLY=( $(compgen -W "--config --data-dir --from --help --mode --port --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
+        hop)
+            COMPREPLY=( $(compgen -W "--carrier-file --carrier-find --carrier-max-ms --config --data-dir --help --mode --port --quiet --repick-carrier --verbose --version --via-carrier -c -h -o -q -v" -- "$cur") ) ;;
         drop)
             COMPREPLY=( $(compgen -W "--config --data-dir --help --quiet --verbose --version -c -h -o -q -v" -- "$cur") ) ;;
         list)

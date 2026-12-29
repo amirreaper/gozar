@@ -613,7 +613,8 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
 
     # starting filter: default = target-ok pool (None); --from gen opens the
     # gen pool; --from best/bak narrow to that tier; --from all shows everything
-    start_filter = {"gen": "general", "all": "all"}.get(start_from)
+    start_filter = {"gen": "general", "all": "all",
+                    "tun2": "tun2"}.get(start_from)
 
     if sys.stdin.isatty() and sys.stdout.isatty():
         try:
@@ -637,7 +638,7 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
         if _carrier_cfgd is None:
             log.error("tun2 node selected but the pinned carrier is unknown "
                       "(meta-tun2.json has no carrier raw). Re-run "
-                      "`gozar discover --via-carrier` to re-pin one.")
+                      "`gozar hop find` to pin one (or `gozar hop discover`).")
             return 2
 
     def _persist_sel():
