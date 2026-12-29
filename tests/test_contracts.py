@@ -1989,6 +1989,7 @@ def main() -> int:
     t_strict_proof_273()
     t_opening_block_274()
     t_fast_line_overlap_275()
+    t_carrier_276()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3085,6 +3086,79 @@ def t_fast_line_overlap_275() -> None:
           and "if load_task is not None:" in rsrc)
     check("sequential finalist proof remains the fallback",
           'and result.get("target_ok") is not False' in rsrc)
+
+
+
+
+def t_carrier_276() -> None:
+    """2.7.6 via-carrier: one carrier, tun2 lists, main lists untouched.
+    Locked: selection order (file > pool > hunt), tun2 = proved <= ceiling
+    with NO gen, fetch/test through the carrier, watchdog aborts a dead
+    carrier instead of mass-producing false verdicts, depth stays 1."""
+    from gozar import carrier as C
+    from gozar.config import DEFAULTS as _D
+
+    check("carrier ceiling default is 3000ms", _D.get("carrier_max_ms") == 3000)
+
+    def _rec(lat, load=True, tok=True, alive=True, raw="ss://x"):
+        return {"raw": raw, "alive_now": alive, "target_ok_now": tok,
+                "load_ok_now": load, "page_ok": True,
+                "avg_latency": lat, "latency": lat}
+    st = {
+        "a": _rec(200), "b": _rec(150), "c": _rec(2500),
+        "d": _rec(5000),                       # over the tun2 ceiling
+        "e": _rec(100, load=False),            # thin: never tun2 material
+        "f": _rec(120, tok=False),             # missed target
+        "g": _rec(90, alive=False),            # dead
+    }
+    best, bak = C.tun2_lists(st, 3000, 2, 2)
+    check("tun2: proved <=ceiling only, fastest first, split best/bak",
+          [r["avg_latency"] for r in best] == [150, 200]
+          and [r["avg_latency"] for r in bak] == [2500], str((best, bak)))
+    check("tun2 has no gen/thin/dead/slow material by construction",
+          all(r.get("load_ok_now") and r.get("target_ok_now") for r in best + bak))
+
+    # pool candidates: safety type beats raw speed (SS before a faster vmess)
+    pool = {
+        "v": {"raw": "vless://00000000-0000-0000-0000-000000000001@vmess.example:443",
+              "alive_now": True, "target_ok_now": True, "load_ok_now": True,
+              "page_ok": True, "avg_latency": 80, "target_ok": 3},
+        "s": {"raw": "ss://YWVzLTI1Ni1nY206cGFzcw==@ss.example:443#s",
+              "alive_now": True, "target_ok_now": True, "load_ok_now": True,
+              "page_ok": True, "avg_latency": 400, "target_ok": 3},
+    }
+    cands = C.pool_candidates(pool)
+    check("carrier pool: shadowsocks outranks a faster vmess",
+          [c.get("type") for c, _r in cands] == ["shadowsocks", "vless"],
+          str([c.get("type") for c, _r in cands]))
+
+    csrc = (ROOT / "gozar" / "carrier.py").read_text()
+    dsrc = (ROOT / "gozar" / "discover.py").read_text()
+    rsrc = (ROOT / "gozar" / "runner.py").read_text()
+    clisrc = (ROOT / "gozar" / "cli.py").read_text()
+    check("selection order is file > pool > hunt, depth exactly 1",
+          'source="file"' not in csrc and 'await _try(cands, "file")' in csrc
+          and '"pool")' in csrc and '"hunt")' in csrc
+          and 'sub.pop("_carrier_cfg"' in csrc)
+    check("explicit carrier file is never silently substituted",
+          "never silently substituted" in csrc or "nothing was substituted" in csrc
+          or "nothing was substituted" in clisrc)
+    check("tests detour through the carrier in batch and single paths",
+          rsrc.count('_ob["detour"] = "carrier"') == 1
+          and rsrc.count('out["detour"] = "carrier"') == 1
+          and 'carrier_cfg=cfg_set.get("_carrier_cfg")' in dsrc)
+    check("sources fetch through the carrier socks in carrier mode",
+          "_fetch_proxy[0]" in dsrc and "proxy=proxy" in dsrc
+          and "server.proxy_url" in clisrc)
+    check("watchdog: dead carrier aborts the cascade, verdicts not judged after",
+          "died mid-run — stopping" in dsrc and '_csrv.health()' in dsrc)
+    check("direct probe is skipped in carrier mode (carrier is the judge)",
+          "skipping the direct probe" in dsrc)
+    check("deadlines widen for the carrier hop",
+          "_carrier_bump_sec" in dsrc and "deadline_bump_sec" in csrc)
+    check("tun2 publishes without touching main lists (own state + meta-tun2)",
+          "state-tun2.json" in clisrc and "meta-tun2.json" in clisrc
+          and "tun2.txt" in clisrc and "tun2bak.txt" in clisrc)
 
 
 def t_docs_document_the_flags():

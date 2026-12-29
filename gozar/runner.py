@@ -143,23 +143,32 @@ def build_outbound(cfg: dict, tag: str = "proxy", up_mbps=None, down_mbps=None) 
     return out
 
 
-def build_config(cfg: dict, local_port: int, up_mbps=None, down_mbps=None) -> dict:
-    """Full sing-box config for testing a single entry."""
+def build_config(cfg: dict, local_port: int, up_mbps=None, down_mbps=None,
+                 carrier_cfg: dict | None = None) -> dict:
+    """Full sing-box config for testing a single entry (`carrier_cfg` detours
+    the node's outbound through the carrier, as in build_batch_config)."""
     inbound = {"type": "mixed", "tag": "in",
                "listen": "127.0.0.1", "listen_port": local_port}
+    _carrier_out = ([build_outbound(carrier_cfg, "carrier")]
+                    if carrier_cfg is not None else [])
     if uses_endpoint(cfg):
+        _ep = build_endpoint(cfg, "target")
+        if carrier_cfg is not None:
+            _ep["detour"] = "carrier"
         return {
             "log": {"disabled": True, "timestamp": False},
             "inbounds": [inbound],
-            "endpoints": [build_endpoint(cfg, "target")],
-            "outbounds": [{"type": "direct", "tag": "direct"}],
+            "endpoints": [_ep],
+            "outbounds": _carrier_out + [{"type": "direct", "tag": "direct"}],
             "route": {"final": "target"},
         }
     out = build_outbound(cfg, "target", up_mbps=up_mbps, down_mbps=down_mbps)
+    if carrier_cfg is not None:
+        out["detour"] = "carrier"
     return {
         "log": {"disabled": True, "timestamp": False},
         "inbounds": [inbound],
-        "outbounds": [out, {"type": "direct", "tag": "direct"}],
+        "outbounds": [out] + _carrier_out + [{"type": "direct", "tag": "direct"}],
         "route": {"final": "target"},
     }
 
@@ -912,8 +921,14 @@ async def _probe_socks_port(port: int, echo_url: str, targets: list[str],
     return result
 
 
-def build_batch_config(cfgs: list[dict], ports: list[int], up_mbps=None, down_mbps=None) -> dict:
-    """Build a single multi-inbound sing-box config to test N nodes in one process."""
+def build_batch_config(cfgs: list[dict], ports: list[int], up_mbps=None, down_mbps=None,
+                       carrier_cfg: dict | None = None) -> dict:
+    """Build a single multi-inbound sing-box config to test N nodes in one process.
+
+    `carrier_cfg` (2.7.6 via-carrier mode): every node's outbound detours
+    through the carrier — the node server is reached FROM the carrier, so
+    servers this line cannot dial directly become testable. The verdict is
+    then earned on the carrier+node path, never stored as a direct truth."""
     inbounds = []
     outbounds = []
     endpoints = []
@@ -928,10 +943,18 @@ def build_batch_config(cfgs: list[dict], ports: list[int], up_mbps=None, down_mb
         # wireguard is an endpoint, everything else an outbound; both can be
         # routed to by tag, so a batch may mix them freely
         if uses_endpoint(cfg):
-            endpoints.append(build_endpoint(cfg, out_tag))
+            _ep = build_endpoint(cfg, out_tag)
+            if carrier_cfg is not None:
+                _ep["detour"] = "carrier"
+            endpoints.append(_ep)
         else:
-            outbounds.append(build_outbound(cfg, out_tag, up_mbps=up_mbps, down_mbps=down_mbps))
+            _ob = build_outbound(cfg, out_tag, up_mbps=up_mbps, down_mbps=down_mbps)
+            if carrier_cfg is not None:
+                _ob["detour"] = "carrier"
+            outbounds.append(_ob)
         rules.append({"inbound": [in_tag], "outbound": out_tag})
+    if carrier_cfg is not None:
+        outbounds.append(build_outbound(carrier_cfg, "carrier"))
     outbounds.append({"type": "direct", "tag": "direct"})
     conf = {
         "log": {"disabled": True, "timestamp": False},
@@ -969,6 +992,7 @@ async def test_configs_batch(
     line_params=None,
     hy2_up_mbps=None,
     hy2_down_mbps=None,
+    carrier_cfg: dict | None = None,
 ) -> list[tuple[dict, dict]]:
     """Test a batch of configs concurrently inside ONE sing-box process.
     Calls `await on_one_done(cfg, res)` as each individual config completes so
@@ -994,7 +1018,8 @@ async def test_configs_batch(
             used_ports.add(p)
             ports.append(p)
         sb_cfg = build_batch_config(cfgs, ports, up_mbps=hy2_up_mbps,
-                                    down_mbps=hy2_down_mbps)
+                                    down_mbps=hy2_down_mbps,
+                                    carrier_cfg=carrier_cfg)
         cfg_file = workdir / f"batch-{ports[0]}-{len(cfgs)}.json"
         cfg_file.write_text(json.dumps(sb_cfg), encoding="utf-8")
         proc = await asyncio.create_subprocess_exec(
@@ -1105,7 +1130,8 @@ async def test_config(cfg: dict, echo_url: str, target_url,
                       load_probe_url: str = "https://www.google.com/",
                       page_require_body: bool = False,
                       line_params=None,
-                      hy2_up_mbps=None, hy2_down_mbps=None) -> dict:
+                      hy2_up_mbps=None, hy2_down_mbps=None,
+                      carrier_cfg: dict | None = None) -> dict:
     """Run and test one config via sing-box."""
     targets = _normalize_targets(target_url)
     result = {"alive": False, "exit_ip": None, "latency": None,
@@ -1125,7 +1151,8 @@ async def test_config(cfg: dict, echo_url: str, target_url,
     for attempt in range(2):
         port = free_port()
         sb_cfg = build_config(eff_cfg, port, up_mbps=hy2_up_mbps,
-                              down_mbps=hy2_down_mbps)
+                              down_mbps=hy2_down_mbps,
+                              carrier_cfg=carrier_cfg)
         cfg_file = workdir / f"cfg-{port}.json"
         cfg_file.write_text(json.dumps(sb_cfg), encoding="utf-8")
 

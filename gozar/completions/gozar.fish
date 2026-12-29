@@ -68,6 +68,9 @@ complete -c gozar -n "__fish_seen_subcommand_from discover" -s i -l import -r -d
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l open-sni -d "keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l safe-ports -d "keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l domestic -d "use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown"
+complete -c gozar -n "__fish_seen_subcommand_from discover" -l via-carrier -d "hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier."
+complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-file -r -d "carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted"
+complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-max-ms -r -d "carrier ceiling + tun2 latency ceiling in ms (default 3000)"
 
 # check
 complete -c gozar -n "__fish_seen_subcommand_from check" -s c -l config -r -F -d "Config file path (default: config.json)"

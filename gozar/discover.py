@@ -31,6 +31,7 @@ log = logging.getLogger("core.test")
 
 # data_dir for the breaker journal — set by cmd_discover/cmd_check
 data_dir_hint = [None]
+_fetch_proxy = [None]  # carrier-mode: sources are fetched through the carrier
 
 
 # A CancelledError raised when the user hits Ctrl+C. We use this flag so
@@ -52,7 +53,7 @@ def _pool(name: str, **adds) -> None:
 INTERRUPTED = False
 
 
-async def _fetch_text(session, url):
+async def _fetch_text(session, url, proxy=None):
     """Fetch one URL, trying GitHub mirrors if the primary fails.
 
     An unreachable source is NOT an error — it is a normal condition in a
@@ -63,7 +64,7 @@ async def _fetch_text(session, url):
     last_err = None
     for idx, candidate in enumerate(mirrors_for(url)):
         try:
-            async with session.get(candidate) as r:
+            async with session.get(candidate, proxy=proxy) as r:
                 if r.status == 200:
                     return await r.text(errors="ignore")
                 last_err = f"HTTP {r.status}"
@@ -465,7 +466,7 @@ async def _fetch_sources(session, urls, protocols, on_source=None):
 
     async def _bounded_fetch(u):
         async with sem:
-            return await _fetch_text(session, u)
+            return await _fetch_text(session, u, proxy=_fetch_proxy[0])
 
     texts = await asyncio.gather(*(_bounded_fetch(u) for u in ordered_urls))
     url_stats = {}
@@ -951,6 +952,7 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                             line_params=cfg_set.get("_line_params"),
                             hy2_up_mbps=cfg_set.get("hy2_up_mbps"),
                             hy2_down_mbps=cfg_set.get("hy2_down_mbps"),
+                            carrier_cfg=cfg_set.get("_carrier_cfg"),
                         )
                     except asyncio.CancelledError:
                         raise
@@ -987,6 +989,7 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                             line_params=cfg_set.get("_line_params"),
                             hy2_up_mbps=cfg_set.get("hy2_up_mbps"),
                             hy2_down_mbps=cfg_set.get("hy2_down_mbps"),
+                            carrier_cfg=cfg_set.get("_carrier_cfg"),
                         )
                     except asyncio.CancelledError:
                         raise
@@ -1262,6 +1265,20 @@ async def discover(cfg, state, state_path: Path):
     _profile = await measure_line_profile(cfg, _baseline_info)
     _derived = apply_line_params(cfg, _profile, DEFAULTS)
     _kb = _profile.get("kbps")
+    if cfg.get("_via_carrier"):
+        # The direct-line profile knows nothing about the extra carrier hop:
+        # widen every deadline by the carrier's measured path cost so honest
+        # nodes are not executed for the carrier's latency (2.7.6).
+        _bump = float(cfg.get("_carrier_bump_sec") or 0)
+        if _bump:
+            for _k in ("target_deadline_heavy", "target_deadline_light",
+                       "page_deadline", "proof_deadline"):
+                if _derived.get(_k):
+                    _derived[_k] = round(float(_derived[_k]) + _bump, 1)
+            cfg["load_deadline_sec"] = _derived.get(
+                "proof_deadline", cfg.get("load_deadline_sec"))
+            log.info("via-carrier: deadlines widened by +%.1fs for the "
+                     "carrier hop", _bump)
 
 
     # One startup block instead of five log lines spread over the first seconds:
@@ -1301,8 +1318,17 @@ async def discover(cfg, state, state_path: Path):
         expectations=(f"goal {_goal_fast} fast"
                       + (f" + {cfg['conn_n']} connected"
                          if cfg.get("conn_n") else "")
-                      + f" · targets {_tgts}"),
-        sources_text=f"{_n_src} planned · {len(_tiers_map)} tiers")
+                      + f" · targets {_tgts}"
+                      + (" · lists tun2 (proved only, no gen)"
+                         if cfg.get("_via_carrier") else "")),
+        sources_text=f"{_n_src} planned · {len(_tiers_map)} tiers",
+        carrier_text=(f"{(cfg.get('_carrier_meta') or {}).get('type')} "
+                      f"{(cfg.get('_carrier_meta') or {}).get('server')}:"
+                      f"{(cfg.get('_carrier_meta') or {}).get('server_port')}"
+                      f" · {(cfg.get('_carrier_meta') or {}).get('latency_ms')}ms"
+                      f" · 1 hop · watchdog on"
+                      if cfg.get("_via_carrier") and cfg.get("_carrier_meta")
+                      else None))
     cfg["_n_src_planned"] = _n_src
     cfg["_plan"] = dict(_rows)
     cfg["_view"].plan = cfg["_plan"]
@@ -1567,6 +1593,32 @@ async def discover(cfg, state, state_path: Path):
                     continue
                 if stop_event.is_set() or _goals_met():
                     break
+                _csrv = cfg.get("_carrier_server")
+                if cfg.get("_via_carrier") and _csrv is not None:
+                    # watchdog: a dead carrier must stop the cascade NOW, not
+                    # mass-produce false-dead verdicts through a corpse (2.7.6)
+                    if not await _csrv.health():
+                        await asyncio.sleep(2)
+                        if not await _csrv.health():
+                            _cm = cfg.get("_carrier_meta") or {}
+                            log.error("carrier %s %s:%s died mid-run — stopping "
+                                      "the cascade. Verdicts earned through it "
+                                      "stay in the tun2 state; everything after "
+                                      "its death was NOT judged. Re-run "
+                                      "--via-carrier to continue.",
+                                      _cm.get("type"), _cm.get("server"),
+                                      _cm.get("server_port"))
+                            break
+                _restrict = (cfg.get("_carrier_meta") or {}).get("restrict_types")
+                if _restrict:
+                    _before = len(new_cfgs)
+                    new_cfgs = [c for c in new_cfgs if c.get("type") in _restrict]
+                    if len(new_cfgs) != _before:
+                        log.info("carrier cannot carry nested TLS — testing only "
+                                 "%s this run (%d candidate(s) skipped)",
+                                 "/".join(_restrict), _before - len(new_cfgs))
+                    if not new_cfgs:
+                        continue
                 sampled_n[0] += len(new_cfgs)
                 deduped_cfgs = _dedup_endpoints(
                     new_cfgs, cfg.get("max_per_endpoint", 3),
@@ -1580,9 +1632,17 @@ async def discover(cfg, state, state_path: Path):
                              "blackholed on this line recently",
                              tier_name, _qdrop)
                 _pool(tier_name, links=len(new_cfgs), tested=len(deduped_cfgs))
-                log.info("Tier '%s': probing %d candidates (%d raw, fast total=%d/%d)...",
-                         tier_name, len(deduped_cfgs), len(new_cfgs), fast_total, best_n)
-                cfgs = await probe(deduped_cfgs, cfg.get("probe_concurrency", 400),
+                if cfg.get("_via_carrier"):
+                    # the direct TCP probe would drop exactly the servers this
+                    # mode exists to reach — through the carrier is the judge
+                    log.info("Tier '%s': via-carrier — skipping the direct probe "
+                             "(%d candidates judged through the carrier)",
+                             tier_name, len(deduped_cfgs))
+                    cfgs = deduped_cfgs
+                else:
+                    log.info("Tier '%s': probing %d candidates (%d raw, fast total=%d/%d)...",
+                             tier_name, len(deduped_cfgs), len(new_cfgs), fast_total, best_n)
+                    cfgs = await probe(deduped_cfgs, cfg.get("probe_concurrency", 400),
                                    cfg.get("probe_timeout", 3.5),
                                    pace_ms=cfg.get("probe_pace_ms", 0),
                                    breaker_window=cfg.get("probe_breaker_window", 0),

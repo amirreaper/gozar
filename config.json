@@ -77,5 +77,6 @@
   "test_pace_ms": 50,
   "test_breaker_streak": 25,
   "latency_basis": "target",
-  "strict_exit_proof": false
+  "strict_exit_proof": false,
+  "carrier_max_ms": 3000
 }

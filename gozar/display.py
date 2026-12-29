@@ -252,7 +252,7 @@ def opening_rows(*, ping_s="", jitter_ms=None, kbps=None, dl_source=None,
                fast_thr=None, keep_ms=None, heavy_deadline=None,
                light_deadline=None, proof_deadline=None, concurrency=None,
                batch=None, cap_heavy_kb=None, cap_light_kb=None,
-               expectations="", sources_text=None):
+               expectations="", sources_text=None, carrier_text=None):
     """The opening block as short (label, value) rows — one fact per line.
 
     The old opening was two ~200-character log lines ("line profile: ping …
@@ -275,6 +275,8 @@ def opening_rows(*, ping_s="", jitter_ms=None, kbps=None, dl_source=None,
     rows = []
     if line_parts:
         rows.append(("line", " · ".join(line_parts)))
+    if carrier_text:
+        rows.append(("carrier", carrier_text))
     thr = []
     if fast_thr:
         thr.append(f"fast ≤ {fast_thr:.0f}ms")
@@ -606,7 +608,7 @@ class RunView:
         if not plan:
             return []
         out = []
-        for label in ("line", "thresholds", "timeouts", "testing",
+        for label in ("line", "carrier", "thresholds", "timeouts", "testing",
                       "expectations", "sources", "goals", "targets",
                       "engine"):
             if plan.get(label):
@@ -842,13 +844,18 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
                           f"{_srcs.get('done', 0)}/{_srcs['planned']} fetched"
                           f" · {_srcs.get('dead', 0)} unreachable"))
     if lists:
-        _lp = " · ".join(f"{k} {lists[k]}"
-                         for k in ("best", "bak", "gen", "ok") if k in lists)
+        if "tun2" in lists:
+            _lp = (f"tun2 {lists.get('tun2', 0)}"
+                   f" · tun2bak {lists.get('tun2bak', 0)}")
+        else:
+            _lp = " · ".join(f"{k} {lists[k]}"
+                             for k in ("best", "bak", "gen", "ok") if k in lists)
         if _lp:
             lines.append(("lists", _lp
                           + (f"   → {lists['dir']}" if lists.get("dir") else "")))
     if lines:
-        _title = "check summary" if kind == "check" else "run summary"
+        _title = ("check summary" if kind == "check"
+                  else "tun2 summary" if kind == "tun2" else "run summary")
         if interrupted:
             _title += " — interrupted, partial"
         print(card(lines, title=_title))
@@ -861,11 +868,14 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
         return bool(r.get("target_ok") and r.get("load_ok") is not False
                     and r.get("page_ok") is not False)
 
+    _tun2 = kind == "tun2"
     groups = [
-        ("fast  · best", [r for r in rows if _proved(r)
-                          and (r.get("latency") or 1e9) <= fast_thr], "★"),
-        ("slower · bak", [r for r in rows if _proved(r)
-                          and (r.get("latency") or 1e9) > fast_thr], "●"),
+        ("fast  · tun2" if _tun2 else "fast  · best",
+         [r for r in rows if _proved(r)
+          and (r.get("latency") or 1e9) <= fast_thr], "★"),
+        ("slower · tun2bak" if _tun2 else "slower · bak",
+         [r for r in rows if _proved(r)
+          and (r.get("latency") or 1e9) > fast_thr], "●"),
         ("connected · not proved", [r for r in rows if not _proved(r)], "◆"),
     ]
     total = len(rows)
@@ -901,5 +911,9 @@ def _print_run_table(summary, kind="discover", profile=None, lists=None,
               + " · ".join(f"{c(YEL, '★')} {r['type']} "
                            f"{r['server']}:{r['server_port']} "
                            f"{(r.get('latency') or 0):.0f}ms" for r in _fast5))
-    print(c(GRY, "\n  ★ fast  ● slower-but-working  ◆ connected, not proved (thin/no-target)"
-                     "   · full lists: gozar list"))
+    if kind == "tun2":
+        print(c(GRY, "\n  ★ fast  ● slower-but-working  ◆ connected, not proved (thin/no-target)"
+                         "   · lists: tun2.txt / tun2bak.txt (proved through the carrier)"))
+    else:
+        print(c(GRY, "\n  ★ fast  ● slower-but-working  ◆ connected, not proved (thin/no-target)"
+                         "   · full lists: gozar list"))

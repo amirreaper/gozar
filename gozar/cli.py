@@ -101,6 +101,12 @@ def apply_overrides(cfg: dict, args) -> dict:
         cfg["baseline_ms_override"] = g("baseline_ms")
     if g("fast_max_ms") is not None:
         cfg["fast_max_ms"] = g("fast_max_ms")
+    if g("via_carrier"):
+        cfg["_via_carrier"] = True
+    if g("carrier_file"):
+        cfg["_carrier_file"] = g("carrier_file")
+    if g("carrier_max_ms") is not None:
+        cfg["carrier_max_ms"] = g("carrier_max_ms")
     if g("fast_factor") is not None:
         cfg["fast_factor"] = g("fast_factor")
     if g("min_speed_ms") is not None:
@@ -367,6 +373,8 @@ def _require_engine():
 
 
 def cmd_discover(cfg):
+    if cfg.get("_via_carrier"):
+        return cmd_discover_carrier(cfg)
     _require_engine()
     data, sp = _paths(cfg)
     ct.data_dir_hint[0] = data            # breakers + source stats live here
@@ -406,6 +414,80 @@ def cmd_discover(cfg):
                "ok": n_ok, "dir": data},
         interrupted=bool(summary.get("interrupted")))
     return best, bak
+
+def cmd_discover_carrier(cfg):
+    """--via-carrier: pick ONE fast, lightly-filtered node as carrier, then
+    hunt THROUGH it (sources fetched via its socks, candidates detoured
+    through its outbound). Publishes tun2.txt/tun2bak.txt — proved through
+    the carrier at <= carrier_max_ms, NO gen list (a thin node is useless
+    here; the carrier itself is the gen node) — and never touches the main
+    state/best/bak/ok.txt. Depth is capped at one carrier: bench measured
+    depth 2 at the same recall with throughput collapsed to the weakest hop.
+    """
+    from . import carrier as carrier_mod
+    _require_engine()
+    data, sp = _paths(cfg)
+    ct.data_dir_hint[0] = data            # breakers + source stats live here
+    main_state = load_or_reset_state(cfg, sp)
+    max_ms = float(cfg.get("carrier_max_ms") or 3000)
+    tc = cfg_for_test(cfg)
+    tc["_data_dir"] = str(data)
+
+    async def _run():
+        carrier_cfg, meta = await carrier_mod.find_carrier(
+            tc, main_state, carrier_file=cfg.get("_carrier_file"),
+            max_ms=max_ms)
+        server = carrier_mod.CarrierServer(carrier_cfg)
+        await server.start()
+        tc["_via_carrier"] = True
+        tc["_carrier_cfg"] = carrier_cfg
+        tc["_carrier_meta"] = meta
+        tc["_carrier_server"] = server
+        tc["_carrier_bump_sec"] = carrier_mod.deadline_bump_sec(meta)
+        ct._fetch_proxy[0] = server.proxy_url
+        work = Path(data) / "tun2-work"
+        work.mkdir(parents=True, exist_ok=True)
+        tsp = work / "state-tun2.json"
+        tstate = store.load(tsp) if tsp.exists() else {}
+        try:
+            summary = await ct.discover(tc, tstate, tsp)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            store.save(tsp, tstate)
+            log.warning("Interrupted. Partial tun2 state saved to %s.", tsp)
+            summary = {"interrupted": True}
+        finally:
+            ct._fetch_proxy[0] = None
+            await server.stop()
+        return summary, tstate, tsp, meta
+
+    try:
+        summary, tstate, tsp, meta = asyncio.run(_run())
+    except carrier_mod.CarrierError as e:
+        log.error("%s", e)
+        return [], []
+    tstate = store.prune(tstate, cfg.get("prune_failures", 6))
+    store.save(tsp, tstate)
+    n_best = int(cfg.get("best_n") or 30)
+    n_bak = int(cfg.get("bak_n") or 60)
+    best, bak = carrier_mod.tun2_lists(tstate, max_ms, n_best, n_bak)
+    for fname, recs in (("tun2.txt", best), ("tun2bak.txt", bak)):
+        (Path(data) / fname).write_text(
+            "".join(r["raw"].rstrip() + "\n" for r in recs), encoding="utf-8")
+    (Path(data) / "meta-tun2.json").write_text(json.dumps(
+        {"ts": int(time.time()), "mode": "tun2", "carrier": meta,
+         "carrier_max_ms": max_ms, "tun2": len(best), "tun2bak": len(bak),
+         "alive": summary.get("alive"), "proved": summary.get("target_ok"),
+         "tested": summary.get("tested")},
+        ensure_ascii=False, indent=1), encoding="utf-8")
+    if not best and not bak:
+        log.warning("tun2 empty: nothing proved through the carrier at "
+                    "<= %.0fms this run.", max_ms)
+    _print_run_table(
+        summary, kind="tun2",
+        lists={"tun2": len(best), "tun2bak": len(bak), "dir": data},
+        interrupted=bool(summary.get("interrupted")))
+    return best, bak
+
 
 
 
@@ -2065,10 +2147,23 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", metavar="<command>", required=False)
 
 
-    sub.add_parser("discover", parents=[common, search],
-                   help="Broadly gather and test until best is full",
-                   description="Fetches configs from public sources, runs TCP probes, "
-                               "and tests with sing-box until enough good nodes are found.")
+    dv = sub.add_parser("discover", parents=[common, search],
+                        help="Broadly gather and test until best is full",
+                        description="Fetches configs from public sources, runs TCP probes, "
+                                    "and tests with sing-box until enough good nodes are found.")
+    dv.add_argument("--via-carrier", dest="via_carrier", action="store_true",
+                    help="hunt THROUGH one fast carrier node: pick it (explicit "
+                         "--carrier-file first, then the stored pool, then a short "
+                         "hunt), fetch sources and test candidates through it, and "
+                         "publish tun2.txt/tun2bak.txt (proved only, no gen). "
+                         "Main lists/state are untouched. Depth is 1 carrier.")
+    dv.add_argument("--carrier-file", dest="carrier_file", metavar="FILE",
+                    help="carrier node file (one node link, or a gozar list file); "
+                         "checked FIRST and never silently substituted")
+    dv.add_argument("--carrier-max-ms", dest="carrier_max_ms", type=int,
+                    metavar="MS",
+                    help="carrier ceiling + tun2 latency ceiling in ms "
+                         "(default 3000)")
 
 
     sp = sub.add_parser("check", parents=[common, search],

@@ -75,6 +75,9 @@ Fetches configs from public sources, runs TCP probes, and tests with sing-box un
 | `--open-sni` | keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list) |
 | `--safe-ports` | keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083) |
 | `--domestic` | use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown |
+| `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. |
+| `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
+| `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
 
 ```bash
 gozar discover -t https://example.com/ -n 20

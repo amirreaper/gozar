@@ -67,6 +67,9 @@ DEFAULTS = {
     "load_proof": True,
     "load_deadline_sec": 20,
     "load_min_bytes": 100000,
+    # via-carrier mode (2.7.6): tun2 keeps only proved nodes at/under this
+    # measured latency — deeper chains and slow paths are not list material.
+    "carrier_max_ms": 3000,
     "load_probe_url": "https://www.google.com/",
     # page proof must carry a body (a bare 204 never counts as "page opened")
     "page_require_body": False,
