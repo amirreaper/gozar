@@ -1994,6 +1994,7 @@ def main() -> int:
     t_hop_278()
     t_release_280()
     t_release_281()
+    t_release_290()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3379,6 +3380,133 @@ def t_release_281() -> None:
           "await probe(known" not in _seg and "test_cfgs(" in _seg)
     check("known phase skips dead-tier corpses",
           'r.get("tier") != "dead"' in dsrc)
+
+
+def t_release_290() -> None:
+    """2.9.0 hardening — the user-approved SAFE subset only (nothing that
+    slows the hunt or changes verdict behaviour):
+    (1) credential files 0600; a data dir WE create is 0700, an existing
+        one keeps its perms (GOZAR_DATA_DIR=. must never get chmodded);
+    (2) every save keeps state.bak; load() falls back to it LOUDLY instead
+        of the old silent {} on corruption;
+    (3) flock around the save critical section only;
+    (4) sing-box work dirs via mkdtemp with a guarded cleanup that can
+        only remove dirs we created;
+    (5) `gozar export --redact` masks credentials;
+    (6) ruff bug-class gate in CI + no post-3.10-only f-string syntax."""
+    import contextlib as _ctx, io as _io, json, os as _os
+    import tempfile as _tf2, threading as _th
+    import gozar as _gz
+    from gozar import store as _store
+    check("version is 2.9.0", _gz.__version__ == "2.9.0", _gz.__version__)
+    with _tf2.TemporaryDirectory() as _td:
+        _sp = Path(_td) / "sub" / "state.json"
+        _store.save(_sp, {"a": 1})
+        _m = _sp.stat().st_mode & 0o777
+        _dm = _sp.parent.stat().st_mode & 0o777
+        _store.save(_sp, {"a": 2})
+        _bak = _sp.with_suffix(".bak")
+        _bm = _bak.stat().st_mode & 0o777 if _bak.exists() else None
+        check("state 0600, freshly-created data dir 0700, .bak 0600 with previous contents",
+              _m == 0o600 and _dm == 0o700 and _bak.exists() and _bm == 0o600
+              and json.loads(_bak.read_text(encoding="utf-8")) == {"a": 1},
+              (_m, _dm, _bm))
+        _done = []
+        with _store._write_lock(_sp):
+            _t = _th.Thread(target=lambda: (_store.save(_sp, {"a": 3}), _done.append(1)))
+            _t.start(); _t.join(timeout=1.5)
+            _blocked = _t.is_alive() and not _done
+        _t.join(timeout=10)
+        check("concurrent save blocks on flock, then proceeds after release",
+              _blocked and _done == [1]
+              and json.loads(_sp.read_text(encoding="utf-8")) == {"a": 3})
+        _sp.write_text("{garbage", encoding="utf-8")
+        _err = _io.StringIO()
+        with _ctx.redirect_stderr(_err):
+            _got = _store.load(_sp)
+        check("corrupt state falls back to .bak with a loud WARNING",
+              _got == {"a": 2} and "WARNING" in _err.getvalue(),
+              (_got, _err.getvalue()[:80]))
+        _sp2 = Path(_td) / "x.json"; _sp2.write_text("nope", encoding="utf-8")
+        _err = _io.StringIO()
+        with _ctx.redirect_stderr(_err):
+            _got2 = _store.load(_sp2)
+        check("corrupt with no backup -> {} WITH warning (never silent)",
+              _got2 == {} and "WARNING" in _err.getvalue())
+        _err = _io.StringIO()
+        with _ctx.redirect_stderr(_err):
+            _got3 = _store.load(Path(_td) / "missing.json")
+        check("missing state (first run) -> {} silently",
+              _got3 == {} and _err.getvalue() == "")
+        _exist = Path(_td) / "here"; _exist.mkdir(); _os.chmod(_exist, 0o755)
+        _store.ensure_private_dir(_exist)
+        check("pre-existing dir perms untouched (never chmod the user's directory)",
+              (_exist.stat().st_mode & 0o777) == 0o755)
+    from gozar import runner as _runner
+    _fake = Path(_tf2.mkdtemp(prefix="gozar-sbtest-"))
+    _runner._rm_workdir(_fake)
+    _keep = Path(_tf2.mkdtemp(prefix="keepme-"))
+    _runner._rm_workdir(_keep)
+    _runner._rm_workdir("/tmp")
+    _guard_ok = (not _fake.exists()) and _keep.exists() and Path("/tmp").exists()
+    _keep.rmdir()
+    check("_rm_workdir removes ONLY our own mkdtemp dirs (prefix+parent guard)",
+          _guard_ok)
+    _rsrc = (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
+    _csrc = (ROOT / "gozar" / "carrier.py").read_text(encoding="utf-8")
+    check("no fixed shared /tmp workdirs remain (sbtest/sbcarrier gone)",
+          'Path("/tmp/sbtest")' not in _rsrc and '"sbcarrier"' not in _csrc
+          and "mkdtemp" in _rsrc and "mkdtemp" in _csrc)
+    _osrc = (ROOT / "gozar" / "output.py").read_text(encoding="utf-8")
+    check("pool outputs all go through write_private_text/ensure_private_dir",
+          "write_private_text" in _osrc and "ensure_private_dir" in _osrc
+          and ".write_text(" not in _osrc)
+    from gozar import redact as _redact
+    _trojan = "trojan://19877587-ed94-4033-88cd-4ac50a5e8718@104.16.148.5:443?sni=x#tag"
+    _r1 = _redact.redact_line(_trojan)
+    import base64 as _b64
+    _vm = {"id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "add": "1.2.3.4", "port": "443"}
+    _vml = "vmess://" + _b64.b64encode(json.dumps(_vm).encode()).decode() + "#t"
+    _r2 = _redact.redact_line(_vml)
+    _vmask_ok = False
+    try:
+        _o = json.loads(_b64.b64decode(_r2.split("#")[0][8:]).decode())
+        _vmask_ok = _o.get("id") == "REDACTED" and _o.get("add") == "1.2.3.4"
+    except Exception:                                    # noqa: BLE001
+        _vmask_ok = False
+    check("redact masks userinfo but keeps host/query/fragment; vmess id masked, body valid",
+          "19877587" not in _r1 and "104.16.148.5:443" in _r1 and "sni=x" in _r1
+          and _r1.endswith("#tag") and _vmask_ok)
+    check("redact passes comments/blanks through untouched",
+          _redact.redact_line("# comment") == "# comment"
+          and _redact.redact_line("") == "")
+    import shutil as _shutil, subprocess as _spm, sys as _sys9
+    with _tf2.TemporaryDirectory() as _td2:
+        (Path(_td2) / "best.txt").write_text(_trojan + "\n" + _vml + "\n", encoding="utf-8")
+        _env = dict(_os.environ, GOZAR_DATA_DIR=_td2)
+        _r = _spm.run([_sys9.executable, "-m", "gozar", "export", "--redact"],
+                      capture_output=True, text=True, timeout=120,
+                      cwd=str(ROOT), env=_env)
+        _r0 = _spm.run([_sys9.executable, "-m", "gozar", "export"],
+                       capture_output=True, text=True, timeout=120,
+                       cwd=str(ROOT), env=_env)
+        check("`gozar export --redact` prints masked links; plain export stays real",
+              _r.returncode == 0 and "19877587" not in _r.stdout
+              and "REDACTED" in _r.stdout and "104.16.148.5" in _r.stdout
+              and "19877587-ed94" in _r0.stdout,
+              (_r.returncode, _r.stdout[:120], _r.stderr[-160:]))
+    _pp = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    _ci = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    check("ruff bug-class gate configured (pyproject [tool.ruff] + CI step)",
+          "[tool.ruff.lint]" in _pp and "F821" in _pp and "ruff check" in _ci)
+    _ruff = _shutil.which("ruff")
+    if _ruff:
+        _rr = _spm.run([_ruff, "check", "gozar", "tests"], capture_output=True,
+                       text=True, timeout=180, cwd=str(ROOT))
+        check("ruff check passes (py310-parseable, no undefined names)",
+              _rr.returncode == 0, (_rr.stdout + _rr.stderr)[:300])
+    else:
+        check("ruff absent locally — CI release job enforces it", True)
 
 def t_docs_document_the_flags():
     """Flags that exist in the parser must exist in the docs, or nobody finds them.

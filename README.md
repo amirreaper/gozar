@@ -236,6 +236,8 @@ gozar hop find                        # pin a good carrier as the hop default
 gozar swap -n 3                       # 3 nodes live behind ONE port; Ctrl+N swaps
 gozar status                          # stats & current config summary
 gozar list                            # best/bak/gen with short ids
+gozar export                          # raw share links, one per line
+gozar export --redact                 # same, credentials masked (safe to share)
 gozar verify -n 10 --from all         # PROOF: did traffic really cross the node?
 gozar verify --port 2080              # verify the live local proxy (connect mode)
 ```

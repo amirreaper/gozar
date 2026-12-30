@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 import socket
+import tempfile
 import time
 from pathlib import Path
 from typing import Optional
@@ -12,6 +14,27 @@ from typing import Optional
 from .engines import find_binary
 
 log = logging.getLogger("gozar.core")
+
+
+def _mk_workdir(prefix: str) -> Path:
+    """Private per-call sing-box work dir (2.9.0). tempfile.mkdtemp is
+    0700 + uniquely named — unlike the old shared /tmp/sbtest, whose
+    config files (outbound UUIDs/passwords) sat world-readable under a
+    predictable name and collided between concurrent runs."""
+    return Path(tempfile.mkdtemp(prefix=prefix))
+
+
+def _rm_workdir(d) -> None:
+    """Remove a dir _mk_workdir created — and provably only such a dir:
+    the parent must be the temp dir and the name must carry our prefix,
+    so a programming error here can never delete an unrelated path."""
+    try:
+        pth = Path(d)
+    except Exception:                                # noqa: BLE001
+        return
+    if (pth.parent == Path(tempfile.gettempdir())
+            and pth.name.startswith(("gozar-sbtest-", "gozar-carrier-"))):
+        shutil.rmtree(pth, ignore_errors=True)
 
 # Resolved lazily; resolved at first use so that `--help` and list/status
 # still work without sing-box installed.
@@ -1001,8 +1024,7 @@ async def test_configs_batch(
     if not cfgs:
         return []
     targets = _normalize_targets(target_url)
-    workdir = Path("/tmp/sbtest")
-    workdir.mkdir(parents=True, exist_ok=True)
+    workdir = _mk_workdir("gozar-sbtest-")
     ports: list[int] = []
     cfg_file: Path | None = None
     proc = None
@@ -1063,6 +1085,7 @@ async def test_configs_batch(
                 await on_one_done(c, r)
 
         await asyncio.gather(*(_fb_one(c) for c in cfgs), return_exceptions=True)
+        _rm_workdir(workdir)
         return out_pairs
 
     out_pairs: list[tuple[dict, dict]] = []
@@ -1114,6 +1137,7 @@ async def test_configs_batch(
                 cfg_file.unlink(missing_ok=True)
             except Exception:  # noqa: BLE001
                 pass
+        _rm_workdir(workdir)
 
 
 async def test_config(cfg: dict, echo_url: str, target_url,
@@ -1145,8 +1169,7 @@ async def test_config(cfg: dict, echo_url: str, target_url,
     port = 0
     cfg_file = None
     proc = None
-    workdir = Path("/tmp/sbtest")
-    workdir.mkdir(parents=True, exist_ok=True)
+    workdir = _mk_workdir("gozar-sbtest-")
     eff_cfg = cfg
     for attempt in range(2):
         port = free_port()
@@ -1171,6 +1194,7 @@ async def test_config(cfg: dict, echo_url: str, target_url,
         if attempt == 0 and ("bind" in err.lower() or "address already in use" in err.lower()):
             log.debug("Port %d taken, retrying with a fresh one", port)
             continue
+        _rm_workdir(workdir)
         return {"alive": False, "exit_ip": None, "latency": None,
                 "target_ok": None, "targets": {}, "target_status": None,
                 "security": None, "error": err or "sing-box failed to start",
@@ -1200,3 +1224,4 @@ async def test_config(cfg: dict, echo_url: str, target_url,
             cfg_file.unlink(missing_ok=True)
         except Exception:  # noqa: BLE001
             pass
+        _rm_workdir(workdir)

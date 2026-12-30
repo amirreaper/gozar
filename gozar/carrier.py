@@ -353,9 +353,10 @@ class CarrierServer:
         self.port = 0
         self.proc = None
         self._cfg_file = None
+        self._workdir = None
 
     async def start(self) -> int:
-        from .runner import build_outbound, free_port, singbox_path, _wait_port_ready
+        from .runner import build_outbound, free_port, singbox_path, _wait_port_ready, _rm_workdir
         self.port = free_port()
         conf = {
             "log": {"disabled": True, "timestamp": False},
@@ -365,9 +366,10 @@ class CarrierServer:
                           {"type": "direct", "tag": "direct"}],
             "route": {"final": "carrier"},
         }
-        work = Path(tempfile.gettempdir()) / "sbcarrier"
-        work.mkdir(parents=True, exist_ok=True)
-        self._cfg_file = work / f"carrier-{self.port}.json"
+        if self._workdir is not None:      # re-start without stop(): tidy first
+            _rm_workdir(self._workdir)
+        self._workdir = Path(tempfile.mkdtemp(prefix="gozar-carrier-"))
+        self._cfg_file = self._workdir / f"carrier-{self.port}.json"
         self._cfg_file.write_text(json.dumps(conf), encoding="utf-8")
         self.proc = await asyncio.create_subprocess_exec(
             str(singbox_path()), "run", "-c", str(self._cfg_file),
@@ -407,6 +409,10 @@ class CarrierServer:
                 self._cfg_file.unlink(missing_ok=True)
             except Exception:                            # noqa: BLE001
                 pass
+        if self._workdir is not None:
+            from .runner import _rm_workdir
+            _rm_workdir(self._workdir)
+            self._workdir = None
 
 
 def tun2_lists(state: dict, max_ms: float, n_best: int, n_bak: int):
@@ -437,14 +443,15 @@ def write_tun2_outputs(data_dir, tstate: dict, meta: dict, max_ms: float,
     n_best = int(cfg.get("best_n") or 30)
     n_bak = int(cfg.get("bak_n") or 60)
     best, bak = tun2_lists(tstate, max_ms, n_best, n_bak)
+    store.ensure_private_dir(data)
     for fname, recs in (("tun2.txt", best), ("tun2bak.txt", bak)):
-        (data / fname).write_text(
-            "".join(r["raw"].rstrip() + "\n" for r in recs), encoding="utf-8")
+        store.write_private_text(
+            data / fname, "".join(r["raw"].rstrip() + "\n" for r in recs))
     summary = summary or {}
-    (data / "meta-tun2.json").write_text(json.dumps(
+    store.write_private_text(data / "meta-tun2.json", json.dumps(
         {"ts": int(time.time()), "mode": "tun2", "carrier": meta,
          "carrier_max_ms": max_ms, "tun2": len(best), "tun2bak": len(bak),
          "alive": summary.get("alive"), "proved": summary.get("target_ok"),
          "tested": summary.get("tested")},
-        ensure_ascii=False, indent=1), encoding="utf-8")
+        ensure_ascii=False, indent=1))
     return best, bak

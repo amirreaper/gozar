@@ -1142,6 +1142,34 @@ def cmd_connect(cfg, mode, port, pin, source, pretest=True,
         quic_block=bool(cfg.get("quic_block", False))))
 
 
+def cmd_export(cfg, frm="best", redact=False):
+    """Print share links from the pool files, one per line (2.9.0).
+
+    `best` is the classic list; `all` is best+bak+gen concatenated. With
+    --redact the credentials (UUID/password/key) are masked, which makes
+    the output safe to paste into a bug report or screenshot — unlike the
+    pool files themselves, which stay real (clients need them)."""
+    data, _sp = _paths(cfg)
+    names = {"best": ["best.txt"], "bak": ["bak.txt"], "gen": ["gen.txt"],
+             "all": ["best.txt", "bak.txt", "gen.txt"]}[frm]
+    lines: list[str] = []
+    for _name in names:
+        _p = data / _name
+        if _p.exists():
+            lines += [l for l in _p.read_text(encoding="utf-8").splitlines()
+                      if l.strip()]
+    if not lines:
+        print(f"no {frm} links in {data} — run `gozar discover` first.",
+              file=sys.stderr)
+        return 1
+    if redact:
+        from . import redact as _redact
+        lines = _redact.redact_lines(lines)
+    for _l in lines:
+        print(_l)
+    return 0
+
+
 def cmd_list(cfg, pin=(), drop=(), recheck=False, fast_n=None, conn_n=None):
     data, sp = _paths(cfg)
     best = json.loads((data / "best.json").read_text("utf-8")) if (data / "best.json").exists() else []
@@ -2277,6 +2305,11 @@ _EXAMPLES = {
         "gozar list --pin 2 --drop 5",
         "gozar list --recheck                  # re-test the shown rows now",
     ],
+    "export": [
+        "gozar export",
+        "gozar export --from all",
+        "gozar export --redact                 # masked credentials — safe to share",
+    ],
     "drop": [
         "gozar drop 3                          # by list index (see `gozar list`)",
         "gozar drop a8dc9680                   # by short id",
@@ -2812,6 +2845,17 @@ def build_parser():
     li.add_argument("-nt", "--connected-n", dest="conn_n", type=int, metavar="N",
                     help="how many CONNECTED rows to show in total (best+bak); "
                          "the extra ones are the slower/unproven-but-working nodes")
+    ex = sub.add_parser("export", parents=[common],
+                        help="Print share links from the pool (best/bak/gen)",
+                        description="Prints raw share links from the pool files, "
+                                    "one per line — ready to paste into a client "
+                                    "or a subscription. --redact masks the "
+                                    "credentials for screenshots/logs (2.9.0).")
+    ex.add_argument("--from", dest="export_from",
+                    choices=["best", "bak", "gen", "all"], default="best",
+                    help="Which list to export (default: best)")
+    ex.add_argument("--redact", action="store_true",
+                    help="mask credentials (UUID/password/key) in the printed links")
     sub.add_parser("status", parents=[common], help="Overall stats and active config",
                    description="Shows node counts, tier distribution, protocols and targets.")
     vf = sub.add_parser("verify", parents=[common],
@@ -3142,6 +3186,9 @@ def main(argv=None):
                  recheck=getattr(args, "recheck", False),
                  fast_n=getattr(args, "fast_n", None),
                  conn_n=getattr(args, "conn_n", None))
+    elif args.cmd == "export":
+        return cmd_export(cfg, frm=getattr(args, "export_from", "best"),
+                          redact=bool(getattr(args, "redact", False)))
     elif args.cmd == "status":
         cmd_status(cfg)
     elif args.cmd == "verify":

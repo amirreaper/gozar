@@ -15,6 +15,7 @@ _gozar() {
     'hop:Through ONE pinned carrier node (hop mode)'
     'drop:Delete a node from state by id or index'
     'list:Show best and backup nodes'
+    'export:Print share links from the pool (best/bak/gen)'
     'status:Overall stats and active config'
     'verify:Do the NODES really tunnel? (exit-IP proof)'
     'calibrate:Measure YOUR line and propose fast/keep ping ceilings and best/bak/gen counts instead of hard-coded guesses'
@@ -358,6 +359,15 @@ _gozar() {
             '--version[Show app name and version]' \
             '-nf[how many FAST rows to show (default: config fast_n / best_n)]' \
             '-nt[how many CONNECTED rows to show in total (best+bak); the extra ones are the slower/unproven-but-working nodes]' ;;
+        export)
+          _arguments '--config[Config file path (default: config.json)]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
+            '--from[Which list to export (default: best)]' \
+            '--help[show this help message and exit]' \
+            '--quiet[Warnings and results only (less log noise)]' \
+            '--redact[mask credentials (UUID/password/key) in the printed links]' \
+            '--verbose[Verbose logging]' \
+            '--version[Show app name and version]' ;;
         status)
           _arguments '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \

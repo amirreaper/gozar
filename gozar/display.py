@@ -466,10 +466,12 @@ class RunView:
         # 2026-11-14). Each command names its own goals.
         goals = ""
         if self.fast_goal or self.conn_goal:
+            _fast_n = t["fast"]
+            _alive_n = t["alive"]
             goals = (f"{c(GRY, '·')} {c(YEL, f'{self.fast_label} ')}"
-                     f"{c(YEL, f'{t['fast']}/{self.fast_goal}')} "
+                     f"{c(YEL, f'{_fast_n}/{self.fast_goal}')} "
                      f"{c(GRY, '·')} {c(GRN, f'{self.conn_label} ')}"
-                     f"{c(GRN, f'{t['alive']}/{self.conn_goal}')} ")
+                     f"{c(GRN, f'{_alive_n}/{self.conn_goal}')} ")
         _td = sum(1 for n in self._tier_names
                   if self.tier_rows.get(n, {}).get("done"))
         _tier_s = (f"{c(GRY, '·')} {c(CYN, f'tier {min(_td + 1, len(self._tier_names))}/{len(self._tier_names)}')} "
@@ -725,14 +727,20 @@ class RunView:
         t = self.totals()
         rows = self._tier_table(compact=True)
         self.phase = "done"
-        fast_txt = (f"{c(YEL, f'{self.fast_label} {t['fast']}/{self.fast_goal}')}  "
+        _fast_n = t["fast"]
+        _alive_n = t["alive"]
+        _tok_n = t["tok"]
+        _tested_n = _k(t["tested"])
+        _sampled_n = _k(t["sampled"])
+        _elapsed = _dur(__import__("time").monotonic() - self.t0)
+        fast_txt = (f"{c(YEL, f'{self.fast_label} {_fast_n}/{self.fast_goal}')}  "
                     if self.fast_goal else "")
         head = (f"  {BOLD}done{RST}  "
-                f"{c(GRN, f'alive {t['alive']}')}  "
-                f"{c(GRN, f'proved {t['tok']}')}  "
+                f"{c(GRN, f'alive {_alive_n}')}  "
+                f"{c(GRN, f'proved {_tok_n}')}  "
                 f"{fast_txt}"
-                f"{c(GRY, f'tested {_k(t['tested'])} of {_k(t['sampled'])} sampled')}  "
-                f"{c(GRY, f'· {_dur(__import__("time").monotonic() - self.t0)}')}")
+                f"{c(GRY, f'tested {_tested_n} of {_sampled_n} sampled')}  "
+                f"{c(GRY, f'· {_elapsed}')}")
         if t.get("src_total"):
             head += (f"  {c(GRY, '·')} sources {t['src_done']}/{t['src_total']}"
                      f" · tiers {t.get('tier_done', 0)}/{t.get('tier_total', 0)}")

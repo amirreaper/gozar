@@ -32,6 +32,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - name: ruff (bug-class rules only — see pyproject [tool.ruff])
+        run: |
+          python -m pip install -q ruff
+          python -m ruff check gozar tests
       - name: run the contract suite first
         run: |
           python -m pip install -q aiohttp aiohttp-socks

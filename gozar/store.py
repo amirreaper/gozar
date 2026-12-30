@@ -16,8 +16,11 @@ Records also remember on which line(s) they were proven (`ok_lines`), so
 instead of a mystery. Hard failures (leak) still demote immediately.
 """
 from __future__ import annotations
+import contextlib
 import hashlib
 import json
+import os
+import sys
 import time
 from collections import Counter
 from pathlib import Path
@@ -35,21 +38,110 @@ def ident(cfg: dict) -> str:
     return hashlib.sha1(key.encode()).hexdigest()[:16]
 
 
-def load(path: Path) -> dict:
-    if not path.exists():
-        return {}
+def ensure_private_dir(d) -> Path:
+    """mkdir the data dir private (0700) when we create it (2.9.0).
+
+    Only a directory WE create gets chmodded: an existing directory the
+    user pointed us at (e.g. `.` via GOZAR_DATA_DIR=.) keeps its own perms.
+    The files inside are 0600 via write_private_text regardless."""
+    d = Path(d)
+    existed = d.exists()
+    d.mkdir(parents=True, exist_ok=True)
+    if not existed:
+        try:
+            d.chmod(0o700)
+        except OSError:
+            pass
+    return d
+
+
+def write_private_text(path, text: str) -> None:
+    """Write a credential-bearing file 0600 regardless of umask (2.9.0)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _copy_private(src, dst) -> None:
+    data = Path(src).read_bytes()
+    fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
+@contextlib.contextmanager
+def _write_lock(path: Path):
+    """Exclusive flock around ONE save (2.9.0): two gozar processes saving
+    the pool at the same moment must not interleave tmp->replace and lose
+    a save. The lock lives only for the write (milliseconds) and the OS
+    releases it if the holder dies, so it can never go stale. Non-POSIX
+    builds degrade to no lock instead of failing."""
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
+    try:
+        fd = os.open(path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        yield
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(fd)
+
+
+def _load_one(path: Path) -> dict | None:
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    except Exception:                                # noqa: BLE001
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def load(path: Path) -> dict:
+    """Load the pool. A corrupt main file falls back to the `.bak` every
+    save keeps (2.9.0) — loudly, instead of the old silent `{}` that made
+    a torn write look like an empty pool. Nothing on disk is touched."""
+    path = Path(path)
+    d = _load_one(path) if path.exists() else None
+    if d is not None:
+        return d
+    bak = path.with_suffix(".bak")
+    if bak.exists():
+        d = _load_one(bak)
+        if d is not None:
+            print(f"[gozar] WARNING: {path} is missing or corrupt — restored "
+                  f"the pool from its backup ({bak}). The next save rebuilds "
+                  "the main file.", file=sys.stderr)
+            return d
+    if path.exists():
+        print(f"[gozar] WARNING: {path} is corrupt and no usable backup "
+              "exists — starting with an empty pool.", file=sys.stderr)
+    return {}
 
 
 def save(path: Path, state: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    """Atomically replace the pool file, keeping the previous contents as
+    `state.bak` (0600) so a torn/corrupt main file stays recoverable
+    (2.9.0)."""
+    path = Path(path)
+    ensure_private_dir(path.parent)
+    with _write_lock(path):
+        tmp = path.with_suffix(".tmp")
+        write_private_text(tmp, json.dumps(state, ensure_ascii=False, indent=1))
+        if path.exists():
+            try:
+                _copy_private(path, path.with_suffix(".bak"))
+            except OSError:
+                pass
+        tmp.replace(path)
 
 
 def tier_for(latency: float | None, fast_thr: float, backup_max: float,

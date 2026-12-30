@@ -310,9 +310,10 @@ def _live_sample(cfg, ledger, engine_ok: bool) -> str:
                                     f"come alive — {res['error']}")
         # One shared failure mode across 5 random public nodes is the NORM on a
         # filtered line and on a healthy one; it says nothing about this install.
-        print(f"      {U.dim('a random sample proves little either way — '
-                              '`gozar discover` tests thousands and `gozar verify` '
-                              'proves them')}")
+        _hint = ('a random sample proves little either way — '
+                 '`gozar discover` tests thousands and `gozar verify` '
+                 'proves them')
+        print(f"      {U.dim(_hint)}")
         return status
     return ledger.check(WARN, "no working sample found in the first 3 measured "
                               "sources (can still work; run discover to test more)")
@@ -375,11 +376,11 @@ def _live_targets(cfg, ledger) -> None:
                                             headers={"User-Agent": "curl/8.5.0"},
                                             allow_redirects=True) as r2:
                                         if r2.status >= 400:
-                                            print(f"      {U.dim(f'[note] behind '
-                                                  f'Cloudflare: the same URL answers '
-                                                  f'HTTP {r2.status} to a bare '
-                                                  f'curl. That is a bot rule on the '
-                                                  f'User-Agent, NOT a broken node.')}")
+                                            _note = (f'[note] behind Cloudflare: the same URL answers '
+                                                     f'HTTP {r2.status} to a bare '
+                                                     f'curl. That is a bot rule on the '
+                                                     f'User-Agent, NOT a broken node.')
+                                            print(f"      {U.dim(_note)}")
                                 except Exception:        # noqa: BLE001
                                     pass
                         else:

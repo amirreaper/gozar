@@ -10,7 +10,7 @@ from . import store as store
 
 def _write(out_dir: Path, best_recs, bak_recs, state: dict, meta: dict,
            gen_recs=None):
-    out_dir.mkdir(parents=True, exist_ok=True)
+    store.ensure_private_dir(out_dir)
     if gen_recs is None:
         used = {store.ident(r) for r in best_recs} | {store.ident(r) for r in bak_recs}
         gen_recs = store.general(state, 100, exclude=used) if state else []
@@ -20,16 +20,16 @@ def _write(out_dir: Path, best_recs, bak_recs, state: dict, meta: dict,
         lines = [r["raw"] for r in recs if r.get("raw")]
         return ("\n".join(lines) + "\n") if lines else ""
 
-    (out_dir / "best.txt").write_text(_join_raw(best_recs), encoding="utf-8")
-    (out_dir / "bak.txt").write_text(_join_raw(bak_recs), encoding="utf-8")
-    (out_dir / "gen.txt").write_text(_join_raw(gen_recs), encoding="utf-8")
+    store.write_private_text(out_dir / "best.txt", _join_raw(best_recs))
+    store.write_private_text(out_dir / "bak.txt", _join_raw(bak_recs))
+    store.write_private_text(out_dir / "gen.txt", _join_raw(gen_recs))
 
-    (out_dir / "best.json").write_text(
-        json.dumps(best_recs, ensure_ascii=False, indent=1), encoding="utf-8")
-    (out_dir / "bak.json").write_text(
-        json.dumps(bak_recs, ensure_ascii=False, indent=1), encoding="utf-8")
-    (out_dir / "gen.json").write_text(
-        json.dumps(gen_recs, ensure_ascii=False, indent=1), encoding="utf-8")
+    store.write_private_text(out_dir / "best.json",
+                             json.dumps(best_recs, ensure_ascii=False, indent=1))
+    store.write_private_text(out_dir / "bak.json",
+                             json.dumps(bak_recs, ensure_ascii=False, indent=1))
+    store.write_private_text(out_dir / "gen.json",
+                             json.dumps(gen_recs, ensure_ascii=False, indent=1))
 
     def fmt(rows, label):
         lines = [f"# {label} - {len(rows)} nodes"]
@@ -52,21 +52,21 @@ def _write(out_dir: Path, best_recs, bak_recs, state: dict, meta: dict,
                 f"exit={ex:<24} proof={_proof:<5} {(r.get('tag') or '')[:36]}")
         return "\n".join(lines)
 
-    (out_dir / "best.summary.txt").write_text(
-        fmt(best_recs, "BEST (alive + usable, target-OK first)"), encoding="utf-8")
-    (out_dir / "bak.summary.txt").write_text(
-        fmt(bak_recs, "BACKUP (rest of the live pool)"), encoding="utf-8")
-    (out_dir / "gen.summary.txt").write_text(
-        fmt(gen_recs, "LIVE overflow (alive, not listed in best/bak)"), encoding="utf-8")
+    store.write_private_text(out_dir / "best.summary.txt",
+                             fmt(best_recs, "BEST (alive + usable, target-OK first)"))
+    store.write_private_text(out_dir / "bak.summary.txt",
+                             fmt(bak_recs, "BACKUP (rest of the live pool)"))
+    store.write_private_text(out_dir / "gen.summary.txt",
+                             fmt(gen_recs, "LIVE overflow (alive, not listed in best/bak)"))
 
     sb_path = out_dir / "singbox-best.json"
     sb_recs = best_recs or bak_recs or gen_recs
     sb_conf = build_singbox_config(sb_recs, mixed_port=None, tun=False)
     if sb_conf is not None:
-        sb_path.write_text(json.dumps(sb_conf, ensure_ascii=False, indent=1), encoding="utf-8")
+        store.write_private_text(sb_path, json.dumps(sb_conf, ensure_ascii=False, indent=1))
 
-    (out_dir / "meta.json").write_text(
-        json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    store.write_private_text(out_dir / "meta.json",
+                             json.dumps(meta, ensure_ascii=False, indent=1))
     return best_recs, bak_recs
 
 
@@ -80,10 +80,10 @@ def write_target_list(out_dir: Path, ok_recs) -> int:
     blurred one. It is always written, even when empty: a missing file is an
     error, an empty file is a measurement.
     """
-    out_dir.mkdir(parents=True, exist_ok=True)
+    store.ensure_private_dir(out_dir)
     lines = [r["raw"] for r in (ok_recs or []) if r.get("raw")]
-    (out_dir / "ok.txt").write_text(("\n".join(lines) + "\n") if lines else "",
-                                    encoding="utf-8")
+    store.write_private_text(out_dir / "ok.txt",
+                             ("\n".join(lines) + "\n") if lines else "")
     return len(lines)
 
 

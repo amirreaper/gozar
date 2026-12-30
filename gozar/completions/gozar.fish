@@ -2,7 +2,7 @@
 # Do not edit by hand: python3 tools/gen-completions.py rewrites it,
 # and tests/test_contracts.py fails when it is out of date.
 
-set -l gozar_cmds discover check loop connect swap run pick hop drop list status verify calibrate sources config selfcheck diag doctor completion engine
+set -l gozar_cmds discover check loop connect swap run pick hop drop list export status verify calibrate sources config selfcheck diag doctor completion engine
 complete -c gozar -f
 
 # subcommands
@@ -16,6 +16,7 @@ complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a pick -d "I
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a hop -d "Through ONE pinned carrier node (hop mode)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a drop -d "Delete a node from state by id or index"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a list -d "Show best and backup nodes"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a export -d "Print share links from the pool (best/bak/gen)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a status -d "Overall stats and active config"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a verify -d "Do the NODES really tunnel? (exit-IP proof)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a calibrate -d "Measure YOUR line and propose fast/keep ping ceilings and best/bak/gen counts instead of hard-coded guesses"
@@ -328,6 +329,15 @@ complete -c gozar -n "__fish_seen_subcommand_from list" -l drop -r -d "row numbe
 complete -c gozar -n "__fish_seen_subcommand_from list" -l recheck -d "re-test all stored nodes now"
 complete -c gozar -n "__fish_seen_subcommand_from list" -o nf -l fast-n -r -d "how many FAST rows to show (default: config fast_n / best_n)"
 complete -c gozar -n "__fish_seen_subcommand_from list" -o nt -l connected-n -r -d "how many CONNECTED rows to show in total (best+bak); the extra ones are the slower/unproven-but-working nodes"
+
+# export
+complete -c gozar -n "__fish_seen_subcommand_from export" -s c -l config -r -F -d "Config file path (default: config.json)"
+complete -c gozar -n "__fish_seen_subcommand_from export" -s v -l verbose -d "Verbose logging"
+complete -c gozar -n "__fish_seen_subcommand_from export" -s q -l quiet -d "Warnings and results only (less log noise)"
+complete -c gozar -n "__fish_seen_subcommand_from export" -l version -d "Show app name and version"
+complete -c gozar -n "__fish_seen_subcommand_from export" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
+complete -c gozar -n "__fish_seen_subcommand_from export" -l from -r -a "best bak gen all" -d "Which list to export (default: best)"
+complete -c gozar -n "__fish_seen_subcommand_from export" -l redact -d "mask credentials (UUID/password/key) in the printed links"
 
 # status
 complete -c gozar -n "__fish_seen_subcommand_from status" -s c -l config -r -F -d "Config file path (default: config.json)"
