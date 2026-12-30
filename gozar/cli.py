@@ -1720,17 +1720,54 @@ def cmd_completion(shell: str, install=None):
     if install is None:
         sys.stdout.write(body)
         return 0
-    home = _P.home()
-    dest = _P(install).expanduser() if install else {
-        "fish": home / ".config" / "fish" / "completions" / "gozar.fish",
-        "bash": home / ".local" / "share" / "bash-completion" / "completions" / "gozar",
-        "zsh": home / ".zfunc" / "_gozar",
-    }[shell]
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(body)
-    print(f"  installed: {dest}")
-    if install:                                # an explicit path: no advice
+    if install:                                # explicit path: exactly there
+        dest = _P(install).expanduser()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(body)
+        print(f"  installed: {dest}")
         return 0
+    # Default install (2.8.1): honor XDG dirs — with XDG_CONFIG_HOME set,
+    # fish reads $XDG_CONFIG_HOME/fish/completions, so hardcoding ~/.config
+    # installed the new file where fish never looks and the stale copy won.
+    # Also sweep every other user-writable spot fish/bash actually read: an
+    # old gozar.fish there shadows the fresh one, so update it in place.
+    home = _P.home()
+    xdg_config = _P(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    xdg_data = _P(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+    if shell == "fish":
+        candidates = [
+            xdg_config / "fish" / "completions" / "gozar.fish",
+            home / ".config" / "fish" / "completions" / "gozar.fish",
+            xdg_data / "fish" / "vendor_completions.d" / "gozar.fish",
+            home / ".local" / "share" / "fish" / "vendor_completions.d" / "gozar.fish",
+        ]
+    elif shell == "bash":
+        candidates = [
+            xdg_data / "bash-completion" / "completions" / "gozar",
+            home / ".local" / "share" / "bash-completion" / "completions" / "gozar",
+        ]
+    else:
+        candidates = [home / ".zfunc" / "_gozar"]
+    written, seen = [], set()
+    for dest in candidates:
+        if dest in seen:
+            continue
+        seen.add(dest)
+        if dest.exists():
+            try:
+                head = dest.read_text(encoding="utf-8", errors="ignore")[:300]
+            except OSError:
+                head = ""
+            if "gozar" not in head:
+                print(f"  skipped {dest} (exists, but is not a gozar completion)")
+                continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(body)
+        written.append(dest)
+        print(f"  installed: {dest}")
+    if len(written) > 1:
+        print(f"  ({len(written)} locations updated — the shell reads the "
+              "first one on its completion path)")
     if shell == "bash":
         print("  bash reads that path when bash-completion is loaded "
               "(`source /usr/share/bash-completion/bash_completion`, or just "
@@ -2355,7 +2392,7 @@ def help_text(parser, color: bool | None = None) -> str:
     from . import display as D
     if color is None:
         color = D.tty()
-    b = (lambda t: D.c(D.BLD, t)) if color else (lambda t: t)
+    b = (lambda t: D.c(D.BOLD, t)) if color else (lambda t: t)
     dim = (lambda t: D.c(D.GRY, t)) if color else (lambda t: t)
     acc = (lambda t: D.c(D.CYN, t)) if color else (lambda t: t)
 

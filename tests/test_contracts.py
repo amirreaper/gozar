@@ -1993,6 +1993,7 @@ def main() -> int:
     t_carrier_stability_277()
     t_hop_278()
     t_release_280()
+    t_release_281()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3317,6 +3318,67 @@ def t_release_280() -> None:
     check("READMEs document hop mode in both languages",
           "Hop mode" in (ROOT / "README.md").read_text()
           and "حالت hop" in (ROOT / "README-FA.md").read_text())
+
+
+def t_release_281() -> None:
+    """2.8.1 field fixes: (1) `gozar -h` crashed on a real tty — help_text
+    used D.BLD, display exports BOLD; piped test output never took the
+    color path. (2) `completion --install` ignored XDG_CONFIG_HOME, so fish
+    kept reading the stale copy. (3) discover's known phase prefiltered
+    stored nodes through a cheap TCP probe, so probe-failing stored nodes
+    kept stale good verdicts/tiers forever."""
+    # 1) every D.<CONST> the codebase touches must exist in display
+    import re as _re
+    from gozar import display as _D
+    exported = {n for n in dir(_D) if n.isupper()}
+    bad = set()
+    for _f in (ROOT / "gozar").glob("*.py"):
+        for _m in _re.finditer(r"\bD\.([A-Z_][A-Z0-9_]*)", _f.read_text(encoding="utf-8")):
+            if _m.group(1).isupper() and _m.group(1) not in exported:
+                bad.add((_f.name, _m.group(1)))
+    check("every D.<CONST> used exists in gozar.display (no BLD ghosts)",
+          not bad, str(sorted(bad)))
+    from gozar.cli import build_parser, help_text
+    try:
+        _txt = help_text(build_parser(), color=True)
+        _ok = "gozar" in _txt
+    except Exception as _e:                            # noqa: BLE001
+        _ok = False
+        _txt = repr(_e)
+    check("help_text(color=True) renders without crashing (the tty path)",
+          _ok, _txt[:200])
+
+    # 2) completion --install honors XDG and sweeps stale copies
+    import os as _os, subprocess as _sp3, sys as _sys3, tempfile as _tf
+    with _tf.TemporaryDirectory() as _td:
+        _home = Path(_td) / "home"
+        _xdg = Path(_td) / "xdg"
+        for _d, _tag in ((_home / ".config" / "fish" / "completions", "OLD-HOME"),
+                         (_xdg / "fish" / "completions", "OLD-XDG")):
+            _d.mkdir(parents=True)
+            (_d / "gozar.fish").write_text(f"# {_tag} gozar stale\n", encoding="utf-8")
+        _env = dict(_os.environ, HOME=str(_home), XDG_CONFIG_HOME=str(_xdg))
+        _env.pop("XDG_DATA_HOME", None)
+        _r = _sp3.run([_sys3.executable, "-m", "gozar", "completion", "fish",
+                       "--install"], capture_output=True, text=True,
+                      timeout=120, cwd=str(ROOT), env=_env)
+        _hx = (_xdg / "fish" / "completions" / "gozar.fish").read_text(encoding="utf-8")
+        _hh = (_home / ".config" / "fish" / "completions" / "gozar.fish").read_text(encoding="utf-8")
+        check("completion --install updates the XDG fish dir AND the "
+              "~/.config copy (no stale shadow left)",
+              _r.returncode == 0 and _hx.startswith("# fish completion")
+              and _hh.startswith("# fish completion")
+              and "OLD-HOME" not in _hh and "OLD-XDG" not in _hx,
+              (_r.returncode, _r.stdout[-200:], _r.stderr[-200:]))
+
+    # 3) known phase: full verdicts, no probe prefilter, dead corpses skipped
+    dsrc = (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8")
+    _seg = dsrc[dsrc.index("Re-checking %d known good nodes first"):]
+    _seg = _seg[:_seg.index("Goals met from the user/known pool")]
+    check("known phase runs the full test (no TCP-probe prefilter)",
+          "await probe(known" not in _seg and "test_cfgs(" in _seg)
+    check("known phase skips dead-tier corpses",
+          'r.get("tier") != "dead"' in dsrc)
 
 def t_docs_document_the_flags():
     """Flags that exist in the parser must exist in the docs, or nobody finds them.

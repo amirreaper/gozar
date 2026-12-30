@@ -1363,8 +1363,10 @@ async def discover(cfg, state, state_path: Path):
             continue
         _ck = store.ident(_c)
         known_key.setdefault(_ck, _k)
+        # 2.8.1: dead-tier corpses are not retested every run; everything
+        # else stored gets a FULL verdict below (no probe prefilter).
         if (r.get("successes", 0) > 0 and _c["type"] in cfg["protocols"]
-                and _ck not in _known_seen):
+                and r.get("tier") != "dead" and _ck not in _known_seen):
             _known_seen.add(_ck)
             known.append(_c)
 
@@ -1541,14 +1543,14 @@ async def discover(cfg, state, state_path: Path):
 
         if known and fast_total < best_n and not stop_event.is_set():
             log.info("Re-checking %d known good nodes first...", len(known))
-            kcfgs = await probe(known, cfg.get("probe_concurrency", 400),
-                                cfg.get("probe_timeout", 3.5),
-                                pace_ms=cfg.get("probe_pace_ms", 0),
-                                breaker_window=cfg.get("probe_breaker_window", 0),
-                                breaker_pause_s=cfg.get("probe_breaker_pause_s", 20),
-                                stop_event=stop_event,
-                                retries=int(cfg.get("probe_retries", 1)))
-            kcfgs = _condition_filter(kcfgs, cfg)
+            # 2.8.1 (user field report): stored nodes get a FULL test, no
+            # cheap TCP-probe prefilter. The probe used to silently drop
+            # knowns on filtered lines before the real test ran, so their
+            # stale good verdict (and tier, even in best.txt) survived week
+            # after week. Full verdicts now: slowed -> demoted this run,
+            # disconnected -> out of the lists this run, and any goal gap
+            # is hunted fresh by the cascade below in the same run.
+            kcfgs = _condition_filter(list(known), cfg)
             kcfgs = _sort_and_interleave(kcfgs, cfg["protocols"],
                                          load_open_sni(resolve_data_dir(cfg)))
             sampled_n[0] += len(kcfgs)
