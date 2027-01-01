@@ -43,7 +43,8 @@ from .state import (_archive_root, _collect_run_rows,
 
 INTERRUPTED = False
 INTERRUPTED = False
-async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
+async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None,
+               pause_event=None, manage_signals: bool = True):
     """Tiered cascade discover. Tests each tier's new configs before fetching
     the next tier. Stops early when best_n fast nodes found. Persists every
     found node incrementally in real time and saves cleanly on Ctrl+C."""
@@ -214,10 +215,17 @@ async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
 
     if stop_event is None:
         stop_event = asyncio.Event()
-    RUN_TASK[0] = asyncio.current_task()
-    _install_sigint(stop_event,
-                    force_save=lambda: _flush_state_and_outputs(
-                        cfg, state, state_path, baseline, fast_thr))
+    if manage_signals:
+        # 2.9.17: embedded discovers (Ctrl+F background find inside a live
+        # connect session) pass manage_signals=False \u2014 the SESSION owns
+        # SIGINT/SIGTERM there; installing ours would replace its handler
+        # (loop.add_signal_handler overwrites) and never restore it, so a
+        # later Ctrl+C exited 130 through the wrong handler. Cancellation
+        # of the find task is the stop mechanism in that mode.
+        RUN_TASK[0] = asyncio.current_task()
+        _install_sigint(stop_event,
+                        force_save=lambda: _flush_state_and_outputs(
+                            cfg, state, state_path, baseline, fast_thr))
     total_alive = 0
     total_target_ok = 0
     total_tested = 0
@@ -333,7 +341,7 @@ async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
                 ucfgs, cfg, start_fast=0,
                 on_progress=_progress("[user] ", best_n),
                 stop_event=stop_event, on_result=_on_live_result,
-                retry_failed_once=True)
+                retry_failed_once=True, pause_event=pause_event)
             for uc, ur in results:
                 if ur.get("alive"):
                     log.info("  [user ✓] %-10s %s:%s | echo=%sms target_ok=%s (%s)",
@@ -372,7 +380,7 @@ async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
                 early_stop_fast=0,
                 on_progress=_progress("[known] ", best_n),
                 stop_event=stop_event, on_result=_on_live_result,
-                retry_failed_once=True,
+                retry_failed_once=True, pause_event=pause_event,
                 goal_reached=_goals_met, goal_reason=_stop_reason)
             a = sum(1 for _, r in results if r.get("alive"))
             t = sum(1 for _, r in results if _proved_result(r))
@@ -484,6 +492,7 @@ async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
                     cfgs, cfg, start_fast=fast_total, early_stop_fast=0,
                     on_progress=_progress(f"[{tier_name}] ", best_n),
                     stop_event=stop_event, on_result=_on_live_result,
+                    pause_event=pause_event,
                     goal_reached=_goals_met, goal_reason=_stop_reason)
                 a = sum(1 for _, r in results if r.get("alive"))
                 tk = sum(1 for _, r in results if _proved_result(r))

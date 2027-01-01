@@ -177,10 +177,22 @@ async def prepare_exit_proof(cfg: dict) -> None:
         log.warning("Could not determine your own public IP — exit-IP leak "
                     "verification is DISABLED for this run (nodes are still "
                     "tested, but 'alive' is not proof of tunneling)")
+async def _wait_hold(pause_event, stop_event=None):
+    """2.9.17: while `pause_event` is set (background find yielding to the
+    user's own traffic), workers wait BEFORE pulling the next chunk —
+    in-flight tests finish, nothing new starts. A set stop_event always
+    releases the wait so the run can end."""
+    while pause_event is not None and pause_event.is_set():
+        if stop_event is not None and stop_event.is_set():
+            return
+        await asyncio.sleep(1.0)
+
+
 async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
                     stop_event: asyncio.Event | None = None, start_fast: int = 0,
                     on_result=None, goal_reached=None, goal_reason=None,
-                    retry_failed_once: bool = False):
+                    retry_failed_once: bool = False,
+                    pause_event: asyncio.Event | None = None):
     """Test configs with sing-box, batching many nodes per process.
     Calls `on_result(cfg, res)` immediately as each individual node completes so
     state & outputs are persisted incrementally in real time.
@@ -315,6 +327,7 @@ async def test_cfgs(cfgs, cfg_set, on_progress=None, early_stop_fast=0,
         while True:
             if _should_stop():
                 return
+            await _wait_hold(pause_event, stop_event)   # 2.9.17 bgfind yield
             chunk = []
             for _ in range(batch_size):
                 try:

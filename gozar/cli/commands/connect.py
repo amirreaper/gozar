@@ -47,10 +47,13 @@ def cmd_connect(cfg, mode, port, pin, source, pretest=True,
                  len(best_recs) + len(bak_recs) + len(gen_recs),
                  len(best_recs), len(bak_recs), len(gen_recs))
     data, _ = _paths(cfg)
+    # 2.9.17: Ctrl+F background find into the main pool (pauses while the
+    # user's own traffic flows); the session also meters its traffic.
+    _bgfind = {"cfg": cfg_for_test(cfg), "kind": "main"}
     rc = asyncio.run(connect.run_connect(
         data, mode=mode, port=port, pin_index=pin, source=source,
         allow_no_target=allow_no_target,
-        quic_block=bool(cfg.get("quic_block", False))))
+        quic_block=bool(cfg.get("quic_block", False)), bgfind=_bgfind))
     # 2.9.15: session keys on the default path too. Ctrl+N/Ctrl+P walk the
     # candidate list; Ctrl+D deletes the node (already gone from the fresh
     # list, so the same index now points at the next one) and advances.
@@ -96,7 +99,7 @@ def cmd_connect(cfg, mode, port, pin, source, pretest=True,
         rc = asyncio.run(connect.run_connect(
             data, mode=mode, port=port, pin_index=_idx, source=source,
             allow_no_target=allow_no_target,
-            quic_block=bool(cfg.get("quic_block", False))))
+            quic_block=bool(cfg.get("quic_block", False)), bgfind=_bgfind))
     if rc in (3, 10, 11):
         log.info("connect: session ended")
         rc = 0

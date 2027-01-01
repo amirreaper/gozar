@@ -207,7 +207,7 @@ gozar loop --check-interval 900  # keep the pool fresh forever
 
 ## `gozar connect`
 
-Brings up a local mixed proxy (SOCKS5+HTTP) or a full TUN tunnel using the auto urltest group. Single-node sessions (--pin, or one-node pools) support session keys: Ctrl+N next · Ctrl+P previous · Ctrl+D delete this node and advance · Ctrl+C stop.
+Brings up a local mixed proxy (SOCKS5+HTTP) or a full TUN tunnel using the auto urltest group. Single-node sessions (--pin, or one-node pools) support session keys: Ctrl+N next · Ctrl+P previous · Ctrl+D delete this node and advance · Ctrl+C stop. Ctrl+F starts a background find for replacements (fast + target-ok goals; it pauses while your own traffic flows); every session meters its traffic and reports it on exit.
 
 | پرچم | کارش |
 |---|---|

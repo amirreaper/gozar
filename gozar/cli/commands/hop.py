@@ -214,6 +214,7 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
     pin = (meta_doc or {}).get("carrier")
     carrier_cfgd = None
     _pin_sink: list = []
+    _carrier_meta_box: dict = {}   # 2.9.17: meta for Ctrl+F tun2 finds
     _pin_rejected = False
     if pin and (best or bak):
         pool = dict(store.load(sp))
@@ -227,6 +228,7 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
             carrier_cfgd, _cm = asyncio.run(find_carrier_keyed(
                 tc, pool, max_ms=max_ms, pin=pin, hunt=False, find_n=1,
                 pin_choice_sink=_pin_sink))
+            _carrier_meta_box["meta"] = _cm
         except carrier_mod.CarrierError:
             carrier_cfgd = None
             _pin_rejected = True
@@ -267,6 +269,7 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
                 carrier_cfgd, _cm2 = asyncio.run(find_carrier_keyed(
                     _tc2, _pool2, max_ms=max_ms, pin=pin, hunt=False,
                     find_n=1, pin_choice_sink=_pin_sink))
+                _carrier_meta_box["meta"] = _cm2
             except carrier_mod.CarrierError:
                 if _pin_sink and _pin_sink[-1] == "abort":
                     log.info("hop: cancelled at the pinned-carrier prompt.")
@@ -380,7 +383,12 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
         rc = asyncio.run(connect_mod.run_connect(
             data, mode=mode, port=port, pin_index=0, source="best",
             recs=[rec], quic_block=bool(cfg.get("quic_block", False)),
-            carrier_cfg=carrier_cfgd))
+            carrier_cfg=carrier_cfgd,
+            # 2.9.17 Ctrl+F: hunt replacements THROUGH this carrier while
+            # connected (tun2 state; the walk refreshes its queue below)
+            bgfind={"cfg": cfg_for_test(cfg), "kind": "tun2",
+                    "carrier_cfg": carrier_cfgd,
+                    "meta": _carrier_meta_box.get("meta")}))
         if rc == 3:
             log.info("hop: %s:%s deleted from the pool — advancing to the "
                      "next node (Ctrl+C disconnects)...",
@@ -434,6 +442,13 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
                          cur.get("server"), cur.get("server_port"))
                 continue
             nxt = _next_candidate()
+            if nxt is None:
+                # 2.9.17: a Ctrl+F background find may have landed new
+                # candidates in the tun2 pool meanwhile \u2014 refresh first.
+                tstate, meta_doc, best, bak = _load()
+                queue.extend(r for r in (best + bak)
+                             if r.get("raw") not in tried)
+                nxt = _next_candidate()
             if nxt is None:
                 if not _hop_ask("hop: no next tun2 node left. Search for "
                                 "one now? [Y/n] "):

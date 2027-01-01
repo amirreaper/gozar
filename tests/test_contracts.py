@@ -2063,6 +2063,7 @@ def main() -> int:
     t_release_2914()
     t_release_2915()
     t_release_2916()
+    t_release_2917()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3470,7 +3471,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.16", _gz.__version__ == "2.9.16", _gz.__version__)
+    check("version is 2.9.17", _gz.__version__ == "2.9.17", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3851,6 +3852,88 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_2917() -> None:
+    """2.9.17 Ctrl+F background find + session traffic meter (field
+    request: while connected, hunt replacements in the background without
+    hurting the live connection): the find asks fast/target-ok goals
+    (defaults 9/13), runs at concurrency 3, and yields to the user's own
+    traffic \u2014 a watcher on sing-box's Clash API totals sets a pause
+    event that discover's test workers wait on. Every connect session
+    meters its traffic the same way (localhost polls only) and reports
+    totals on exit. Hop finds through the pinned carrier into the tun2
+    pool (the session walk refreshes its queue from it); default finds
+    into the main pool."""
+    import asyncio as _aio17, threading as _th17
+    from gozar.connect.connect import (_clash_totals as _clt17,
+                                       _human_bytes as _hb17,
+                                       _parse_find_goals as _pfg17)
+    check("2917: find-goal parsing (defaults 9/13, clamp, conn>=fast)",
+          _pfg17("") == (9, 13) and _pfg17("5") == (5, 13)
+          and _pfg17("5 20") == (5, 20) and _pfg17("abc") == (9, 13)
+          and _pfg17("0 0") == (9, 13) and _pfg17("999") == (50, 50)
+          and _pfg17("3 2") == (3, 3) and _pfg17("7, 30") == (7, 30),
+          [_pfg17(x) for x in ("", "5", "5 20", "abc", "0 0", "999", "3 2")])
+    check("2917: human byte formatting",
+          _hb17(0) == "0 B" and _hb17(512) == "512 B"
+          and _hb17(1024) == "1.0 KB" and _hb17(1536) == "1.5 KB"
+          and _hb17(1048576) == "1.0 MB" and _hb17(2684354560) == "2.5 GB",
+          [_hb17(x) for x in (0, 512, 1024, 1536, 1048576, 2684354560)])
+    from http.server import BaseHTTPRequestHandler as _HB17
+    from http.server import ThreadingHTTPServer as _HS17
+    class _H17(_HB17):
+        def do_GET(self):
+            _b = b'{"downloadTotal": 1048576, "uploadTotal": 2048}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(_b)))
+            self.end_headers()
+            self.wfile.write(_b)
+        def log_message(self, *a):
+            pass
+    _srv17 = _HS17(("127.0.0.1", 0), _H17)
+    _port17 = _srv17.server_address[1]
+    _th17.Thread(target=_srv17.serve_forever, daemon=True).start()
+    try:
+        _tot17 = _clt17(_port17)
+        _dead17 = _clt17(_port17 + 9)
+    finally:
+        _srv17.shutdown()
+    check("2917: clash totals parsed; dead port -> None (meter off, no crash)",
+          _tot17 == (1048576, 2048) and _dead17 is None, (_tot17, _dead17))
+    from gozar.hunt.pipeline import _wait_hold as _wh17
+    async def _hold_test17():
+        _p = _aio17.Event()
+        _p.set()
+        _t = _aio17.ensure_future(_wh17(_p))
+        await _aio17.sleep(0.25)
+        _held = not _t.done()
+        _p.clear()
+        await _aio17.wait_for(_t, 2)
+        _s = _aio17.Event()
+        _p.set()
+        _t2 = _aio17.ensure_future(_wh17(_p, _s))
+        await _aio17.sleep(0.1)
+        _s.set()
+        await _aio17.wait_for(_t2, 2)
+        return _held
+    check("2917: _wait_hold blocks while paused, releases on clear/stop",
+          _aio17.run(_hold_test17()) is True)
+    _csrc17 = (ROOT / "gozar" / "connect" / "connect.py").read_text(encoding="utf-8")
+    _runsrc17 = (ROOT / "gozar" / "hunt" / "run.py").read_text(encoding="utf-8")
+    _pipesrc17 = (ROOT / "gozar" / "hunt" / "pipeline.py").read_text(encoding="utf-8")
+    _hopsrc17 = (ROOT / "gozar" / "cli" / "commands" / "hop.py").read_text(encoding="utf-8")
+    _ccsrc17 = (ROOT / "gozar" / "cli" / "commands" / "connect.py").read_text(encoding="utf-8")
+    check("2917: Ctrl+F wiring (banner key, toggle, watcher, clash meter, pause threading)",
+          '"Ctrl+F", "background find"' in _csrc17 and "_toggle_find" in _csrc17
+          and "_watch_activity" in _csrc17 and "clash_api" in _csrc17
+          and "traffic this session" in _csrc17
+          and "_wait_hold" in _pipesrc17
+          and _runsrc17.count("pause_event=pause_event") >= 3
+          and "manage_signals" in _runsrc17 and "manage_signals=False" in _csrc17
+          and '"kind": "tun2"' in _hopsrc17 and '"kind": "main"' in _ccsrc17
+          and "bgfind=_bgfind" in _ccsrc17)
 
 
 def t_release_2916() -> None:

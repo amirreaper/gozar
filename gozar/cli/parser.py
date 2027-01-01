@@ -480,7 +480,10 @@ def build_parser():
                                     "Single-node sessions (--pin, or one-node pools) "
                                     "support session keys: Ctrl+N next \u00b7 Ctrl+P previous "
                                     "\u00b7 Ctrl+D delete this node and advance \u00b7 "
-                                    "Ctrl+C stop.")
+                                    "Ctrl+C stop. Ctrl+F starts a background find for "
+                                    "replacements (fast + target-ok goals; it pauses "
+                                    "while your own traffic flows); every session "
+                                    "meters its traffic and reports it on exit.")
     cn.add_argument("--no-pretest", action="store_true",
                     help="skip the connect pre-test (connect may then pick a dead node)")
     cn.add_argument("--mode", choices=["proxy", "tun"], default=None,
