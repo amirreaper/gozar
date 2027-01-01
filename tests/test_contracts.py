@@ -32,6 +32,24 @@ FAILS: list[str] = []
 PASSES: list[str] = []
 
 
+def _hunt_src() -> str:
+    """All source of the hunt PACKAGE concatenated (2.9.4 split)."""
+    base = ROOT / "gozar" / "hunt"
+    parts = []
+    for rel in ("context.py", "gather.py", "pipeline.py", "state.py", "run.py"):
+        parts.append((base / rel).read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
+def _probe_src() -> str:
+    """All source of the probe PACKAGE concatenated (2.9.4 split)."""
+    base = ROOT / "gozar" / "probe"
+    parts = []
+    for rel in ("engine.py", "tester.py"):
+        parts.append((base / rel).read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
 def _cli_src() -> str:
     """All source of the cli PACKAGE concatenated (2.9.3 split cli.py).
 
@@ -1084,7 +1102,7 @@ def t_source_yield() -> None:
         check("rank_sources: proven first, weak last",
               ranked[0] == "https://x/a" and ranked[-1] == "https://x/b")
         # discover tags candidates with their source URL (yield attribution)
-        dsrc = (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8")
+        dsrc = _hunt_src()
         check("discover tags _src_url and persists per-tier yield",
               'cfg["_src_url"] = u' in dsrc
               and "update_source_yield(data_dir_hint[0], dict(per_src))" in dsrc)
@@ -1131,7 +1149,7 @@ def t_protocol_supply() -> None:
     check("hy2 cap knobs exist in defaults with sane values",
           _D.get("hy2_up_mbps") == 30 and _D.get("hy2_down_mbps") == 80)
     from gozar.sources import PROTOCOL_SOURCES as _PS
-    dsrc = (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8")
+    dsrc = _hunt_src()
     check("tuic dedicated source registered + injected into measured tier",
           bool(_PS.get("tuic")) and 'PROTOCOL_SOURCES.get("tuic"' in dsrc)
 
@@ -1406,7 +1424,7 @@ def t_wireguard_and_tier_sampling():
     check("the extractor keeps wireguard:// links", len(got) == 2)
 
     # tiers are bounded by SIZE, not by protocol/company
-    src = (ROOT / "gozar" / "discover.py").read_text()
+    src = _hunt_src()
     check("the cascade samples a big tier instead of truncating it",
           "random.shuffle(_ks)" in src and "tier_max" in src)
     from gozar.config import DEFAULTS
@@ -1565,7 +1583,7 @@ def t_default_is_alive_and_usable():
     check("_write_outputs uses the live rule, not require_target=bool(targets)",
           "live.choose_lists" in _wo
           and 'require_target=bool(cfg.get("targets"))' not in src)
-    flush = (ROOT / "gozar" / "discover.py").read_text()
+    flush = (ROOT / "gozar" / "hunt" / "state.py").read_text()
     _fl = flush[flush.index("def _flush_state_and_outputs"):flush.index("def _install_sigint")]
     check("the interrupted-run flush uses the same rule (choose_lists)",
           "live.choose_lists" in _fl)
@@ -1643,14 +1661,14 @@ def t_list_vs_alive_and_ghosts():
           len(st) == 1 and st[key]["alive_now"] is False)
 
     # 2. the same node under a second key is merged, not kept twice
-    src = (ROOT / "gozar" / "discover.py").read_text()
+    src = _hunt_src()
     check("check() maps a config back to the stored record",
           "cfg_key" in src and "key_of" in src)
     check("check() merges duplicate records instead of keeping ghosts",
           "merged %d duplicate record" in src)
 
     # 3. the 204 canary is valid page proof
-    code = (ROOT / "gozar" / "runner.py").read_text()
+    code = _probe_src()
     check("a generate_204 answer counts as a real page",
           "_canary" in code and "st == 204" in code)
     from gozar.config import DEFAULTS
@@ -1671,7 +1689,7 @@ def t_reset_and_list_mode():
     check("--list-mode is a documented choice",
           "--list-mode" in src and "choices=[\"target\", \"live\"]" in src)
     # one progress line per count
-    ct = (ROOT / "gozar" / "discover.py").read_text()
+    ct = _hunt_src()
     check("progress is announced once per count, not twice",
           "_LAST_PROGRESS" in ct)
 
@@ -1726,7 +1744,7 @@ def t_honest_page_proof() -> None:
           live.verdict(rec2))
 
     # The runner must expose the two new facts it learned from the body.
-    src = (ROOT / "gozar" / "runner.py").read_text()
+    src = _probe_src()
     check("runner records target_shell", '"target_shell"' in src)
     check("runner records target_bytes", '"target_bytes"' in src)
     st = (ROOT / "gozar" / "store.py").read_text()
@@ -1875,7 +1893,7 @@ def t_target_detection() -> None:
     check("the wall ratio is measured, not guessed",
           "_SHELL_MAX_TEXT_RATIO" in (ROOT / "gozar" / "checker.py").read_text())
 
-    runner = (ROOT / "gozar" / "runner.py").read_text()
+    runner = _probe_src()
     check("a 2xx shell still counts as REACHED (the tunnel worked)",
           'rec["reached"] = bool(' in runner
           and "ANSWERED over the tunnel" in runner)
@@ -1901,7 +1919,7 @@ def t_sigint_is_bounded() -> None:
           "asyncio.wait_for(pump_task" in runner_src)
     check("a second Ctrl+C exits instead of waiting again",
           "_sigint_seen" in runner_src and "os._exit(130)" in runner_src)
-    ct_src = (ROOT / "gozar" / "discover.py").read_text()
+    ct_src = _hunt_src()
     check("a signal cancels the running task, not just a flag",
           "RUN_TASK" in ct_src and "task.cancel()" in ct_src)
     check("feedback is printed before the cancel",
@@ -2032,6 +2050,7 @@ def main() -> int:
     t_release_291()
     t_release_292()
     t_release_293()
+    t_release_294()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2079,7 +2098,7 @@ def t_data_dir_is_one_place():
 
     # no module may re-derive the path by hand
     offenders = []
-    for f in (root / "gozar").glob("*.py"):
+    for f in (root / "gozar").rglob("*.py"):
         for i, line in enumerate(f.read_text().splitlines(), 1):
             # building a Path from the raw value is the bug; merely comparing
             # the value (== "auto") is how the source is reported to the user.
@@ -2377,7 +2396,7 @@ def t_goals_stop_the_hunt():
     Both goals must hold (`fast AND connected`), the counts must come from the
     per-result sets, and the stop must say why it stopped.
     """
-    src = (ROOT / "gozar" / "discover.py").read_text()
+    src = _hunt_src()
     check("one helper answers 'are we done'",
           "def _goals_met() -> bool:" in src)
     check("one helper explains why the hunt stopped",
@@ -2710,7 +2729,7 @@ def t_target_verdicts():
     check("per-target verdicts are stored fresh",
           tn.get("https://en.wikipedia.org/wiki/Main_Page", {}).get("security") == "blocked"
           and tn.get("https://api.telegram.org/", {}).get("ok") is True)
-    src = (ROOT / "gozar" / "runner.py").read_text()
+    src = _probe_src()
     check("target fetches use the capped verdict read",
           "_fetch_timed(" in src and "target_body_cap_heavy" in src)
     check("capped read streams instead of resp.read()",
@@ -2843,11 +2862,12 @@ def t_line_change_resilience():
     # ── probe retry rescues a one-SYN failure; retries=0 does not ──
     async def _probe_rescue() -> None:
         calls = {"n": 0}
-        orig = ct.tcp_ping
+        from gozar.hunt import pipeline as _pl
+        orig = _pl.tcp_ping
         async def flaky(host, port, timeout=4.0):
             calls["n"] += 1
             return None if calls["n"] == 1 else 42.0
-        ct.tcp_ping = flaky
+        _pl.tcp_ping = flaky
         try:
             kept = await ct.probe(
                 [{"type": "vless", "server": "h", "server_port": 443}],
@@ -2861,13 +2881,14 @@ def t_line_change_resilience():
             check("retries=0 keeps the old one-shot behaviour",
                   kept0 == [] and calls["n"] == 1)
         finally:
-            ct.tcp_ping = orig
+            _pl.tcp_ping = orig
     asyncio.run(_probe_rescue())
 
     # ── in-tunnel retry: one lost burst must not kill a stored node ──
     async def _runner_retry() -> None:
         state = {"n": 0}
-        orig = runner._test_via_socks
+        from gozar.probe import tester as _tester
+        orig = _tester._test_via_socks
         async def flaky(port, url, timeout, ua, ssl):
             state["n"] += 1
             if "generate_204" in url and state["n"] == 1:
@@ -2875,8 +2896,8 @@ def t_line_change_resilience():
             if "generate_204" in url:
                 return 204, b"", {}
             return 200, b"<html>real page content here</html>", {}
-        runner._test_via_socks = flaky
-        _orig_fetch = runner._fetch_timed
+        _tester._test_via_socks = flaky
+        _orig_fetch = _tester._fetch_timed
 
         async def flaky_fetch(port, url, ua, ssl, total_timeout, body_cap):
             return {"status": 200, "headers": {},
@@ -2884,7 +2905,7 @@ def t_line_change_resilience():
                     "complete": True, "timed_out": False,
                     "ms_headers": 10.0, "ms_total": 12.0, "error": None}
 
-        runner._fetch_timed = flaky_fetch
+        _tester._fetch_timed = flaky_fetch
         try:
             args = dict(exit_urls=[], verify_exit=False,
                         page_urls=["https://example.com/"])
@@ -2900,8 +2921,8 @@ def t_line_change_resilience():
             check("without retry_once the same burst is fatal (discover path)",
                   r2["alive"] is False)
         finally:
-            runner._test_via_socks = orig
-            runner._fetch_timed = _orig_fetch
+            _tester._test_via_socks = orig
+            _tester._fetch_timed = _orig_fetch
     asyncio.run(_runner_retry())
 
     # ── baseline: unreachable hosts degrade, never crash ──
@@ -2912,7 +2933,7 @@ def t_line_change_resilience():
           "FIRST_COMPLETED" in (ROOT / "gozar" / "checker.py").read_text())
 
     # ── wiring: the fixes must be on the paths the user actually runs ──
-    src = (ROOT / "gozar" / "discover.py").read_text()
+    src = _hunt_src()
     check("discover maps known results to stored keys (no ghosts)",
           "known_key.get(store.ident" in src)
     check("discover counts each node once per run",
@@ -2925,7 +2946,7 @@ def t_line_change_resilience():
           "Pool now:" in src and "tier_counts(state)" in src)
     check("plan lines never format a raw baseline",
           'f"{baseline:.0f}' not in src)
-    rsrc = (ROOT / "gozar" / "runner.py").read_text()
+    rsrc = _probe_src()
     check("HTTP answers are not retried (only transport failures)",
           "_f[\"status\"] is None" in rsrc and "retry_once" in rsrc)
     psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
@@ -3020,7 +3041,7 @@ def t_strict_proof_273() -> None:
     # (last_verdict is colour-wrapped; the word itself must be present)
     check("last verdict says thin_body", "thin_body" in _lv(rec))
 
-    runner_src = (ROOT / "gozar" / "runner.py").read_text()
+    runner_src = _probe_src()
     check("page proof skips canaries when a heavy URL exists",
           "_has_heavy" in runner_src and "_evidence_ok" in runner_src)
     check("finalist proof requires EOF semantics + status reason",
@@ -3087,7 +3108,7 @@ def t_opening_block_274() -> None:
     check("summary check-kind says proved too",
           True)  # covered by discover-kind above; check-kind shares the code
 
-    dsrc = (ROOT / "gozar" / "discover.py").read_text()
+    dsrc = _hunt_src()
     check("discover+check both build the opening from opening_rows",
           dsrc.count("display.opening_rows(") >= 2)
     check("check panel counts proved results, not raw target_ok",
@@ -3114,7 +3135,7 @@ def t_fast_line_overlap_275() -> None:
     on weak/mid lines the probe stays byte-for-byte the sequential 2.7.4
     behaviour. Bench 2026-11-14: direct-fast wall -21% at conc 8, recall and
     leniency unchanged (0 false-ok in every scenario)."""
-    rsrc = (ROOT / "gozar" / "runner.py").read_text()
+    rsrc = _probe_src()
     check("both overlaps share the fast-line gate (derived conc >= 24)",
           rsrc.count('test_concurrency", 0) or 0) >= 24') >= 2,
           str(rsrc.count('test_concurrency", 0) or 0) >= 24')))
@@ -3176,8 +3197,8 @@ def t_carrier_276() -> None:
           str([c.get("type") for c, _r in cands]))
 
     csrc = (ROOT / "gozar" / "carrier.py").read_text()
-    dsrc = (ROOT / "gozar" / "discover.py").read_text()
-    rsrc = (ROOT / "gozar" / "runner.py").read_text()
+    dsrc = _hunt_src()
+    rsrc = _probe_src()
     clisrc = _cli_src()
     check("selection order is file > pin > pool > hunt, depth exactly 1",
           'source="file"' not in csrc and 'await _try(pairs, "file"' in csrc
@@ -3245,7 +3266,7 @@ def t_carrier_stability_277() -> None:
         C.validate_candidate = orig
 
     csrc = (ROOT / "gozar" / "carrier.py").read_text()
-    dsrc = (ROOT / "gozar" / "discover.py").read_text()
+    dsrc = _hunt_src()
     clisrc = _cli_src()
     psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
     check("first-fit stops at the first good carrier unless --carrier-find",
@@ -3370,7 +3391,7 @@ def t_release_281() -> None:
     from gozar import display as _D
     exported = {n for n in dir(_D) if n.isupper()}
     bad = set()
-    for _f in (ROOT / "gozar").glob("*.py"):
+    for _f in (ROOT / "gozar").rglob("*.py"):
         for _m in _re.finditer(r"\bD\.([A-Z_][A-Z0-9_]*)", _f.read_text(encoding="utf-8")):
             if _m.group(1).isupper() and _m.group(1) not in exported:
                 bad.add((_f.name, _m.group(1)))
@@ -3410,7 +3431,7 @@ def t_release_281() -> None:
               (_r.returncode, _r.stdout[-200:], _r.stderr[-200:]))
 
     # 3) known phase: full verdicts, no probe prefilter, dead corpses skipped
-    dsrc = (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8")
+    dsrc = _hunt_src()
     _seg = dsrc[dsrc.index("Re-checking %d known good nodes first"):]
     _seg = _seg[:_seg.index("Goals met from the user/known pool")]
     check("known phase runs the full test (no TCP-probe prefilter)",
@@ -3435,7 +3456,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.3", _gz.__version__ == "2.9.3", _gz.__version__)
+    check("version is 2.9.4", _gz.__version__ == "2.9.4", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3489,7 +3510,7 @@ def t_release_290() -> None:
     _keep.rmdir()
     check("_rm_workdir removes ONLY our own mkdtemp dirs (prefix+parent guard)",
           _guard_ok)
-    _rsrc = (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
+    _rsrc = _probe_src()
     _csrc = (ROOT / "gozar" / "carrier.py").read_text(encoding="utf-8")
     check("no fixed shared /tmp workdirs remain (sbtest/sbcarrier gone)",
           'Path("/tmp/sbtest")' not in _rsrc and '"sbcarrier"' not in _csrc
@@ -3631,7 +3652,7 @@ def t_release_291() -> None:
 
     # ---- wiring: sweep at flush + cli ending, revive reachable ----
     _cli = _cli_src()
-    _disc = (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8")
+    _disc = _hunt_src()
     check("every mutating cli ending sweeps to trash via _prune_archive",
           "def _prune_archive" in _cli and "sweep_dead" in _cli
           and _cli.count("_prune_archive(cfg,") >= 6
@@ -3656,8 +3677,8 @@ def t_release_292() -> None:
     from gozar import runner as _R
     from gozar import cli as _B
 
-    _allpy = "".join((ROOT / "gozar" / f.name).read_text(encoding="utf-8")
-                     for f in sorted((ROOT / "gozar").glob("*.py")))
+    _allpy = "".join(f.read_text(encoding="utf-8")
+                     for f in sorted((ROOT / "gozar").rglob("*.py")))
     check("exactly ONE create_subprocess_exec in the package (launch_singbox)",
           _allpy.count("create_subprocess_exec") == 1
           and callable(getattr(_R, "launch_singbox", None))
@@ -3757,10 +3778,50 @@ def t_release_293() -> None:
           _cli_src().count('add_argument("--carrier-find"') == 1
           and _cli_src().count('add_argument("--drop-dead"') == 2)
     check("pyproject ships the subpackages in the wheel",
-          'packages = ["gozar", "gozar.cli", "gozar.cli.commands"]'
+          'packages = ["gozar", "gozar.cli", "gozar.cli.commands", "gozar.probe", "gozar.hunt"]'
           in (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     check("gozar-dev ENTRY marker points at a real file",
           'ENTRY="gozar/cli/__init__.py"' in (ROOT / "gozar-dev").read_text(encoding="utf-8"))
+
+
+def t_release_294() -> None:
+    """2.9.4 modularization phase 3 \u2014 discover.py -> hunt/, runner.py -> probe/.
+
+    Behaviour identical; homes change. The shims (gozar.discover,
+    gozar.runner) re-export the old surfaces \u2014 including the SHARED
+    mutable lists cli/carrier set by index, and the checker names old
+    discover imported (ct.tcp_ping & friends)."""
+    import gozar.discover as _disc_shim
+    import gozar.runner as _runner_shim
+    from gozar.hunt import context as _ctx
+    from gozar.probe import engine as _peng, tester as _ptest
+
+    check("hunt/probe package files exist",
+          all((ROOT / rel).exists() for rel in (
+              "gozar/hunt/context.py", "gozar/hunt/gather.py",
+              "gozar/hunt/pipeline.py", "gozar/hunt/state.py",
+              "gozar/hunt/run.py", "gozar/probe/engine.py",
+              "gozar/probe/tester.py")))
+    check("shim identity: discover.discover/check ARE hunt.run's",
+          _disc_shim.discover is __import__("gozar.hunt.run", fromlist=["discover"]).discover
+          and _disc_shim.check is __import__("gozar.hunt.run", fromlist=["check"]).check)
+    check("shared mutable state: shim lists ARE context lists (same objects)",
+          _disc_shim.data_dir_hint is _ctx.data_dir_hint
+          and _disc_shim._fetch_proxy is _ctx._fetch_proxy
+          and _disc_shim.PROBE_MODE is _ctx.PROBE_MODE
+          and _disc_shim.POOLS is _ctx.POOLS)
+    check("runner shim re-exports both probe halves",
+          _runner_shim.launch_singbox is _peng.launch_singbox
+          and _runner_shim.build_outbound is _peng.build_outbound
+          and _runner_shim.test_config is _ptest.test_config
+          and _runner_shim._probe_socks_port is _ptest._probe_socks_port)
+    check("discover shim keeps the old checker namespace (ct.tcp_ping)",
+          all(hasattr(_disc_shim, n) for n in (
+              "tcp_ping", "measure_baseline", "compute_fast_threshold",
+              "load_open_sni", "DEFAULTS", "resolve_data_dir")))
+    check("the old monoliths are gone",
+          "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
+          and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
 
 
 def t_docs_document_the_flags():
