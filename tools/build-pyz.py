@@ -53,7 +53,7 @@ def main() -> int:
         stage.mkdir()
         # copy the package, minus caches
         shutil.copytree(ROOT / "gozar", stage / "gozar",
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyz"))
         (stage / "__main__.py").write_text(MAIN)
 
         target = OUT / "gozar.pyz"
