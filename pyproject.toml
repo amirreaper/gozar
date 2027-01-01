@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gozar"
-version = "2.9.4"
+version = "2.9.5"
 description = "Find, test and keep a working pool of free public proxy configs, then connect through the best of them."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -43,7 +43,8 @@ dev = ["setuptools>=68", "build", "twine", "ruff"]
 # shipped in the wheel's script directory (see MANIFEST.in + packaging/gozar).
 # NO [project.scripts] on purpose — see below.
 [tool.setuptools]
-packages = ["gozar", "gozar.cli", "gozar.cli.commands", "gozar.probe", "gozar.hunt"]
+packages = ["gozar", "gozar.cli", "gozar.cli.commands", "gozar.probe", "gozar.hunt", "gozar.pool", "gozar.core",
+    "gozar.links", "gozar.ui", "gozar.diag", "gozar.connect"]
 script-files = ["packaging/gozar"]
 
 [project.urls]

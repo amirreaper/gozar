@@ -1,5 +1,23 @@
 # تغییرات — gozar (سابقاً rahyab)
 
+## v2.9.5 — ۲۰۲۶-۱۱-۱۴ · تفکیک موتور، فاز ۴: درخت موضوعی کامل
+
+- **۲۲ ماژول تخت به پوشه‌های موضوعی منتقل شدند** — `pool/` (store, live,
+  output, archive)، `core/` (config, layout, thresholds)، `links/`
+  (parser, redact)، `probe/` (+checker, engines)، `hunt/` (+sources,
+  score)، `ui/` (display, ui, ui_pick)، `diag/` (doctor, doctor_checks,
+  selfcheck)، `connect/` (connect, swap, carrier). حالا هر ماژول کنار
+  موضوع خودش است و تغییر یک فلگ فقط یک پوشهٔ کوچک را لمس می‌کند.
+- **Shim سازگاری یک‌چرخه‌ای**: `gozar.ui` و `gozar.connect` پکیج شدند و
+  `__init__`شان همان shim است (فایل تخت قدیمی حذف شد)؛ بقیهٔ مسیرهای
+  قدیمی shimِ re-export هستند تا ایمپورت ابزارها و تست‌های بیرونی نشکند.
+  مسیر `state.json` / `best.txt` دست‌نخورده.
+- **اصلاحات زندهٔ همراه**: `engines.py` از خانهٔ عمیق‌ترش باینری sing-box
+  را پیدا می‌کند؛ `selfcheck` پکیج‌های فرعی (`cli`/`ui`/`connect`) را
+  حاضر می‌شناسد و cli را با نام مطلق ایمپورت می‌کند.
+- تست‌ها: ۷۹۴ قرارداد سبز (۷۸۹)؛ `t_release_295` درخت موضوعی و هویت
+  shimها را چک می‌کند.
+
 ## v2.9.4 — ۲۰۲۶-۱۱-۱۴ · تفکیک موتور، فاز ۳: hunt/ و probe/
 
 - **`gozar/discover.py` (۲۱۸۰ خط) → پکیج `gozar/hunt/`**:

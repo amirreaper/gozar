@@ -284,7 +284,7 @@ def t_counts_match_outputs(tmp: Path) -> None:
 # ─────────────────────────── 6) connect is explicit ───────────────────────────
 def t_connect_explicit() -> None:
     print("\n6) connect must never silently use a node without a target")
-    src = (ROOT / "gozar" / "connect.py").read_text()
+    src = (ROOT / "gozar" / "connect" / "connect.py").read_text()
     check("the allow_no_target flag exists", "allow_no_target" in src)
     check("the silent fallback to gen is gone",
           "recs = best_r\n            if not recs and bak_r:" not in src)
@@ -418,7 +418,7 @@ def t_install_integrity() -> None:
           not (ROOT / "gozar" / "entry.py").exists())
 
     # selfcheck exists, is registered, and answers the launcher question
-    sc = (ROOT / "gozar" / "selfcheck.py").read_text()
+    sc = (ROOT / "gozar" / "diag" / "selfcheck.py").read_text()
     check("selfcheck inspects every gozar on PATH",
           "def find_launchers" in sc and "PATH" in sc)
     check("selfcheck probes the launcher's interpreter, not just its own",
@@ -517,7 +517,7 @@ def t_drop_really_deletes() -> None:
     from gozar import store as store, output as out
     from gozar import ui_pick
 
-    src = (ROOT / "gozar" / "ui_pick.py").read_text()
+    src = (ROOT / "gozar" / "ui" / "ui_pick.py").read_text()
     check("drop refreshes the pool files, not just state.json",
           "refresh_pool" in src)
     check("an index is resolved before a prefix match",
@@ -733,9 +733,9 @@ def t_modularity() -> None:
     import inspect
     from gozar import engines as E
     check("engines.py owns the version probe",
-          "def first_version_line" in inspect.getsource(E))
+          "def first_version_line" in (ROOT / "gozar" / "probe" / "engines.py").read_text())
     check("doctor does not run its own subprocess for `version`",
-          "subprocess" not in (ROOT / "gozar" / "doctor_checks.py").read_text())
+          "subprocess" not in (ROOT / "gozar" / "diag" / "doctor_checks.py").read_text())
 
     # --- error classification is a table, so one rule cannot shadow another
     check("a parse error is classified as a pool problem",
@@ -797,7 +797,7 @@ def t_engine_install_flags() -> None:
           "quiet=bool(getattr(args, \"quiet\", False))" in disp)
     check("confirm_install takes assume_yes, not quiet",
           "def confirm_install(assume_yes" in
-          (ROOT / "gozar" / "engines.py").read_text())
+          (ROOT / "gozar" / "probe" / "engines.py").read_text())
 
     # non-interactive without --yes must refuse, with 2, instead of hanging
     from gozar import engines as E
@@ -1170,14 +1170,14 @@ def t_engine_latest_fallback():
           _asset_url("1.12.3", "linux", "amd64") ==
           "https://github.com/SagerNet/sing-box/releases/download/v1.12.3/"
           "sing-box-1.12.3-linux-amd64.tar.gz")
-    src = (ROOT / "gozar" / "engines.py").read_text()
+    src = (ROOT / "gozar" / "probe" / "engines.py").read_text()
     check("installer falls back to the redirect when the API fails",
           "_latest_tag_via_redirect" in src and "urlretrieve(asset_url" in src)
 
 def t_doctor_without_engine() -> None:
     """A missing engine is an answer, not a traceback (reported 2026-11-27)."""
     print("\n29) doctor survives a missing engine and says one useful thing")
-    src = (ROOT / "gozar" / "doctor.py").read_text()
+    src = (ROOT / "gozar" / "diag" / "doctor.py").read_text()
     check("doctor tracks whether the engine exists", "engine_ok" in src)
     check("doctor skips the end-to-end test without an engine",
           "Skipping the end-to-end test" in src)
@@ -1273,8 +1273,8 @@ def t_selector_and_diagnostics():
     check("calibrate accepts a profile", '"--profile"' in src and "conservative" in src)
 
     # doctor must explain the funnel instead of leaving "0 alive" unexplained
-    doc = (ROOT / "gozar" / "doctor.py").read_text()
-    dchecks = (ROOT / "gozar" / "doctor_checks.py").read_text()
+    doc = (ROOT / "gozar" / "diag" / "doctor.py").read_text()
+    dchecks = (ROOT / "gozar" / "diag" / "doctor_checks.py").read_text()
     check("doctor reports the rejection reasons of the last run",
           "last_run_report(cfg)" in doc and "rejected, by reason" in dchecks)
     check("doctor distinguishes a line problem from a pool problem",
@@ -1285,7 +1285,7 @@ def t_selector_and_diagnostics():
           "def last_run_report" in dchecks)
 
     from gozar import output as _co
-    sb = (ROOT / "gozar" / "output.py").read_text()
+    sb = (ROOT / "gozar" / "pool" / "output.py").read_text()
     check("the selector never tears down live traffic while it measures",
           "interrupt_exist_connections" in sb and "idle_timeout" in sb)
     check("the built group carries those two keys",
@@ -1489,7 +1489,7 @@ def t_doctor_engine_resolution():
     on PATH, so a hand-rolled check reports a working box as broken.
     """
     print("\n16) doctor and the runner agree on where sing-box is")
-    doc = (ROOT / "gozar" / "doctor.py").read_text()
+    doc = (ROOT / "gozar" / "diag" / "doctor.py").read_text()
     check("doctor resolves sing-box through engines.find_binary",
           'find_binary("sing-box")' in doc)
     check("doctor no longer carries its own shutil.which fallback",
@@ -1588,7 +1588,7 @@ def t_default_is_alive_and_usable():
     check("the interrupted-run flush uses the same rule (choose_lists)",
           "live.choose_lists" in _fl)
     check("ok.txt exists as the strict subset",
-          "write_target_list" in (ROOT / "gozar" / "output.py").read_text())
+          "write_target_list" in (ROOT / "gozar" / "pool" / "output.py").read_text())
 
 
 def t_config_command():
@@ -1609,9 +1609,9 @@ def t_config_command():
           src["best_n"] == "overridden" and src["bak_n"] == "default")
     src_txt = _cli_src()
     check("bot config exists and writes only the key it was given",
-          '"config"' in src_txt and "write_config_key" in (ROOT / "gozar" / "config.py").read_text())
+          '"config"' in src_txt and "write_config_key" in (ROOT / "gozar" / "core" / "config.py").read_text())
     check("--unset restores the shipped default instead of pinning a value",
-          "def write_config_key" in (ROOT / "gozar" / "config.py").read_text())
+          "def write_config_key" in (ROOT / "gozar" / "core" / "config.py").read_text())
 
 
 def t_subnet_cap():
@@ -1747,7 +1747,7 @@ def t_honest_page_proof() -> None:
     src = _probe_src()
     check("runner records target_shell", '"target_shell"' in src)
     check("runner records target_bytes", '"target_bytes"' in src)
-    st = (ROOT / "gozar" / "store.py").read_text()
+    st = (ROOT / "gozar" / "pool" / "store.py").read_text()
     check("store persists target_shell/target_bytes",
           "target_shell" in st and "target_bytes" in st)
 
@@ -1783,7 +1783,7 @@ def t_score_command() -> None:
     check("summarise() exposes delivery yield per 1000 parsed",
           "per_1k_reached" in tiers["a"])
     check("scoring writes only to its own file",
-          "source-score.json" in (ROOT / "gozar" / "score.py").read_text())
+          "source-score.json" in (ROOT / "gozar" / "hunt" / "score.py").read_text())
 
     # The tier order is a measured claim now, not a taste: measured -> bulk ->
     # tested (see the MEASURED ORDER block in sources.py). If someone
@@ -1795,7 +1795,7 @@ def t_score_command() -> None:
     # decision so it is not re-tuned from a single sweep again.
     check("tiers run by source merit, largest last",
           list(TIERS) == ["measured", "tested", "bulk"], str(list(TIERS)))
-    src = (ROOT / "gozar" / "sources.py").read_text()
+    src = (ROOT / "gozar" / "hunt" / "sources.py").read_text()
     check("the order is documented as provenance, not as a target score",
           "NOT A MEASUREMENT OF TODAY'S" in src.replace("\n# ", " ")
           or "of the order" in "of the order")
@@ -1891,7 +1891,7 @@ def t_target_detection() -> None:
                               + "<p>Genuine readable article text in the markup.</p>"
                               * 200 + "</body></html>").encode()) == "ok")
     check("the wall ratio is measured, not guessed",
-          "_SHELL_MAX_TEXT_RATIO" in (ROOT / "gozar" / "checker.py").read_text())
+          "_SHELL_MAX_TEXT_RATIO" in (ROOT / "gozar" / "probe" / "checker.py").read_text())
 
     runner = _probe_src()
     check("a 2xx shell still counts as REACHED (the tunnel worked)",
@@ -1912,7 +1912,7 @@ def t_target_detection() -> None:
 def t_sigint_is_bounded() -> None:
     """Ctrl+C must never leave the terminal captive (reported: "it does not exit")."""
     print("\n26) Ctrl+C is bounded")
-    runner_src = (ROOT / "gozar" / "connect.py").read_text()
+    runner_src = (ROOT / "gozar" / "connect" / "connect.py").read_text()
     check("sing-box shutdown falls back to kill",
           "proc.kill()" in runner_src)
     check("the stdout pump is awaited with a time bound",
@@ -1938,18 +1938,18 @@ def t_install_paths() -> None:
 
     check("an env override is honoured first", "GOZAR_SINGBOX" in E.INSTALL_HINTS)
     check("the pip package sing-box-bin is consulted", "_from_pip_package" in
-          (ROOT / "gozar" / "engines.py").read_text())
+          (ROOT / "gozar" / "probe" / "engines.py").read_text())
     check("the single-file pyz installs into the user data dir, not the archive",
-          ".pyz" in (ROOT / "gozar" / "engines.py").read_text())
+          ".pyz" in (ROOT / "gozar" / "probe" / "engines.py").read_text())
     check("there is a command that installs the official release",
-          "install_official" in (ROOT / "gozar" / "engines.py").read_text()
+          "install_official" in (ROOT / "gozar" / "probe" / "engines.py").read_text()
           and "def cmd_engine" in (ROOT / "gozar" / "cli" / "commands" / "diag.py").read_text())
     check("every hint a user sees is written once, in one place",
-          "INSTALL_HINTS" in (ROOT / "gozar" / "engines.py").read_text()
+          "INSTALL_HINTS" in (ROOT / "gozar" / "probe" / "engines.py").read_text()
           and "INSTALL_HINTS" in
-          (ROOT / "gozar" / "doctor_checks.py").read_text()
+          (ROOT / "gozar" / "diag" / "doctor_checks.py").read_text()
           and "engines import INSTALL_HINTS" in
-          (ROOT / "gozar" / "doctor_checks.py").read_text())
+          (ROOT / "gozar" / "diag" / "doctor_checks.py").read_text())
 
     # the regression that matters: discover must not run without an engine
     # 2.9.3: each command lives in its group file now
@@ -2051,6 +2051,7 @@ def main() -> int:
     t_release_292()
     t_release_293()
     t_release_294()
+    t_release_295()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2446,7 +2447,7 @@ def t_goals_stop_the_hunt():
           "display.RunView.finish(view)" in ck)
     check("piped check output keeps the compact one-line form",
           "display.compact_progress(" in ck and '"[check] "' in ck)
-    disp = (ROOT / "gozar" / "display.py").read_text()
+    disp = (ROOT / "gozar" / "ui" / "display.py").read_text()
     check("the shared panel offers both output shapes",
           "def begin_batch" in disp and "def finish" in disp
           and "def compact_progress" in disp)
@@ -2488,7 +2489,7 @@ def t_swap_mode_keeps_one_port():
     """
     from gozar import swap as S
 
-    src = (ROOT / "gozar" / "swap.py").read_text()
+    src = (ROOT / "gozar" / "connect" / "swap.py").read_text()
     cli = _cli_src()
 
     check("swap builds a selector, not a urltest group",
@@ -2928,9 +2929,9 @@ def t_line_change_resilience():
     # ── baseline: unreachable hosts degrade, never crash ──
     check("baseline_label(None) does not crash", "unknown" in baseline_label(None))
     check("baseline is measured concurrently",
-          "asyncio.gather" in (ROOT / "gozar" / "checker.py").read_text())
+          "asyncio.gather" in (ROOT / "gozar" / "probe" / "checker.py").read_text())
     check("own-IP probes race instead of walking in order",
-          "FIRST_COMPLETED" in (ROOT / "gozar" / "checker.py").read_text())
+          "FIRST_COMPLETED" in (ROOT / "gozar" / "probe" / "checker.py").read_text())
 
     # ── wiring: the fixes must be on the paths the user actually runs ──
     src = _hunt_src()
@@ -2949,7 +2950,7 @@ def t_line_change_resilience():
     rsrc = _probe_src()
     check("HTTP answers are not retried (only transport failures)",
           "_f[\"status\"] is None" in rsrc and "retry_once" in rsrc)
-    psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
+    psrc = (ROOT / "gozar" / "ui" / "ui_pick.py").read_text()
     check("pick persists its verify verdict (no stale refusals)",
           "retry_once=True" in psrc and "_update_state(_sel_state, [(_parsed, res)]" in psrc
           and "_persist_sel()" in psrc)
@@ -3049,7 +3050,7 @@ def t_strict_proof_273() -> None:
           and "medium-status" in runner_src)
     check("proof only runs for non-failed finalists",
           'result.get("target_ok") is not False' in runner_src)
-    checker_src = (ROOT / "gozar" / "checker.py").read_text()
+    checker_src = (ROOT / "gozar" / "probe" / "checker.py").read_text()
     check("proof deadline is derived from the measured line",
           "proof_deadline" in checker_src)
 
@@ -3159,7 +3160,7 @@ def t_carrier_276() -> None:
     Locked: selection order (file > pool > hunt), tun2 = proved <= ceiling
     with NO gen, fetch/test through the carrier, watchdog aborts a dead
     carrier instead of mass-producing false verdicts, depth stays 1."""
-    from gozar import carrier as C
+    from gozar.connect import carrier as C  # impl module (patch target, 2.9.5)
     from gozar.config import DEFAULTS as _D
 
     check("carrier ceiling default is 3000ms", _D.get("carrier_max_ms") == 3000)
@@ -3196,7 +3197,7 @@ def t_carrier_276() -> None:
           [c.get("type") for c, _r in cands] == ["shadowsocks", "vless"],
           str([c.get("type") for c, _r in cands]))
 
-    csrc = (ROOT / "gozar" / "carrier.py").read_text()
+    csrc = (ROOT / "gozar" / "connect" / "carrier.py").read_text()
     dsrc = _hunt_src()
     rsrc = _probe_src()
     clisrc = _cli_src()
@@ -3232,7 +3233,7 @@ def t_carrier_stability_277() -> None:
     the meaning of every tun2 verdict), first good carrier starts the work
     immediately (--carrier-find N opts into best-of-multiple), and pick
     treats tun2 as its own view chained through the pinned carrier."""
-    from gozar import carrier as C
+    from gozar.connect import carrier as C  # impl module (patch target, 2.9.5)
     from gozar.config import DEFAULTS as _D
 
     check("carrier_find default is first-fit (1)", _D.get("carrier_find_n") == 1)
@@ -3265,19 +3266,19 @@ def t_carrier_stability_277() -> None:
     finally:
         C.validate_candidate = orig
 
-    csrc = (ROOT / "gozar" / "carrier.py").read_text()
+    csrc = (ROOT / "gozar" / "connect" / "carrier.py").read_text()
     dsrc = _hunt_src()
     clisrc = _cli_src()
-    psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
+    psrc = (ROOT / "gozar" / "ui" / "ui_pick.py").read_text()
     check("first-fit stops at the first good carrier unless --carrier-find",
           'if len(found) >= want' in csrc and "CARRIER_MIN_KBPS" in csrc
           and '"_repick_carrier"' in clisrc)
     check("records are stamped with the carrier that earned the verdict",
           '"via_carrier"' in dsrc and '"via_carrier"' in
-          (ROOT / "gozar" / "store.py").read_text())
+          (ROOT / "gozar" / "pool" / "store.py").read_text())
     check("check --via-carrier re-checks tun2 through the pinned carrier",
           "cmd_check_carrier" in clisrc and "tun2check" in
-          (ROOT / "gozar" / "display.py").read_text())
+          (ROOT / "gozar" / "ui" / "display.py").read_text())
     check("pick has a tun2 view, never mixed into the main views",
           '"tun2"' in psrc and 'not in ("tun2", "all")' in psrc
           and 'state-tun2.json' in psrc)
@@ -3287,8 +3288,8 @@ def t_carrier_stability_277() -> None:
           and "_carrier_cfgd" in psrc)
     check("connect threads the carrier detour (group urltest included)",
           "def build_singbox_config(recs, mixed_port=2080, tun=False, quic_block=False," in
-          (ROOT / "gozar" / "output.py").read_text()
-          and "carrier_cfg" in (ROOT / "gozar" / "connect.py").read_text())
+          (ROOT / "gozar" / "pool" / "output.py").read_text()
+          and "carrier_cfg" in (ROOT / "gozar" / "connect" / "connect.py").read_text())
 
 
 def t_hop_278() -> None:
@@ -3325,7 +3326,7 @@ def t_hop_278() -> None:
           and 'args.cmd == "hop"' in clisrc
           and "cmd_discover_carrier(cfg)" in clisrc)
     check("pick can open directly on the tun2 filter",
-          '"tun2": "tun2"' in (ROOT / "gozar" / "ui_pick.py").read_text())
+          '"tun2": "tun2"' in (ROOT / "gozar" / "ui" / "ui_pick.py").read_text())
     fish = (ROOT / "gozar" / "completions" / "gozar.fish").read_text()
     check("fish completes hop and its subcommands",
           "-a hop " in fish and "discover check pick find" in fish)
@@ -3369,7 +3370,7 @@ def t_release_280() -> None:
     clisrc = _cli_src()
     check("hop strict bumps the load proof to 150KB + throughput floors",
           "150000" in clisrc and "_load_min" in clisrc
-          and "_carrier_min_kbps" in (ROOT / "gozar" / "carrier.py").read_text())
+          and "_carrier_min_kbps" in (ROOT / "gozar" / "connect" / "carrier.py").read_text())
     check("bare-hop cold start defaults to 9 fast + 12 connected",
           "int(fast_n or 9)" in clisrc and "int(conn_n or 12)" in clisrc)
     check("hop forget unpins via cmd_hop_forget",
@@ -3456,7 +3457,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.4", _gz.__version__ == "2.9.4", _gz.__version__)
+    check("version is 2.9.5", _gz.__version__ == "2.9.5", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3511,11 +3512,11 @@ def t_release_290() -> None:
     check("_rm_workdir removes ONLY our own mkdtemp dirs (prefix+parent guard)",
           _guard_ok)
     _rsrc = _probe_src()
-    _csrc = (ROOT / "gozar" / "carrier.py").read_text(encoding="utf-8")
+    _csrc = (ROOT / "gozar" / "connect" / "carrier.py").read_text(encoding="utf-8")
     check("no fixed shared /tmp workdirs remain (sbtest/sbcarrier gone)",
           'Path("/tmp/sbtest")' not in _rsrc and '"sbcarrier"' not in _csrc
           and "mkdtemp" in _rsrc and "mkdtemp" in _csrc)
-    _osrc = (ROOT / "gozar" / "output.py").read_text(encoding="utf-8")
+    _osrc = (ROOT / "gozar" / "pool" / "output.py").read_text(encoding="utf-8")
     check("pool outputs all go through write_private_text/ensure_private_dir",
           "write_private_text" in _osrc and "ensure_private_dir" in _osrc
           and ".write_text(" not in _osrc)
@@ -3683,12 +3684,12 @@ def t_release_292() -> None:
           _allpy.count("create_subprocess_exec") == 1
           and callable(getattr(_R, "launch_singbox", None))
           and "launch_singbox(cfg_path, merge_stderr=True)"
-          in (ROOT / "gozar" / "connect.py").read_text(encoding="utf-8")
-          and "launch_singbox" in (ROOT / "gozar" / "swap.py").read_text(encoding="utf-8")
-          and "launch_singbox" in (ROOT / "gozar" / "carrier.py").read_text(encoding="utf-8"))
+          in (ROOT / "gozar" / "connect" / "connect.py").read_text(encoding="utf-8")
+          and "launch_singbox" in (ROOT / "gozar" / "connect" / "swap.py").read_text(encoding="utf-8")
+          and "launch_singbox" in (ROOT / "gozar" / "connect" / "carrier.py").read_text(encoding="utf-8"))
     check("the duplicated _engine() helpers are gone",
-          "def _engine" not in (ROOT / "gozar" / "connect.py").read_text(encoding="utf-8")
-          and "def _engine" not in (ROOT / "gozar" / "swap.py").read_text(encoding="utf-8"))
+          "def _engine" not in (ROOT / "gozar" / "connect" / "connect.py").read_text(encoding="utf-8")
+          and "def _engine" not in (ROOT / "gozar" / "connect" / "swap.py").read_text(encoding="utf-8"))
 
     _sk = _sock.socket()
     _sk.bind(("127.0.0.1", 0))
@@ -3778,8 +3779,10 @@ def t_release_293() -> None:
           _cli_src().count('add_argument("--carrier-find"') == 1
           and _cli_src().count('add_argument("--drop-dead"') == 2)
     check("pyproject ships the subpackages in the wheel",
-          'packages = ["gozar", "gozar.cli", "gozar.cli.commands", "gozar.probe", "gozar.hunt"]'
-          in (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+          all(pkg in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+              for pkg in ('"gozar.cli"', '"gozar.probe"', '"gozar.hunt"',
+                          '"gozar.pool"', '"gozar.core"', '"gozar.links"',
+                          '"gozar.ui"', '"gozar.diag"', '"gozar.connect"')))
     check("gozar-dev ENTRY marker points at a real file",
           'ENTRY="gozar/cli/__init__.py"' in (ROOT / "gozar-dev").read_text(encoding="utf-8"))
 
@@ -3822,6 +3825,39 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_295() -> None:
+    """2.9.5 modularization phase 4 \u2014 the full tree: pool/core/links/ui/
+    diag/connect packages, every old flat path a re-exporting shim.
+    Behaviour identical; homes are final (features land on this tree)."""
+    import gozar.store as _store_shim
+    import gozar.ui as _ui_pkg
+    import gozar.connect as _conn_pkg
+    from gozar.pool import store as _pool_store
+    from gozar.ui import ui as _ui_words
+    from gozar.connect.connect import run_connect as _rc
+
+    _tree = ["pool/store.py", "pool/live.py", "pool/output.py", "pool/archive.py",
+             "core/config.py", "core/layout.py", "core/thresholds.py",
+             "links/parser.py", "links/redact.py", "probe/checker.py",
+             "probe/engines.py", "hunt/sources.py", "hunt/score.py",
+             "ui/display.py", "ui/ui.py", "ui/ui_pick.py",
+             "diag/doctor.py", "diag/doctor_checks.py", "diag/selfcheck.py",
+             "connect/connect.py", "connect/swap.py", "connect/carrier.py"]
+    check("the full module tree exists",
+          all((ROOT / "gozar" / rel).exists() for rel in _tree))
+    check("shim identity: gozar.store IS gozar.pool.store (same objects)",
+          _store_shim.ident is _pool_store.ident
+          and _store_shim.upsert is _pool_store.upsert)
+    check("ui package shim carries the words' status constants",
+          _ui_pkg.OK is _ui_words.OK and _ui_pkg.FAIL is _ui_words.FAIL)
+    check("connect package shim carries run_connect",
+          _conn_pkg.run_connect is _rc)
+    check("old flat implementations are shims, not copies",
+          "compatibility shim" in (ROOT / "gozar" / "store.py").read_text(encoding="utf-8")
+          and not (ROOT / "gozar" / "ui.py").exists()
+          and not (ROOT / "gozar" / "connect.py").exists())
 
 
 def t_docs_document_the_flags():
