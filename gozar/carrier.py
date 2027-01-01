@@ -356,7 +356,7 @@ class CarrierServer:
         self._workdir = None
 
     async def start(self) -> int:
-        from .runner import build_outbound, free_port, singbox_path, _wait_port_ready, _rm_workdir
+        from .runner import build_outbound, free_port, launch_singbox, _wait_port_ready, _rm_workdir
         self.port = free_port()
         conf = {
             "log": {"disabled": True, "timestamp": False},
@@ -371,9 +371,7 @@ class CarrierServer:
         self._workdir = Path(tempfile.mkdtemp(prefix="gozar-carrier-"))
         self._cfg_file = self._workdir / f"carrier-{self.port}.json"
         self._cfg_file.write_text(json.dumps(conf), encoding="utf-8")
-        self.proc = await asyncio.create_subprocess_exec(
-            str(singbox_path()), "run", "-c", str(self._cfg_file),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        self.proc = await launch_singbox(self._cfg_file, quiet=True)
         if not await _wait_port_ready(self.port, self.proc, max_wait=4.0):
             await self.stop()
             raise CarrierError("carrier sing-box did not open its port")

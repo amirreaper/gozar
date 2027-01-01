@@ -213,25 +213,7 @@ def _paths(cfg):
     return data, _layout.state_path(cfg)
 
 
-def _speed_filtered(recs, min_kbps):
-    """Rank by real throughput, then drop what cannot carry min_kbps.
-
-    Nodes are ordered by measured page throughput (KB/s) first, so a
-    56 KB/s node never sits above an 850 KB/s one just because its latency
-    was smaller. A node WITHOUT a measurement keeps the latency-based order
-    and is never dropped: unmeasured is not slow, and dropping it would empty
-    the pool whenever the proof page failed for an unrelated reason.
-    """
-    recs = list(recs)
-    if not min_kbps:
-        return recs
-    measured = [r for r in recs if r.get("page_kbps") is not None]
-    unmeasured = [r for r in recs if r.get("page_kbps") is None]
-    measured.sort(key=lambda r: float(r["page_kbps"]), reverse=True)
-    kept = [r for r in measured if float(r["page_kbps"]) >= float(min_kbps)]
-    return kept + unmeasured
-
-
+_speed_filtered = live.speed_filtered  # canonical home: live.py (2.9.2)
 def _write_outputs(cfg, state, meta):
     """Select and write best/bak/gen under the DEFAULT rule: alive and usable.
 
@@ -248,34 +230,14 @@ def _write_outputs(cfg, state, meta):
     """
     from . import live
     data, _ = _paths(cfg)
-    max_acc = cfg.get("max_acceptable_ms")
-    min_kbps = cfg.get("min_kbps")
-    best_n = cfg["best_n"]
-    bak_n = cfg["bak_n"]
-    strict = bool(cfg.get("require_target"))      # opt-in, never implicit
-
-    if cfg.get("list_mode", "target") == "live":
-        best_recs, bak_recs = live.mix(state, max(best_n, bak_n))
-        live_only = []
-        degraded = False
-    else:
-        # default: the list is target-OK only; everything else alive stays in
-        # the live pool instead of dying (user's rule, 2026-11-15)
-        best_recs, bak_recs, live_only, degraded = live.split_lists(
-            state, best_n, bak_n,
-            live_fallback=bool(cfg.get("list_fallback")),
-            soften=bool(cfg.get("conn_n")),
-            max_per_subnet=int(cfg.get("max_per_subnet", 0) or 0))
-    # The live pool is computed HERE, before anything is asked about it.
-    # It used to be computed at the bottom, while the "0 of N passed the
-    # targets" warning near the top already dereferenced it: every run whose
-    # best/bak came out empty died with
-    #     UnboundLocalError: cannot access local variable 'gen_recs'
-    # inside the very warning written to explain the empty list. That crash
-    # masked the real event (no target-OK node) behind a traceback, and it is
-    # what "exit does not happen / crash" looked like from outside.
-    used0 = {store.ident(r) for r in best_recs} | {store.ident(r) for r in bak_recs}
-    gen_recs = live.live_recs(state, 0, exclude=used0)
+    # 2.9.2: selection lives in ONE place now (live.choose_lists) \u2014 the
+    # mid-run flush in discover used to carry a drifting copy of this block.
+    sel = live.choose_lists(state, cfg)
+    best_recs, bak_recs = sel["best"], sel["bak"]
+    # gen before strict/speed filtering: only for explaining an empty best
+    # in the warnings below (the file gets sel["gen"], computed after them).
+    gen_recs = sel["gen_pre"]
+    degraded = sel["degraded"]
 
     if degraded:
         log.warning("No node passed every target — best/bak were filled from the "
@@ -303,36 +265,14 @@ def _write_outputs(cfg, state, meta):
                     "usable alive nodes. Nothing was written over your previous "
                     "list unless the run says so. Try `gozar doctor` or "
                     "`gozar calibrate`.")
-    if strict:
-        best_recs = [r for r in best_recs if store.target_now(r)][:best_n]
-        bak_recs = [r for r in bak_recs if store.target_now(r)][:bak_n]
-    if max_acc or min_kbps:
-        # one ordered pool -> a node rejected for speed must NOT reappear in bak
-        pool = best_recs + bak_recs
-        pool = [r for r in pool if not max_acc or (r.get("latency") or 99999) <= max_acc]
-        pool = _speed_filtered(pool, min_kbps)
-        best_recs = pool[:best_n]
-        bak_recs = pool[best_n:best_n + bak_n]
-    else:
-        best_recs = best_recs[:best_n]
-        bak_recs = bak_recs[:bak_n]
-
-    used = {store.ident(r) for r in best_recs} | {store.ident(r) for r in bak_recs}
-    # gen = alive and usable but not in the list: the "still alive" pool.
-    # Recomputed after strict/speed filtering so a node dropped by a filter
-    # lands in gen instead of vanishing from every file.
-    # gen = EVERY remaining usable node (no gen_n cap on the file: an alive
-    # node must never vanish for a size knob — target-OK overflow past
-    # best/bak and speed-filtered nodes land here too).
-    gen_recs = live.live_recs(state, 0, exclude=used)
     meta = dict(meta or {})
     if degraded:
         meta["best_degraded"] = True
-    output.write_records(data, best_recs, bak_recs, state, meta, gen_recs=gen_recs)
+    output.write_records(data, best_recs, bak_recs, state, meta,
+                         gen_recs=sel["gen"])
     output.write_target_list(data, [r for r in (best_recs + bak_recs)
-                                         if store.proved_now(r)])
+                                    if store.proved_now(r)])
     return best_recs, bak_recs
-
 
 # ─────────────────────────── commands ───────────────────────────
 

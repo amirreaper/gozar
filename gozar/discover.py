@@ -1154,21 +1154,10 @@ def _flush_state_and_outputs(cfg: dict, state: dict, state_path: Path,
         # disagree with the one written at the end (it used to be strict here
         # and lenient there).
         from . import live
-        if cfg.get("list_mode", "target") == "live":
-            best_recs, bak_recs = live.mix(
-                state, max(cfg.get("best_n", 50),
-                           cfg.get("bak_n", cfg.get("backup_n", 50))))
-            _lo = []
-        else:
-            best_recs, bak_recs, _lo, _deg = live.split_lists(
-                state, cfg.get("best_n", 50),
-                cfg.get("bak_n", cfg.get("backup_n", 50)),
-                max_per_subnet=int(cfg.get("max_per_subnet", 0) or 0))
-        if cfg.get("require_target"):
-            best_recs = [r for r in best_recs if store.target_now(r)]
-            bak_recs = [r for r in bak_recs if store.target_now(r)]
-        used = {store.ident(r) for r in best_recs + bak_recs}
-        _gen = live.live_recs(state, 0, exclude=used)
+        # 2.9.2: the SAME selection as the final write (live.choose_lists) \
+        # \u2014 mid-run files can no longer disagree with the end-of-run ones.
+        _sel = live.choose_lists(state, cfg)
+        best_recs, bak_recs, _gen = _sel["best"], _sel["bak"], _sel["gen"]
         output.write_records(
             out_dir, best_recs, bak_recs, state,
             {

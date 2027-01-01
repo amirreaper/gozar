@@ -200,6 +200,83 @@ def split_lists(state: dict, n_best: int, n_bak: int, exclude=None,
     return best, bak, rest, degraded
 
 
+def speed_filtered(recs, min_kbps):
+    """Rank by real throughput, then drop what cannot carry min_kbps.
+
+    Nodes are ordered by measured page throughput (KB/s) first, so a
+    56 KB/s node never sits above an 850 KB/s one just because its latency
+    was smaller. A node WITHOUT a measurement keeps the latency-based order
+    and is never dropped: unmeasured is not slow, and dropping it would
+    empty the pool whenever the proof page failed for an unrelated reason.
+    (Canonical home since 2.9.2; cli._speed_filtered aliases this.)
+    """
+    recs = list(recs)
+    if not min_kbps:
+        return recs
+    measured = [r for r in recs if r.get("page_kbps") is not None]
+    unmeasured = [r for r in recs if r.get("page_kbps") is None]
+    measured.sort(key=lambda r: float(r["page_kbps"]), reverse=True)
+    kept = [r for r in measured if float(r["page_kbps"]) >= float(min_kbps)]
+    return kept + unmeasured
+
+
+def choose_lists(state: dict, cfg: dict) -> dict:
+    """THE selection rule for best/bak/gen files (2.9.2) \u2014 one place.
+
+    Before 2.9.2 the mid-run flush in discover and the final write in
+    cli each carried their own copy of this block and they had already
+    drifted apart (different fallback/soften/strict/speed handling), so
+    an interrupted run could leave files the final write would not have
+    produced. Both now call this; the rule is cli._write_outputs'
+    historical one, unchanged:
+
+      list_mode=live   -> mix()
+      otherwise        -> split_lists() (target-OK first, rest to gen)
+      require_target   -> post-filter best/bak to target-OK now
+      max_acceptable_ms / min_kbps -> one ordered pool, speed-filtered,
+                                      then sliced best/bak (a node rejected
+                                      for speed never reappears in bak)
+
+    Returns {"best", "bak", "gen", "gen_pre", "live_only", "degraded"}.
+    `gen_pre` is the gen pool BEFORE strict/speed filtering \u2014 callers use
+    it only to explain an empty best ("0 of N passed every target...");
+    `gen` is the file content: every remaining usable node (no gen cap).
+    """
+    cfg = cfg or {}
+    best_n = int(cfg.get("best_n") or 50)
+    bak_n = int(cfg.get("bak_n") or cfg.get("backup_n") or 50)
+    if cfg.get("list_mode", "target") == "live":
+        best_recs, bak_recs = mix(state, max(best_n, bak_n))
+        live_only, degraded = [], False
+    else:
+        best_recs, bak_recs, live_only, degraded = split_lists(
+            state, best_n, bak_n,
+            live_fallback=bool(cfg.get("list_fallback")),
+            soften=bool(cfg.get("conn_n")),
+            max_per_subnet=int(cfg.get("max_per_subnet", 0) or 0))
+    used0 = {store.ident(r) for r in best_recs} | {store.ident(r) for r in bak_recs}
+    gen_pre = live_recs(state, 0, exclude=used0)
+    if cfg.get("require_target"):
+        best_recs = [r for r in best_recs if store.target_now(r)][:best_n]
+        bak_recs = [r for r in bak_recs if store.target_now(r)][:bak_n]
+    max_acc = cfg.get("max_acceptable_ms")
+    min_kbps = cfg.get("min_kbps")
+    if max_acc or min_kbps:
+        # one ordered pool -> a node rejected for speed must NOT reappear in bak
+        pool = best_recs + bak_recs
+        pool = [r for r in pool
+                if not max_acc or (r.get("latency") or 99999) <= max_acc]
+        pool = speed_filtered(pool, min_kbps)
+        best_recs, bak_recs = pool[:best_n], pool[best_n:best_n + bak_n]
+    else:
+        best_recs, bak_recs = best_recs[:best_n], bak_recs[:bak_n]
+    used = {store.ident(r) for r in best_recs} | {store.ident(r) for r in bak_recs}
+    gen = live_recs(state, 0, exclude=used)
+    return {"best": best_recs, "bak": bak_recs, "gen": gen,
+            "gen_pre": gen_pre, "live_only": live_only,
+            "degraded": degraded}
+
+
 def mix(state: dict, n: int, exclude=None):
     """Split the live pool into (best, bak), target-OK ALWAYS ahead of the rest.
 

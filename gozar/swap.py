@@ -504,10 +504,7 @@ async def run_swap(data_dir: Path, mode: str = "proxy", port: int = 2080,
         print(f"  Auto-failover: {fail_streak} failed probes in a row → next live node")
     print("=" * 64)
 
-    proc = await asyncio.create_subprocess_exec(
-        str(_engine()), "run", "-c", str(cfg_path),
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-    )
+    proc = await runner.launch_singbox(cfg_path, merge_stderr=True)
 
     stop = asyncio.Event()
     _sigint_seen: list[int] = []
@@ -639,6 +636,3 @@ async def run_swap(data_dir: Path, mode: str = "proxy", port: int = 2080,
           f"{pool.failovers} failover(s) · live node: {pool.label(pool.active)}")
     return 0
 
-
-def _engine() -> Path:
-    return runner.singbox_path()

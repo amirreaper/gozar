@@ -1544,12 +1544,15 @@ def t_default_is_alive_and_usable():
 
     # the same rule must be used by the incremental flush and the final write
     src = (ROOT / "gozar" / "cli.py").read_text()
+    # 2.9.2: the rule lives in live.choose_lists; both writers call it.
+    _wo = src[src.index("def _write_outputs"):src.index("def load_or_reset_state")]
     check("_write_outputs uses the live rule, not require_target=bool(targets)",
-          "live.mix" in src
+          "live.choose_lists" in _wo
           and 'require_target=bool(cfg.get("targets"))' not in src)
     flush = (ROOT / "gozar" / "discover.py").read_text()
-    check("the interrupted-run flush uses the same rule",
-          "live.mix" in flush)
+    _fl = flush[flush.index("def _flush_state_and_outputs"):flush.index("def _install_sigint")]
+    check("the interrupted-run flush uses the same rule (choose_lists)",
+          "live.choose_lists" in _fl)
     check("ok.txt exists as the strict subset",
           "write_target_list" in (ROOT / "gozar" / "output.py").read_text())
 
@@ -1799,7 +1802,7 @@ def t_crash_regressions() -> None:
     print("\n24) empty list and Ctrl+C end cleanly")
     src = (ROOT / "gozar" / "cli.py").read_text()
     check("gen_recs is computed before the empty-list warning",
-          src.index("gen_recs = live.live_recs(state, 0, exclude=used0)") < src.index("0 of %d alive nodes"),
+          src.index('gen_recs = sel["gen_pre"]') < src.index("0 of %d alive nodes"),
           "warning dereferences gen_recs before it exists")
 
     # Drive _write_outputs directly with an empty pool: this is the exact call
@@ -2002,6 +2005,7 @@ def main() -> int:
     t_release_281()
     t_release_290()
     t_release_291()
+    t_release_292()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3405,7 +3409,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.1", _gz.__version__ == "2.9.1", _gz.__version__)
+    check("version is 2.9.2", _gz.__version__ == "2.9.2", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3614,6 +3618,82 @@ def t_release_291() -> None:
     check("revive seeds archived links as one-failure suspects (cannot fake-proof)",
           '"suspect": True, "suspect_since": now' in _cli
           and "consecutive_fails" in _cli.split("def cmd_revive")[1][:2600])
+
+
+def t_release_292() -> None:
+    """2.9.2 modularization phase 1 — shared kernels, NO behaviour change:
+    one sing-box launch site, one stepping free-port, one list-selection
+    rule (live.choose_lists) used by both the final write and the
+    mid-run flush. Files have not moved yet (shims/phasing come later)."""
+    import socket as _sock
+    from gozar import live as _L2
+    from gozar import runner as _R
+    from gozar import cli as _B
+
+    _allpy = "".join((ROOT / "gozar" / f.name).read_text(encoding="utf-8")
+                     for f in sorted((ROOT / "gozar").glob("*.py")))
+    check("exactly ONE create_subprocess_exec in the package (launch_singbox)",
+          _allpy.count("create_subprocess_exec") == 1
+          and callable(getattr(_R, "launch_singbox", None))
+          and "launch_singbox(cfg_path, merge_stderr=True)"
+          in (ROOT / "gozar" / "connect.py").read_text(encoding="utf-8")
+          and "launch_singbox" in (ROOT / "gozar" / "swap.py").read_text(encoding="utf-8")
+          and "launch_singbox" in (ROOT / "gozar" / "carrier.py").read_text(encoding="utf-8"))
+    check("the duplicated _engine() helpers are gone",
+          "def _engine" not in (ROOT / "gozar" / "connect.py").read_text(encoding="utf-8")
+          and "def _engine" not in (ROOT / "gozar" / "swap.py").read_text(encoding="utf-8"))
+
+    _sk = _sock.socket()
+    _sk.bind(("127.0.0.1", 0))
+    _busy = _sk.getsockname()[1]
+    _stepped = _R.free_port_at(_busy)
+    _sk.close()
+    check("free_port_at steps past a busy port, keeps a free one",
+          _stepped > _busy and _R.free_port_at(_busy) == _busy)
+    check("cli._speed_filtered is live.speed_filtered (one implementation)",
+          _B._speed_filtered is _L2.speed_filtered)
+
+    def _rec2(**kw):
+        r = {"type": "vless", "server": "1.1.1.1", "server_port": 443,
+             "raw": "vless://x", "successes": 3, "checks": 3,
+             "alive_now": True, "target_ok_now": True, "page_ok": True,
+             "tier": "fast", "latency": 300, "consecutive_fails": 0,
+             "score": 60}
+        r.update(kw)
+        return r
+
+    _st = {
+        "p1": _rec2(server="10.0.0.1", latency=200, page_kbps=900),
+        "p2": _rec2(server="10.0.0.2", latency=300, page_kbps=100),
+        "p3": _rec2(server="10.0.0.3", latency=400),
+        "miss": _rec2(server="10.0.0.4", target_ok_now=False, tier="general"),
+        "susp": _rec2(server="10.0.0.5", suspect=True),
+        "dead": _rec2(server="10.0.0.6", alive_now=False, tier="dead"),
+    }
+    _sel = _L2.choose_lists(_st, {"best_n": 2, "bak_n": 2})
+    _srv = lambda alist: [r["server"] for r in alist]
+    check("choose_lists: proved fill best then bak, in latency order",
+          _srv(_sel["best"]) == ["10.0.0.1", "10.0.0.2"]
+          and _srv(_sel["bak"]) == ["10.0.0.3"], _srv(_sel["best"] + _sel["bak"]))
+    check("choose_lists: no-target alive lands in gen; suspect/dead nowhere",
+          _srv(_sel["gen"]) == ["10.0.0.4"]
+          and "10.0.0.5" not in _srv(_sel["best"] + _sel["bak"] + _sel["gen"])
+          and "10.0.0.6" not in _srv(_sel["best"] + _sel["bak"] + _sel["gen"]))
+    check("choose_lists: best/bak/gen are disjoint",
+          not (set(_srv(_sel["best"])) & set(_srv(_sel["bak"] + _sel["gen"])))
+          and not (set(_srv(_sel["bak"])) & set(_srv(_sel["gen"]))))
+    _sel_live = _L2.choose_lists(_st, {"best_n": 5, "bak_n": 5,
+                                       "list_mode": "live",
+                                       "require_target": True})
+    check("choose_lists live+strict: only target-OK now in best/bak",
+          all(r.get("target_ok_now") for r in _sel_live["best"] + _sel_live["bak"])
+          and "10.0.0.4" not in _srv(_sel_live["best"] + _sel_live["bak"]))
+    _sel_fast = _L2.choose_lists(_st, {"best_n": 2, "bak_n": 2, "min_kbps": 500})
+    check("choose_lists speed floor: slow-proofed node drops to gen, unmeasured stays",
+          "10.0.0.2" not in _srv(_sel_fast["best"] + _sel_fast["bak"])
+          and "10.0.0.2" in _srv(_sel_fast["gen"])
+          and "10.0.0.3" in _srv(_sel_fast["best"] + _sel_fast["bak"]),
+          _srv(_sel_fast["best"] + _sel_fast["bak"]))
 
 
 def t_docs_document_the_flags():

@@ -62,6 +62,49 @@ def free_port() -> int:
     return port
 
 
+def free_port_at(start: int, tries: int = 50) -> int:
+    """First bindable loopback port at/after `start` (2.9.2 canonical).
+
+    A busy 2080 (leftover browser proxy, a second gozar, anything) must
+    never be a hard error: step 2080 -> 2081 -> ... and say so (2.8.0).
+    Distinct from free_port() above, which returns a random ephemeral
+    port for one-off test instances: this one starts where the USER
+    asked and only moves when that port is taken.
+    """
+    for cand in range(int(start), int(start) + tries):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", cand))
+            return cand
+        except OSError:
+            continue
+        finally:
+            s.close()
+    return int(start)
+
+
+async def launch_singbox(config_path, *, quiet: bool = False,
+                         merge_stderr: bool = False):
+    """Spawn `sing-box run -c <config>` \u2014 the ONE launch site (2.9.2).
+
+    Before this, five places built the same subprocess call by hand
+    (test batch, single test, connect, swap, carrier) and each had to
+    remember its own stdout/stderr wiring:
+      quiet=True        -> DEVNULL/DEVNULL   (carrier: silent server)
+      merge_stderr=True -> PIPE/STDOUT       (connect/swap: pump the log)
+      default           -> PIPE/PIPE         (tests: read stderr on failure)
+    """
+    if quiet:
+        out = err = asyncio.subprocess.DEVNULL
+    elif merge_stderr:
+        out, err = asyncio.subprocess.PIPE, asyncio.subprocess.STDOUT
+    else:
+        out = err = asyncio.subprocess.PIPE
+    return await asyncio.create_subprocess_exec(
+        str(singbox_path()), "run", "-c", str(config_path),
+        stdout=out, stderr=err)
+
+
 DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -1044,10 +1087,7 @@ async def test_configs_batch(
                                     carrier_cfg=carrier_cfg)
         cfg_file = workdir / f"batch-{ports[0]}-{len(cfgs)}.json"
         cfg_file.write_text(json.dumps(sb_cfg), encoding="utf-8")
-        proc = await asyncio.create_subprocess_exec(
-            str(singbox_path()), "run", "-c", str(cfg_file),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
+        proc = await launch_singbox(cfg_file)
         ready = await _wait_port_ready(ports[0], proc, max_wait=max(0.8, startup * 1.5))
         if ready and proc.returncode is None:
             started = True
@@ -1179,10 +1219,7 @@ async def test_config(cfg: dict, echo_url: str, target_url,
         cfg_file = workdir / f"cfg-{port}.json"
         cfg_file.write_text(json.dumps(sb_cfg), encoding="utf-8")
 
-        proc = await asyncio.create_subprocess_exec(
-            str(singbox_path()), "run", "-c", str(cfg_file),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
+        proc = await launch_singbox(cfg_file)
         ready = await _wait_port_ready(port, proc, max_wait=max(0.8, startup * 1.5))
         if ready and proc.returncode is None:
             break  # bound ok

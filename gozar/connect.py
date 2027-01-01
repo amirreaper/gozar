@@ -16,11 +16,6 @@ from . import store as store
 log = logging.getLogger("core.connect")
 
 
-def _engine() -> Path:
-    path = runner.singbox_path()
-    return path
-
-
 async def _prepare_nodes(recs, data_dir):
     """Nodes are used exactly as measured. The DPI frag-relay layer is gone
     (v1.9.0): it rewrote a node's server to 127.0.0.1 so sing-box dialled a
@@ -31,20 +26,9 @@ async def _prepare_nodes(recs, data_dir):
 
 
 def _free_port(port: int, tries: int = 50) -> int:
-    """First bindable loopback port at/after `port`. A busy 2080 (leftover
-    browser proxy, a second gozar, anything) must never be a hard error:
-    step 2080 -> 2081 -> ... and say so (2.8.0)."""
-    import socket as _sock
-    for cand in range(int(port), int(port) + tries):
-        sk = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
-        try:
-            sk.bind(("127.0.0.1", cand))
-            return cand
-        except OSError:
-            continue
-        finally:
-            sk.close()
-    return int(port)
+    """Step past busy ports from `port` (2.8.0) \u2014 canonical body in
+    runner.free_port_at since 2.9.2; this name stays for callers/tests."""
+    return runner.free_port_at(port, tries)
 
 
 async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
@@ -158,10 +142,7 @@ async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
         print("  Press Ctrl+C to stop")
         print("=" * 64)
 
-        proc = await asyncio.create_subprocess_exec(
-            str(_engine()), "run", "-c", str(cfg_path),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        )
+        proc = await runner.launch_singbox(cfg_path, merge_stderr=True)
 
         stop = asyncio.Event()
 
