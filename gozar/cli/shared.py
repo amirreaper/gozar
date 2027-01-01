@@ -226,12 +226,14 @@ async def find_carrier_keyed(cfg, state, **kw):
 
     def _on_best(cfgd, meta, is_fallback):
         cur = best["meta"]
-        lat = meta.get("latency_ms") or 99999
-        better = (cur is None
-                  or (cur.get("_fallback") and not is_fallback)
-                  or (not cur.get("_fallback") and not is_fallback
-                      and lat < (cur.get("latency_ms") or 99999)))
-        if better:
+
+        def _key(_m, _fb):
+            # good beats slow fallback; then fastest payload; target_ok as
+            # a preference signal; latency last (2.9.13)
+            return (1 if _fb else 0, -(float(_m.get("load_kbps") or 0)),
+                    0 if _m.get("target_ok") else 1,
+                    _m.get("latency_ms") or 99999)
+        if cur is None or _key(meta, is_fallback) < _key(cur, cur.get("_fallback")):
             best["meta"] = dict(meta, _fallback=is_fallback)
             print(f"  [best so far] {meta.get('server')}:{meta.get('server_port')} "
                   f"{meta.get('latency_ms')}ms "
@@ -251,6 +253,46 @@ async def find_carrier_keyed(cfg, state, **kw):
 
     reader = KeyReader(asyncio.get_running_loop(), _on_key)
     started = reader.start()
+
+    def _slow_pin_choice(meta):
+        # 2.9.13: a proved-but-slow pin is the user's call in a terminal
+        # (y keep / f find / n abort); --hard or a pipe keeps it with a
+        # warning \u2014 a carrier that demonstrably carries the connection is
+        # never silently thrown away for speed on a weak line.
+        _srv = f"{meta.get('server')}:{meta.get('server_port')}"
+        _kbps = round(float(meta.get("load_kbps") or 0))
+        if cfg.get("hard"):
+            print(f"  pinned carrier {_srv} is slow ({_kbps}KB/s) \u2014 hard "
+                  "mode: keeping it (search with --repick-carrier)", flush=True)
+            return "keep"
+        if not sys.stdin.isatty():
+            print(f"  pinned carrier {_srv} is slow ({_kbps}KB/s) \u2014 keeping "
+                  "it; use --repick-carrier to search for a faster one",
+                  flush=True)
+            return "keep"
+        while True:
+            if started:
+                reader.stop()
+            try:
+                ans = input(
+                    f"  pinned carrier {_srv} works but is slow "
+                    f"({_kbps}KB/s).\n"
+                    "  [y] keep it and continue \u00b7 [f] find a faster one "
+                    "\u00b7 [n] abort: ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                ans = "n"
+            finally:
+                if started:
+                    reader.start()
+            if ans in ("y", "yes", ""):
+                return "keep"
+            if ans in ("f", "find"):
+                return "find"
+            if ans in ("n", "no"):
+                return "abort"
+            print("  please answer y, f or n", flush=True)
+
+    kw.setdefault("slow_pin_choice", _slow_pin_choice)
     try:
         return await _carrier_mod.find_carrier(
             cfg, state, take_event=take, on_best=_on_best, **kw)
@@ -363,6 +405,8 @@ def apply_overrides(cfg: dict, args) -> dict:
         cfg["_repick_carrier"] = True
     if g("strict"):
         cfg["_hop_strict"] = True
+    if g("carrier_from_pool") is not None:
+        cfg["_carrier_from_pool"] = g("carrier_from_pool")
     if g("fast_factor") is not None:
         cfg["fast_factor"] = g("fast_factor")
     if g("min_speed_ms") is not None:

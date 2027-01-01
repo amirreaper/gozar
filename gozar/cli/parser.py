@@ -611,6 +611,13 @@ def build_parser():
                                 "in meta-tun2.json for later `gozar hop ...` runs.")
     _hf.add_argument("--strict", action="store_true",
                      help="carrier must sustain 250KB/s on its proof load")
+    _hf.add_argument("--from-pool", dest="carrier_from_pool", nargs="?",
+                     const="pick", default=None, metavar="[N]",
+                     help="pin a carrier chosen from the CURRENT pool (proved "
+                          "plain-outbound nodes, safest first) instead of "
+                          "hunting: interactive pick, or --from-pool N "
+                          "(1-based, as listed) for scripts. The chosen node "
+                          "is validated as a carrier before pinning.")
     hsub.add_parser("forget", parents=[common],
                     help="Remove the pinned hop carrier (next hop run finds a fresh one)",
                     description="Deletes the carrier block from meta-tun2.json. "

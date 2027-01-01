@@ -43,7 +43,7 @@ from .state import (_archive_root, _collect_run_rows,
 
 INTERRUPTED = False
 INTERRUPTED = False
-async def discover(cfg, state, state_path: Path):
+async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
     """Tiered cascade discover. Tests each tier's new configs before fetching
     the next tier. Stops early when best_n fast nodes found. Persists every
     found node incrementally in real time and saves cleanly on Ctrl+C."""
@@ -206,7 +206,8 @@ async def discover(cfg, state, state_path: Path):
         return (f"tiers exhausted (fast {_fast_count()}/{fast_goal}, connected " \
                 f"{_conn_count()}/{conn_goal})")
 
-    stop_event = asyncio.Event()
+    if stop_event is None:
+        stop_event = asyncio.Event()
     RUN_TASK[0] = asyncio.current_task()
     _install_sigint(stop_event,
                     force_save=lambda: _flush_state_and_outputs(
@@ -269,6 +270,13 @@ async def discover(cfg, state, state_path: Path):
                       cfg.get("latency_basis", "echo"),
                       key_of=lambda _cc: known_key.get(store.ident(_cc)),
                       fail_threshold=cfg.get("fail_demote_after"))
+        if on_live is not None:
+            # external live-result hook (carrier hunt grading, 2.9.13):
+            # fires AFTER the state update, sync and cheap by contract.
+            try:
+                on_live(c, r)
+            except Exception:                                # noqa: BLE001
+                log.debug("on_live hook failed", exc_info=True)
         total_tested += 1
         total_alive += int(_new_alive)
         total_target_ok += int(_new_tok)

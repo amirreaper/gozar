@@ -51,6 +51,10 @@ _TYPE_PRIORITY = {"shadowsocks": 0, "hysteria2": 1, "tuic": 2,
 #: a carrier under this payload throughput makes every proof crawl; such a
 #: candidate is kept only as a fallback when nothing better exists.
 CARRIER_MIN_KBPS = 100
+#: source-infrastructure canaries a carrier must reach (2.9.13): hop runs
+#: fetch node sources THROUGH the carrier, so a tunnel that cannot open
+#: GitHub is useless as a carrier no matter how fast it is.
+CANARY_URLS = ("https://github.com/", "https://raw.githubusercontent.com/")
 
 UA = runner.DEFAULT_UA
 
@@ -69,10 +73,25 @@ def _proved(res: dict) -> bool:
 
 
 async def validate_candidate(cfgd: dict, cfg: dict, max_ms: float,
-                             carrier_cfg: dict | None = None) -> tuple[bool, dict, str]:
+                             carrier_cfg: dict | None = None,
+                             require_targets: bool = True) -> tuple[bool, dict, str]:
     """Probe one node (optionally THROUGH a carrier) with the full proof.
-    Returns (ok, meta, reason). ok = list-grade proved + latency <= max_ms."""
+    Returns (ok, meta, reason).
+
+    require_targets=True (end nodes): list-grade proof — alive + ALL targets
+    + page + load (via _proved_result). require_targets=False (the carrier
+    ITSELF, 2.9.13): the user's targets are NOT required — what a carrier
+    must prove is a REAL tunnel (echo alive, no leak), a real page, the
+    payload proof, and that source infrastructure is reachable through it
+    (CANARY_URLS: GitHub must open, because hop runs fetch sources through
+    the carrier). target_ok is still measured and recorded in meta as a
+    preference signal, never as a gate."""
     targets = [t for t in (cfg.get("targets") or DEFAULTS.get("targets") or []) if t]
+    if not require_targets:
+        for _u in CANARY_URLS:
+            if _u not in targets:
+                targets.append(_u)
+    _min_bytes = int(cfg.get("load_min_bytes") or DEFAULTS.get("load_min_bytes", 100000))
     res = await runner.test_config(
         cfgd,
         echo_url=cfg.get("echo_url") or DEFAULTS.get("echo_url", ""),
@@ -85,7 +104,7 @@ async def validate_candidate(cfgd: dict, cfg: dict, max_ms: float,
         load_proof=True,
         load_deadline=float(cfg.get("_load_deadline")
                             or cfg.get("load_deadline_sec") or 25),
-        load_min_bytes=int(cfg.get("load_min_bytes") or DEFAULTS.get("load_min_bytes", 100000)),
+        load_min_bytes=_min_bytes,
         load_probe_url=cfg.get("load_probe_url") or DEFAULTS.get("load_probe_url", "https://www.google.com/"),
         line_params=cfg.get("_line_params"),
         carrier_cfg=carrier_cfg,
@@ -101,10 +120,31 @@ async def validate_candidate(cfgd: dict, cfg: dict, max_ms: float,
             "exit_ip": res.get("exit_ip"),
             "type": cfgd.get("type"), "server": cfgd.get("server"),
             "server_port": cfgd.get("server_port"),
-            "ident": store.ident(cfgd)}
-    if not _proved(res):
-        return False, meta, (res.get("load_reason")
-                             or res.get("error") or res.get("security") or "not proved")
+            "ident": store.ident(cfgd),
+            "target_ok": res.get("target_ok")}
+    if require_targets:
+        if not _proved(res):
+            return False, meta, (res.get("load_reason")
+                                 or res.get("error") or res.get("security") or "not proved")
+    else:
+        _canary_ok = any((rec.get("reached") or rec.get("ok"))
+                         for _u, rec in (res.get("targets") or {}).items()
+                         if _u in CANARY_URLS)
+        meta["canary_ok"] = _canary_ok
+        if res.get("leak"):
+            return False, meta, "leak (exit IP equals own IP \u2014 tunnel not carrying)"
+        if not res.get("alive"):
+            return False, meta, (res.get("load_reason") or res.get("error")
+                                 or res.get("security") or "not alive (echo failed)")
+        if not res.get("page_ok"):
+            return False, meta, "no real page through the tunnel"
+        if not (res.get("load_ok") and load_bytes >= _min_bytes):
+            return False, meta, (res.get("load_reason") or res.get("error")
+                                 or "payload proof failed")
+        if not _canary_ok:
+            return False, meta, ("source canary unreachable through the tunnel "
+                                 "(github/raw.githubusercontent must open \u2014 "
+                                 "hop fetches sources through the carrier)")
     if lat is not None and lat > max_ms:
         return False, meta, f"latency {lat:.0f}ms > carrier ceiling {max_ms:.0f}ms"
     return True, meta, "ok"
@@ -174,7 +214,7 @@ def deadline_bump_sec(meta: dict) -> float:
 async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap,
                take_event=None, on_best=None):
     """Validate candidates sequentially. Returns (found, fallback):
-    found = passing with decent throughput (up to `want`), fallback = first
+    found = passing with decent throughput (up to `want`), fallback = fastest
     passing-but-slow candidate kept in case nothing better exists.
 
     2.9.7: `take_event` (asyncio.Event) makes the search interruptible —
@@ -193,7 +233,8 @@ async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap,
             continue
         tried.add(ident)
         probes += 1
-        ok, meta, why = await validate_candidate(cfgd, cfg, max_ms)
+        ok, meta, why = await validate_candidate(cfgd, cfg, max_ms,
+                                                     require_targets=False)
         kbps = meta.get("load_kbps") or 0
         log.info("carrier candidate %s (%s:%s): %s",
                  source, cfgd.get("server"), cfgd.get("server_port"),
@@ -210,30 +251,36 @@ async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap,
                     on_best(cfgd, meta, False)
                 except Exception:                    # noqa: BLE001
                     pass
-        elif fallback is None:
+        elif fallback is None or kbps > (fallback[1].get("load_kbps") or 0):
+            _first_fb = fallback is None
             fallback = (cfgd, meta)
             if on_best is not None:
                 try:
                     on_best(cfgd, meta, True)
                 except Exception:                    # noqa: BLE001
                     pass
-            log.info("carrier candidate %s:%s passes but is slow "
-                     "(%.0fKB/s < %.0fKB/s floor) — kept as fallback only",
-                     cfgd.get("server"), cfgd.get("server_port"), kbps,
-                     _floor)
+            if _first_fb:
+                log.info("carrier candidate %s:%s passes but is slow "
+                         "(%.0fKB/s < %.0fKB/s floor) — kept as fallback only",
+                         cfgd.get("server"), cfgd.get("server_port"), kbps,
+                         _floor)
     return found, fallback
 
 
 def _choose(found, fallback):
+    # fastest-of-N means FASTEST (payload throughput), latency as tiebreak \u2014
+    # the carrier ceiling already bounds latency (2.9.13; was min-latency).
     if found:
-        return min(found, key=lambda cm: (cm[1].get("latency_ms") or 99999))
+        return min(found, key=lambda cm: (-(cm[1].get("load_kbps") or 0),
+                                         cm[1].get("latency_ms") or 99999))
     return fallback
 
 
 async def find_carrier(cfg: dict, state: dict, carrier_file=None,
                        max_ms: float = 3000, hunt: bool = True,
                        pin: dict | None = None, repick: bool = False,
-                       find_n: int = 1, take_event=None, on_best=None):
+                       find_n: int = 1, take_event=None, on_best=None,
+                       slow_pin_choice=None):
     """Pick THE carrier. Order: explicit file > pinned carrier > stored
     pool > fresh hunt. First-fit by default (start working as soon as a
     GOOD carrier passes: latency <= ceiling AND throughput >= floor);
@@ -248,7 +295,15 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
 
     2.9.7: `take_event` + `on_best` (see _try) make the search
     interruptible from the keyboard — hop's Ctrl+T takes the best-so-far
-    carrier instead of waiting for the full candidate list."""
+    carrier instead of waiting for the full candidate list.
+
+    2.9.13: proof for the carrier itself no longer requires the user's
+    targets (see validate_candidate); the hunt grades candidates LIVE as
+    the sub-discover proves them (Ctrl+T / best-so-far work during the
+    gather, not only after it); and a pin that proves but is slow is
+    never silently discarded — `slow_pin_choice(meta)` decides:
+    "keep" / "find" / "abort" (default "find" when no callback given).
+    A dead pin still falls through automatically."""
     explicit = carrier_file is not None
     want = max(1, int(find_n or 1))
     tried: set[str] = set()
@@ -296,7 +351,36 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
                 log.info("carrier pinned (%s:%s) counts as candidate 1 of "
                          "%d — validating more for a fastest-of comparison",
                          pcfg.get("server"), pcfg.get("server_port"), want)
-            if not collected:
+            elif fb is not None:
+                # Pin PROVED but slow (2.9.13): a working carrier is never
+                # silently discarded for speed alone \u2014 the caller decides
+                # (interactive y/f/n prompt; --hard / non-tty keep it).
+                # A dead pin (fb is None) still falls through automatically.
+                _kbps = fb[1].get("load_kbps") or 0
+                if take_event is not None and take_event.is_set():
+                    log.info("Ctrl+T \u2014 keeping the slow pinned carrier "
+                             "(%s:%s, %.0fKB/s) instead of searching",
+                             pcfg.get("server"), pcfg.get("server_port"), _kbps)
+                    return await _finish(fb[0], fb[1], cfg, state, max_ms)
+                log.info("pinned carrier %s:%s is alive but slow "
+                         "(%.0fKB/s < %.0fKB/s floor)",
+                         pcfg.get("server"), pcfg.get("server_port"), _kbps,
+                         float(cfg.get("_carrier_min_kbps") or CARRIER_MIN_KBPS))
+                _choice = slow_pin_choice(fb[1]) if slow_pin_choice else "find"
+                if _choice == "keep":
+                    log.info("keeping the slow pinned carrier \u2014 verdicts "
+                             "stay comparable; --repick-carrier searches "
+                             "for a faster one")
+                    return await _finish(fb[0], fb[1], cfg, state, max_ms)
+                if _choice == "abort":
+                    raise CarrierError(
+                        f"pinned carrier {pcfg.get('server')}:"
+                        f"{pcfg.get('server_port')} is slow ({_kbps:.0f}KB/s) "
+                        "and you chose not to continue with it. Re-run to "
+                        "search for a faster carrier, or keep this pin.")
+                log.info("searching for a faster carrier (the slow pin "
+                         "stays as fallback)...")
+            else:
                 log.warning("pinned carrier %s:%s no longer validates — "
                             "falling back to pool/hunt; old tun2 verdicts were "
                             "earned through it (see via_carrier stamps)",
@@ -311,8 +395,10 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
               and (collected or fallback is not None))
     if len(collected) < want and hunt and not _taken:
         log.info("no good carrier yet — hunting fresh node(s) with a short "
-                 "discover (stops at %d proved fast node(s))...", want)
-        hunted = await _hunt(cfg, want=want)
+                 "discover (stops at the first carrier-grade node; "
+                 "Ctrl+T takes the best so far)...")
+        hunted = await _hunt(cfg, want=want, max_ms=max_ms,
+                             take_event=take_event, on_best=on_best)
         f, fb = await _try([(c, r.get("raw") or "") for c, r in hunted],
                            "hunt", cfg, max_ms, want - len(collected),
                            tried, probe_cap, take_event=take_event,
@@ -322,9 +408,11 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
     if got is None:
         raise CarrierError("no usable carrier found (pool exhausted"
                            + (", fresh hunt found none" if hunt else "")
-                           + f"). A carrier must carry a full Google page + "
-                             f"payload proof at <= {max_ms:.0f}ms. Run a "
-                             "normal discover first, or pass --carrier-file.")
+                           + f"). A carrier must carry a real page + "
+                             f"payload proof + source canaries (github) at "
+                             f"<= {max_ms:.0f}ms. Run a normal discover first, "
+                             "pass --carrier-file, or pin one from your "
+                             "current pool with `hop find --from-pool`.")
     return await _finish(got[0], got[1], cfg, state, max_ms)
 
 
@@ -350,9 +438,19 @@ async def _finish(cfgd, meta, cfg, state, max_ms):
     return cfgd, meta
 
 
-async def _hunt(cfg: dict, want: int = 1):
-    """Short sub-discover into a scratch state; returns its proved plain
-    candidates. The main cfg/state are untouched."""
+async def _hunt(cfg: dict, want: int = 1, max_ms: float = 3000,
+                take_event=None, on_best=None):
+    """Short sub-discover into a scratch state; returns carrier candidates
+    as (cfg_dict, raw) pairs. The main cfg/state are untouched.
+
+    2.9.13: candidates are graded LIVE as the sub-discover proves them
+    (on_live hook — real tunnel + page + payload + GitHub canary, from
+    the result the discover already paid for; no extra probing), so
+    on_best/[best so far] and Ctrl+T work DURING the gather instead of
+    only after it. The sub-discover stops at the first carrier-grade
+    node (first-fit) or when Ctrl+T has something to take. Scratch
+    targets are the canaries only: the scratch verdicts are throwaway,
+    and _try re-validates every returned candidate properly anyway."""
     from .. import discover as _disc
     data_dir = Path(cfg.get("_data_dir") or ".")
     work = data_dir / "carrier-hunt"
@@ -364,11 +462,93 @@ async def _hunt(cfg: dict, want: int = 1):
     sub["fast_n"] = want; sub["best_n"] = want; sub["bak_n"] = 0
     sub["conn_n"] = want
     sub["tier_max"] = 400
+    sub["targets"] = list(CANARY_URLS)
+    sub.pop("target_url", None)
+    # >=24 concurrency keeps the tester's speculative payload proof on, so
+    # even canary-marginal nodes carry load numbers for grading (2.7.5).
+    sub["test_concurrency"] = max(24, int(cfg.get("test_concurrency") or 0))
     sp = work / "state.json"
     tstate = store.load(sp) if sp.exists() else {}
     _disc.data_dir_hint[0] = str(data_dir)
-    await _disc.discover(sub, tstate, sp)
-    return pool_candidates(tstate)
+    _floor = float(cfg.get("_carrier_min_kbps") or CARRIER_MIN_KBPS)
+    _min_bytes = int(cfg.get("load_min_bytes")
+                     or DEFAULTS.get("load_min_bytes", 100000))
+    graded = []        # (cfgd, meta, is_fallback)
+    _seen: set = set()
+    stop = asyncio.Event()
+
+    def _grade(c, r):
+        if runner.uses_endpoint(c):
+            return
+        ident = store.ident(c)
+        if ident in _seen:
+            return
+        _seen.add(ident)
+        if r.get("leak") or not r.get("alive") or not r.get("page_ok"):
+            return
+        _lb = r.get("load_bytes") or 0
+        _lm = r.get("load_ms") or 0
+        if not (r.get("load_ok") and _lb >= _min_bytes and _lm):
+            return
+        if not any((rec.get("reached") or rec.get("ok"))
+                   for _u, rec in (r.get("targets") or {}).items()
+                   if _u in CANARY_URLS):
+            return
+        _lat = r.get("latency")
+        if _lat is not None and _lat > max_ms:
+            return
+        _kbps = round(_lb / 1024.0 / max(_lm / 1000.0, 0.01), 1)
+        meta = {"latency_ms": round(_lat) if _lat else None,
+                "load_ms": _lm, "page_ms": r.get("page_ms"),
+                "load_bytes": _lb, "load_kbps": _kbps,
+                "exit_ip": r.get("exit_ip"),
+                "type": c.get("type"), "server": c.get("server"),
+                "server_port": c.get("server_port"),
+                "ident": ident, "target_ok": r.get("target_ok"),
+                "canary_ok": True, "source": "hunt"}
+        _is_fb = _kbps < _floor
+        graded.append((c, meta, _is_fb))
+        if on_best is not None:
+            try:
+                on_best(c, meta, _is_fb)
+            except Exception:                    # noqa: BLE001
+                pass
+        _good = sum(1 for _c, _m, _f in graded if not _f)
+        if _good >= want or (take_event is not None and take_event.is_set()):
+            stop.set()
+
+    def _hook(c, r):
+        try:
+            _grade(c, r)
+        except Exception:                        # noqa: BLE001
+            log.debug("hunt carrier grading failed", exc_info=True)
+
+    await _disc.discover(sub, tstate, sp, on_live=_hook, stop_event=stop)
+    # graded candidates first (already carrier-grade from live results),
+    # then the scratch pool's proved records; raw links via the scratch
+    # records (keyed by their parsed-config ident, D18-safe map).
+    by_ident = {}
+    for _k, _rec in tstate.items():
+        by_ident[_k] = _rec
+        _raw = _rec.get("raw") or ""
+        if _raw:
+            _pc = gparser.parse(_raw)
+            if _pc:
+                by_ident.setdefault(store.ident(_pc), _rec)
+    pairs, have = [], set()
+    for _cfgd, _meta, _fb in graded:
+        _ident = store.ident(_cfgd)
+        if _ident in have:
+            continue
+        have.add(_ident)
+        _rec = by_ident.get(_ident) or {}
+        pairs.append((_cfgd, _rec.get("raw") or ""))
+    for _cfgd, _rec in pool_candidates(tstate):
+        _ident = store.ident(_cfgd)
+        if _ident not in have:
+            have.add(_ident)
+            pairs.append((_cfgd, _rec.get("raw") or ""))
+    return pairs
 
 
 class CarrierServer:

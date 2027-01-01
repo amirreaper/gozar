@@ -37,11 +37,117 @@ def _hop_ask(prompt: str) -> bool:
     except EOFError:
         return False
     return ans in ("", "y", "yes")
+def _hop_save_pin(data, tstate, tsp, meta, max_ms, cfg, old_pin):
+    """Persist a chosen carrier as THE hop pin (meta-tun2.json) + warn on
+    change. Shared by `hop find` and `hop find --from-pool` (2.9.13)."""
+    from ... import carrier as carrier_mod
+    _tun2_warn_change(old_pin, meta)
+    if tsp.exists():
+        carrier_mod.write_tun2_outputs(data, tstate, meta, max_ms, cfg)
+    else:
+        store.write_private_text(data / "meta-tun2.json", json.dumps(
+            {"ts": int(time.time()), "mode": "tun2", "carrier": meta,
+             "carrier_max_ms": max_ms, "tun2": 0, "tun2bak": 0},
+            ensure_ascii=False, indent=1))
+    log.info("hop default carrier pinned: %s:%s (%sms, %sKB/s, source=%s) "
+             "\u2014 saved in meta-tun2.json",
+             meta.get("server"), meta.get("server_port"),
+             meta.get("latency_ms"), round(meta.get("load_kbps") or 0),
+             meta.get("source"))
+    if tstate:
+        log.info("Existing tun2 verdicts were earned through the previous "
+                 "carrier (per-record via_carrier stamps). Refresh with "
+                 "`gozar hop discover` or `gozar hop check`.")
+
+
+def _hop_find_from_pool(cfg, tc, pool, tstate, tsp, data, max_ms, old_pin,
+                        spec):
+    """`hop find --from-pool [N]` (2.9.13): pin a carrier picked from the
+    CURRENT pool instead of hunting. Candidates are the proved
+    plain-outbound records (pool_candidates order: safest type, then
+    fastest). Interactive number pick, or `spec` = 1-based index for
+    scripts. The chosen node is validated as a carrier (real tunnel +
+    page + payload + source canary) before anything is pinned."""
+    from ... import carrier as carrier_mod
+    cands = carrier_mod.pool_candidates(pool)
+    if not cands:
+        log.error("no proved plain-outbound carrier candidates in the "
+                  "current pool \u2014 run a normal discover first")
+        return 2
+    print("  carrier candidates from the current pool (proved, safest first):")
+    for _i, (_cfgd, _rec) in enumerate(cands, 1):
+        _kb = _rec.get("load_kbps")
+        _lat = _rec.get("avg_latency") or _rec.get("latency")
+        print(f"    {_i:>3}. {_cfgd.get('type'):<13} "
+              f"{_cfgd.get('server')}:{_cfgd.get('server_port')}  "
+              f"lat {_lat if _lat is not None else '?'}ms  "
+              f"load {_kb if _kb is not None else '?'}KB/s")
+    idx = None
+    if spec != "pick":
+        try:
+            idx = int(spec)
+        except (TypeError, ValueError):
+            log.error("--from-pool expects a number (or no value for the "
+                      "interactive pick)")
+            return 2
+    else:
+        if not sys.stdin.isatty():
+            log.error("--from-pool needs a number from scripts (e.g. "
+                      "--from-pool 2) \u2014 the list above is that order")
+            return 2
+        while idx is None:
+            try:
+                ans = input("  pick a number (q = cancel): ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                return 1
+            if ans in ("q", "quit"):
+                log.info("hop find --from-pool: cancelled, nothing pinned")
+                return 1
+            try:
+                _v = int(ans)
+                if not 1 <= _v <= len(cands):
+                    raise ValueError
+                idx = _v
+            except ValueError:
+                print(f"  enter a number 1..{len(cands)} or q")
+    if not 1 <= idx <= len(cands):
+        log.error("--from-pool %d: out of range (1..%d)", idx, len(cands))
+        return 2
+    cfgd, rec = cands[idx - 1]
+    raw = rec.get("raw") or ""
+    print(f"  validating {cfgd.get('server')}:{cfgd.get('server_port')} "
+          "as carrier ...", flush=True)
+
+    async def _validate_and_finish():
+        _ok, _meta, _why = await carrier_mod.validate_candidate(
+            cfgd, tc, max_ms, require_targets=False)
+        if not _ok:
+            return False, _meta, _why
+        _meta = dict(_meta, source="pool", raw=raw)
+        _c, _meta = await carrier_mod._finish(cfgd, _meta, tc, pool, max_ms)
+        return True, _meta, "ok"
+
+    _ok, meta, _why = asyncio.run(_validate_and_finish())
+    if not _ok:
+        log.error("chosen node does not validate as a carrier (%s) \u2014 "
+                  "nothing pinned", _why)
+        return 2
+    _floor = float(tc.get("_carrier_min_kbps") or carrier_mod.CARRIER_MIN_KBPS)
+    if (meta.get("load_kbps") or 0) < _floor:
+        log.warning("chosen carrier is slow (%.0fKB/s < %.0fKB/s floor) \u2014 "
+                    "pinning it anyway (your pick); `hop find` hunts a "
+                    "faster one", meta.get("load_kbps") or 0, _floor)
+    _hop_save_pin(data, tstate, tsp, meta, max_ms, cfg, old_pin)
+    return 0
+
+
 def cmd_hop_find(cfg) -> int:
     """`gozar hop find`: validate a fresh carrier and pin it as THE hop
     default (meta-tun2.json). First good carrier wins unless --carrier-find
-    N asks for fastest-of-N. Existing tun2 verdicts keep their via_carrier
-    stamps; refresh them with `gozar hop discover` / `hop check`."""
+    N asks for fastest-of-N. `--from-pool [N]` instead pins a carrier
+    picked from the current pool's proved nodes. Existing tun2 verdicts
+    keep their via_carrier stamps; refresh them with
+    `gozar hop discover` / `hop check`."""
     from ... import carrier as carrier_mod
     _require_engine()
     data, sp = _paths(cfg)
@@ -60,6 +166,10 @@ def cmd_hop_find(cfg) -> int:
         # bigger — 2.8.0 first cut at 300KB rejected every carrier), but a
         # 250KB/s throughput floor (`_carrier_min_kbps` in carrier._try)
         tc["_carrier_min_kbps"] = 250
+    if cfg.get("_carrier_from_pool") is not None:
+        return _hop_find_from_pool(cfg, tc, pool, tstate, tsp, data,
+                                   max_ms, old_pin,
+                                   cfg.get("_carrier_from_pool"))
     try:
         # 2.9.7: interactive hunt — Ctrl+T takes the best-so-far carrier
         _ccfg, meta = find_carrier_keyed_sync(
@@ -68,23 +178,7 @@ def cmd_hop_find(cfg) -> int:
     except carrier_mod.CarrierError as e:
         log.error("%s", e)
         return 2
-    _tun2_warn_change(old_pin, meta)
-    if tsp.exists():
-        carrier_mod.write_tun2_outputs(data, tstate, meta, max_ms, cfg)
-    else:
-        store.write_private_text(data / "meta-tun2.json", json.dumps(
-            {"ts": int(time.time()), "mode": "tun2", "carrier": meta,
-             "carrier_max_ms": max_ms, "tun2": 0, "tun2bak": 0},
-            ensure_ascii=False, indent=1))
-    log.info("hop default carrier pinned: %s:%s (%sms, %sKB/s, source=%s) "
-             "— saved in meta-tun2.json",
-             meta.get("server"), meta.get("server_port"),
-             meta.get("latency_ms"), round(meta.get("load_kbps") or 0),
-             meta.get("source"))
-    if tstate:
-        log.info("Existing tun2 verdicts were earned through the previous "
-                 "carrier (per-record via_carrier stamps). Refresh with "
-                 "`gozar hop discover` or `gozar hop check`.")
+    _hop_save_pin(data, tstate, tsp, meta, max_ms, cfg, old_pin)
     return 0
 def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
                         conn_n=None) -> int:

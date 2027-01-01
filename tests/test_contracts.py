@@ -2059,6 +2059,7 @@ def main() -> int:
     t_release_2910()
     t_release_2911()
     t_release_2912()
+    t_release_2913()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3466,7 +3467,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.12", _gz.__version__ == "2.9.12", _gz.__version__)
+    check("version is 2.9.13", _gz.__version__ == "2.9.13", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3846,6 +3847,258 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_2913() -> None:
+    """2.9.13 carrier rework (field report: 30-min hunt, Ctrl+T dead):
+    carrier proof = real tunnel + page + payload + GitHub canary (user
+    targets NOT required); hunt grades candidates LIVE (on_live hook +
+    external stop) so best-so-far/Ctrl+T work during the gather; a proved
+    -but-slow pin is asked about (y/f/n), never silently discarded for
+    speed (--hard / non-tty keep it, dead pin auto-falls-through);
+    `hop find --from-pool` pins a chosen pool node after validation."""
+    _src = _cli_src()
+    _carrier_src = (ROOT / "gozar" / "connect" / "carrier.py").read_text(encoding="utf-8")
+    _hop_src = (ROOT / "gozar" / "cli" / "commands" / "hop.py").read_text(encoding="utf-8")
+    _run_src = (ROOT / "gozar" / "hunt" / "run.py").read_text(encoding="utf-8")
+    check("2913: canary + relaxed carrier proof wired",
+          "CANARY_URLS" in _carrier_src and "require_targets=False" in _carrier_src
+          and "source canary unreachable" in _carrier_src)
+    check("2913: live hunt grading + slow-pin choice wired",
+          "on_live" in _run_src and "slow_pin_choice" in _carrier_src
+          and "_hop_find_from_pool" in _hop_src and "--from-pool" in _src)
+    import asyncio as _aio
+    import gozar as _gz
+    import json as _json, tempfile as _tf, time as _time
+    from gozar.connect import carrier as _C
+    _SS = "ss://YWVzLTI1Ni1nY206cGFzcw==@203.0.113.42:442#pin"
+    _SS2 = "ss://YWVzLTI1Ni1nY206cGFzcw==@203.0.113.43:443#pool"
+    _pin_cfgd = _gz.parser.parse(_SS)
+    _pool_cfgd = _gz.parser.parse(_SS2)
+    def _meta(_cfgd, _kbps, _lat=800):
+        return {"latency_ms": _lat, "load_ms": 1000, "page_ms": 300,
+                "load_bytes": 250000, "load_kbps": _kbps, "exit_ip": None,
+                "type": _cfgd.get("type"), "server": _cfgd.get("server"),
+                "server_port": _cfgd.get("server_port"),
+                "ident": _gz.store.ident(_cfgd), "target_ok": False,
+                "canary_ok": True, "source": "pool", "raw": _SS}
+    # ---- validate_candidate relaxed vs strict (fake tester result) ----
+    _runs = []
+    async def _fake_tc(*_a, **_kw):
+        _runs.append(1)
+        return {"alive": True, "page_ok": True, "load_ok": True,
+                "load_bytes": 250000, "load_ms": 1000, "load_kbps": 244.0,
+                "latency": 800, "target_ok": False, "leak": None,
+                "exit_ip": "198.51.100.7", "page_ms": 300,
+                "targets": {"https://github.com/": {"reached": True, "ok": True},
+                            "https://raw.githubusercontent.com/": {"reached": True},
+                            "https://www.google.com/": {"reached": False, "ok": False}}}
+    _orig_tc = _C.runner.test_config
+    _C.runner.test_config = _fake_tc
+    try:
+        _ok_r, _m_r, _w_r = _aio.run(_C.validate_candidate(
+            _pin_cfgd, {}, 3000, require_targets=False))
+        _ok_s, _m_s, _w_s = _aio.run(_C.validate_candidate(_pin_cfgd, {}, 3000))
+    finally:
+        _C.runner.test_config = _orig_tc
+    check("2913: relaxed carrier proof passes without user targets",
+          _ok_r is True and _m_r.get("canary_ok") is True
+          and _m_r.get("target_ok") is False, (_ok_r, _w_r))
+    check("2913: strict proof still requires targets (end nodes)",
+          _ok_s is False, (_ok_s, _w_s))
+    # ---- _try: best-slow fallback tracking + _choose fastest ----
+    _kb_map = {"203.0.113.42": 50, "203.0.113.43": 80}
+    async def _fake_vc(_cfgd, _cfg, _max, **_kw):
+        return True, _meta(_cfgd, _kb_map.get(_cfgd.get("server"), 500)), "ok"
+    _orig_vc = _C.validate_candidate
+    _C.validate_candidate = _fake_vc
+    _best_calls = []
+    try:
+        _found, _fb = _aio.run(_C._try(
+            [(_pin_cfgd, _SS), (_pool_cfgd, _SS2)], "pool", {}, 3000, 1,
+            set(), 5, on_best=lambda c, m, f: _best_calls.append((m.get("load_kbps"), f))))
+    finally:
+        _C.validate_candidate = _orig_vc
+    check("2913: slow fallback tracks the FASTEST slow candidate",
+          not _found and _fb is not None and _fb[1].get("load_kbps") == 80
+          and _best_calls == [(50, True), (80, True)], (_found, _fb, _best_calls))
+    _ch = _C._choose([(_pin_cfgd, _meta(_pin_cfgd, 120, 200)),
+                      (_pool_cfgd, _meta(_pool_cfgd, 300, 900))], None)
+    check("2913: _choose picks fastest payload (latency tiebreak only)",
+          _ch[0] is _pool_cfgd, _ch)
+    # ---- pin slow choice: keep / abort / find / dead fallthrough ----
+    def _proved_rec(_raw, _ip, _port):
+        return {"raw": _raw, "type": "shadowsocks", "server": _ip,
+                "server_port": _port, "tier": "fast", "alive_now": True,
+                "target_ok_now": True, "load_ok_now": True, "page_ok": True,
+                "latency": 100, "successes": 5, "checks": 6,
+                "consecutive_fails": 0, "score": 50, "stability": 90,
+                "first_seen": int(_time.time()), "last_seen": int(_time.time()),
+                "last_check": int(_time.time()), "last_ok": int(_time.time()),
+                "tag": ""}
+    _pool_state = {_gz.store.ident(_pool_cfgd): _proved_rec(_SS2, "203.0.113.43", 443)}
+    _hunted = []
+    async def _no_hunt(_cfg, **_kw):
+        _hunted.append(1)
+        return []
+    async def _vc_slow(_cfgd, _cfg, _max, **_kw):
+        if _cfgd.get("server") == "203.0.113.42":
+            return True, _meta(_cfgd, 40), "ok"
+        return True, _meta(_cfgd, 500), "ok"
+    _orig_hunt = _C._hunt
+    _C.validate_candidate = _vc_slow
+    _C._hunt = _no_hunt
+    try:
+        _cc, _mm = _aio.run(_C.find_carrier(
+            {}, dict(_pool_state), pin={"raw": _SS}, hunt=True,
+            slow_pin_choice=lambda _m: "keep"))
+        check("2913: slow pin + keep returns the pin, no hunt",
+              _cc.get("server") == "203.0.113.42" and not _hunted, _mm)
+        try:
+            _aio.run(_C.find_carrier(
+                {}, dict(_pool_state), pin={"raw": _SS}, hunt=True,
+                slow_pin_choice=lambda _m: "abort"))
+            _aborted = False
+        except _C.CarrierError:
+            _aborted = True
+        check("2913: slow pin + abort raises CarrierError", _aborted)
+        _cc, _mm = _aio.run(_C.find_carrier(
+            {}, dict(_pool_state), pin={"raw": _SS}, hunt=True,
+            slow_pin_choice=lambda _m: "find"))
+        check("2913: slow pin + find falls through to pool candidate",
+              _cc.get("server") == "203.0.113.43", _mm)
+        async def _vc_dead(_cfgd, _cfg, _max, **_kw):
+            if _cfgd.get("server") == "203.0.113.42":
+                return False, _meta(_cfgd, 0), "not alive (echo failed)"
+            return True, _meta(_cfgd, 500), "ok"
+        _C.validate_candidate = _vc_dead
+        _asked = []
+        _cc, _mm = _aio.run(_C.find_carrier(
+            {}, dict(_pool_state), pin={"raw": _SS}, hunt=True,
+            slow_pin_choice=lambda _m: _asked.append(1) or "keep"))
+        check("2913: dead pin falls through WITHOUT asking",
+              _cc.get("server") == "203.0.113.43" and not _asked, _mm)
+    finally:
+        _C.validate_candidate = _orig_vc
+        _C._hunt = _orig_hunt
+    # ---- _hunt live grading: hook fires on_best + sets stop ----
+    import gozar.discover as _discmod
+    _stop_seen = {}
+    _live_bests = []
+    def _res(_kbps):
+        return {"alive": True, "page_ok": True, "load_ok": True,
+                "load_bytes": 250000,
+                "load_ms": int(250000 / 1024.0 / _kbps * 1000), "latency": 700,
+                "exit_ip": None, "page_ms": 300, "target_ok": False,
+                "targets": {"https://github.com/": {"reached": True, "ok": True}}}
+    async def _fake_discover(_cfg, _state, _sp, on_live=None, stop_event=None):
+        _stop_seen["targets"] = list(_cfg.get("targets") or [])
+        _stop_seen["ev"] = stop_event
+        if on_live:  # slow first (fallback-grade), then a good one
+            on_live(_pin_cfgd, _res(50))
+            on_live(_pool_cfgd, _res(400))
+    _orig_disc = _discmod.discover
+    _discmod.discover = _fake_discover
+    try:
+        with _tf.TemporaryDirectory() as _td:
+            _pairs = _aio.run(_C._hunt({"_data_dir": _td}, want=1, max_ms=3000,
+                                       on_best=lambda c, m, f: _live_bests.append((m.get("load_kbps"), f))))
+    finally:
+        _discmod.discover = _orig_disc
+    check("2913: hunt grades live (canary targets, best-so-far, stop set)",
+          _stop_seen.get("targets") == list(_C.CANARY_URLS)
+          and _stop_seen["ev"].is_set()
+          and len(_live_bests) == 2 and _live_bests[0][1] is True
+          and _live_bests[1][1] is False
+          and _live_bests[0][0] < 100 <= _live_bests[1][0]
+          and _pairs and _pairs[0][0] is _pin_cfgd, (_live_bests, _pairs))
+    # ---- shared slow_pin_choice: hard / pipe keep, tty y/f/n ----
+    import builtins as _bi, sys as _sys
+    from gozar.cli import shared as _shared
+    import gozar.ui.keys as _keysmod
+    _cap_kw = {}
+    async def _fake_fc(_cfg, _state, **_kw):
+        _cap_kw.update(_kw)
+        return "ccfg", "cmeta"
+    class _FakeKR:
+        def __init__(self, *a, **k): pass
+        def start(self): return True
+        def stop(self): pass
+    _orig_fc, _orig_kr = _C.find_carrier, _keysmod.KeyReader
+    _C.find_carrier = _fake_fc
+    _keysmod.KeyReader = _FakeKR
+    _real_stdin, _real_input = _sys.stdin, _bi.input
+    try:
+        _aio.run(_shared.find_carrier_keyed({}, {}))
+        _choice_cb = _cap_kw.get("slow_pin_choice")
+        _meta_slow = {"server": "203.0.113.42", "server_port": 442, "load_kbps": 40}
+        class _Pipe:
+            def isatty(self): return False
+        _sys.stdin = _Pipe()
+        _r_pipe = _choice_cb(_meta_slow)
+        class _Tty:
+            def isatty(self): return True
+        _sys.stdin = _Tty()
+        _answers = iter(["x", "f"])
+        _bi.input = lambda _p="": next(_answers)
+        _r_tty = _choice_cb(_meta_slow)
+        _bi.input = lambda _p="": ""
+        _r_enter = _choice_cb(_meta_slow)
+        _bi.input = lambda _p="": "n"
+        _r_n = _choice_cb(_meta_slow)
+        _aio.run(_shared.find_carrier_keyed({"hard": True}, {}))
+        _hard_cb = _cap_kw.get("slow_pin_choice")
+        _bi.input = lambda _p="": (_ for _ in ()).throw(AssertionError("must not prompt"))
+        _r_hard = _hard_cb(_meta_slow)
+    finally:
+        _C.find_carrier = _orig_fc
+        _keysmod.KeyReader = _orig_kr
+        _sys.stdin, _bi.input = _real_stdin, _real_input
+    check("2913: slow-pin choice: pipe/hard keep, tty f (after reprompt), Enter keep, n abort",
+          _r_pipe == "keep" and _r_tty == "find" and _r_enter == "keep"
+          and _r_n == "abort" and _r_hard == "keep",
+          (_r_pipe, _r_tty, _r_enter, _r_n, _r_hard))
+    # ---- hop find --from-pool end-to-end (fake validation) ----
+    from gozar.cli.commands import hop as _hopcmd
+    import os as _os2913
+    _saved_env = {k: _os2913.environ.pop(k, None)
+                  for k in ("GOZAR_PROFILE", "GOZAR_DATA_DIR")}
+    with _tf.TemporaryDirectory() as _td:
+        _root = Path(_td) / "pool"
+        _root.mkdir(parents=True)
+        _prec = _proved_rec(_SS, "203.0.113.42", 442)
+        (_root / "state.json").write_text(_json.dumps(
+            {_gz.store.ident(_pin_cfgd): _prec}), encoding="utf-8")
+        async def _vc_ok(_cfgd, _cfg, _max, **_kw):
+            return True, _meta(_cfgd, 300), "ok"
+        _orig_req2 = _hopcmd._require_engine
+        import gozar.carrier as _Cshim2913
+        _orig_shim_vc = _Cshim2913.validate_candidate
+        _C.validate_candidate = _vc_ok
+        _Cshim2913.validate_candidate = _vc_ok
+        _hopcmd._require_engine = lambda: None
+        try:
+            _cfg = dict(_gz.config.DEFAULTS)
+            _cfg["data_dir"] = str(_root)
+            _cfg["_carrier_from_pool"] = "1"
+            _rc1 = _hopcmd.cmd_hop_find(dict(_cfg))
+            _cfg["_carrier_from_pool"] = "9"
+            _rc2 = _hopcmd.cmd_hop_find(dict(_cfg))
+        finally:
+            _C.validate_candidate = _orig_vc
+            _Cshim2913.validate_candidate = _orig_shim_vc
+            _hopcmd._require_engine = _orig_req2
+            for _k, _v in _saved_env.items():
+                if _v is not None:
+                    _os2913.environ[_k] = _v
+        _pinp = _root / "meta-tun2.json"
+        _pin_doc = (_json.loads(_pinp.read_text(encoding="utf-8"))
+                    if _pinp.exists() else {})
+        check("2913: --from-pool 1 validates + pins pool node; OOB index rc=2",
+              _rc1 == 0 and _rc2 == 2
+              and _pin_doc.get("carrier", {}).get("server") == "203.0.113.42"
+              and _pin_doc.get("carrier", {}).get("source") == "pool",
+              (_rc1, _rc2, _pin_doc.get("carrier")))
 
 
 def t_release_2912() -> None:

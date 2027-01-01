@@ -8,6 +8,7 @@ from .connect.carrier import (
     SAFE_CARRIER_TYPES,
     _TYPE_PRIORITY,
     CARRIER_MIN_KBPS,
+    CANARY_URLS,
     UA,
     CarrierError,
     _lat_of,

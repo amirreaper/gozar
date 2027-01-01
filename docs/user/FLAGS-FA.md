@@ -503,6 +503,7 @@ Validates a fresh carrier (first good wins, or --carrier-find N fastest-of) and 
 | `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 | `--strict` | carrier must sustain 250KB/s on its proof load |
+| `--from-pool VALUE` | pin a carrier chosen from the CURRENT pool (proved plain-outbound nodes, safest first) instead of hunting: interactive pick, or --from-pool N (1-based, as listed) for scripts. The chosen node is validated as a carrier before pinning. |
 
 ### `gozar hop forget`
 
