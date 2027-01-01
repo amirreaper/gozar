@@ -32,6 +32,21 @@ FAILS: list[str] = []
 PASSES: list[str] = []
 
 
+def _cli_src() -> str:
+    """All source of the cli PACKAGE concatenated (2.9.3 split cli.py).
+
+    Most contracts only ask "does this text exist anywhere in the CLI";
+    the few that need intra-file order read their specific file instead.
+    """
+    base = ROOT / "gozar" / "cli"
+    parts = []
+    for rel in ("__init__.py", "app.py", "shared.py", "parser.py",
+                "commands/hunt.py", "commands/hop.py", "commands/connect.py",
+                "commands/pool.py", "commands/diag.py"):
+        parts.append((base / rel).read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
 def check(name: str, cond: bool, detail: str = "") -> None:
     (PASSES if cond else FAILS).append(name)
     mark = "PASS" if cond else "FAIL"
@@ -557,7 +572,7 @@ def t_help_has_examples() -> None:
           "examples:" in r.stdout and "\n  gozar drop" in r.stdout)
     check("help no longer calls the tool a bot",
           "the bot and its dependencies" not in
-          (ROOT / "gozar" / "cli.py").read_text())
+          _cli_src())
 
 
 # ─────────────── 35) the broken-install message must be actionable ─────────────
@@ -715,7 +730,7 @@ def t_modularity() -> None:
     # --- no module hand-rolls the status markers any more
     import re as _re
     offenders = []
-    for py in sorted((ROOT / "gozar").glob("*.py")):
+    for py in sorted((ROOT / "gozar").rglob("*.py")):
         if py.name in ("display.py", "ui.py"):
             continue
         text = py.read_text()
@@ -736,7 +751,7 @@ def t_engine_install_flags() -> None:
     """
     print("\n28) engine install flags reach the code that acts on them")
     from gozar import cli as B
-    src = (ROOT / "gozar" / "cli.py").read_text()
+    src = _cli_src()
 
     check("a flag reader handles dict and attribute alike",
           "def _flag(" in src and "_flag(cfg, \"_engine_force\")" in src)
@@ -1230,7 +1245,7 @@ def t_selector_and_diagnostics():
           cons["gen_n"] == base["gen_n"] == fastp["gen_n"])
 
     # `bot check` inherits the search parent, so it gets --probe/--no-probe too
-    src = (ROOT / "gozar" / "cli.py").read_text()
+    src = (ROOT / "gozar" / "cli" / "parser.py").read_text()
     chk = src[src.index('sub.add_parser("check"'):]
     chk = chk[: chk.index('sub.add_parser("loop"')]
     check("check reuses the search parent (== --probe/--no-probe available)",
@@ -1323,7 +1338,7 @@ def t_hard_mode_and_flag_hygiene():
           any(r["page_kbps"] is None for r in kept))
 
     # flag hygiene: hidden-but-working legacy flags, one no-op documented
-    src = (ROOT / "gozar" / "cli.py").read_text()
+    src = _cli_src()
     for legacy in ('"--baseline-ms"', '"--fast-factor"'):
         i = src.index(legacy)
         window = src[i:i + 260]
@@ -1439,7 +1454,7 @@ def t_mtproto_pool_is_separate():
                   for u in list(S.ALL_TIER_SOURCES) + list(S.PROTOCOL_SOURCES)))
     check("the module that carried the pool is gone",
           not (ROOT / "gozar" / "core_mtproto.py").exists())
-    src = (ROOT / "gozar" / "cli.py").read_text()
+    src = _cli_src()
     check("no tg subcommand survives in the CLI",
           "cmd_tg" not in src and "'\"tg\"'" not in src)
     check("build_outbound never emits an mtproto outbound",
@@ -1543,8 +1558,9 @@ def t_default_is_alive_and_usable():
           best and best[0]["server"] == "8.8.8.8")
 
     # the same rule must be used by the incremental flush and the final write
-    src = (ROOT / "gozar" / "cli.py").read_text()
+    src = _cli_src()
     # 2.9.2: the rule lives in live.choose_lists; both writers call it.
+    src = (ROOT / "gozar" / "cli" / "shared.py").read_text()
     _wo = src[src.index("def _write_outputs"):src.index("def load_or_reset_state")]
     check("_write_outputs uses the live rule, not require_target=bool(targets)",
           "live.choose_lists" in _wo
@@ -1573,7 +1589,7 @@ def t_config_command():
     src = {r[1]: r[3] for r in rows}
     check("the source of a value is reported (default/overridden)",
           src["best_n"] == "overridden" and src["bak_n"] == "default")
-    src_txt = (ROOT / "gozar" / "cli.py").read_text()
+    src_txt = _cli_src()
     check("bot config exists and writes only the key it was given",
           '"config"' in src_txt and "write_config_key" in (ROOT / "gozar" / "config.py").read_text())
     check("--unset restores the shipped default instead of pinning a value",
@@ -1645,7 +1661,7 @@ def t_list_vs_alive_and_ghosts():
 def t_reset_and_list_mode():
     """--reset must archive, never destroy; the list mode must be explicit."""
     print("\n21) starting over, and what the lists mean")
-    src = (ROOT / "gozar" / "cli.py").read_text()
+    src = _cli_src()
     check("--reset exists", '"--reset"' in src and "load_or_reset_state" in src)
     check("--reset archives the old pool instead of deleting it",
           "state-archived" in src)
@@ -1800,9 +1816,10 @@ def t_crash_regressions() -> None:
     """
     import tempfile
     print("\n24) empty list and Ctrl+C end cleanly")
-    src = (ROOT / "gozar" / "cli.py").read_text()
+    src = _cli_src()
+    _shared = (ROOT / "gozar" / "cli" / "shared.py").read_text()
     check("gen_recs is computed before the empty-list warning",
-          src.index('gen_recs = sel["gen_pre"]') < src.index("0 of %d alive nodes"),
+          _shared.index('gen_recs = sel["gen_pre"]') < _shared.index("0 of %d alive nodes"),
           "warning dereferences gen_recs before it exists")
 
     # Drive _write_outputs directly with an empty pool: this is the exact call
@@ -1908,7 +1925,7 @@ def t_install_paths() -> None:
           ".pyz" in (ROOT / "gozar" / "engines.py").read_text())
     check("there is a command that installs the official release",
           "install_official" in (ROOT / "gozar" / "engines.py").read_text()
-          and "def cmd_engine" in (ROOT / "gozar" / "cli.py").read_text())
+          and "def cmd_engine" in (ROOT / "gozar" / "cli" / "commands" / "diag.py").read_text())
     check("every hint a user sees is written once, in one place",
           "INSTALL_HINTS" in (ROOT / "gozar" / "engines.py").read_text()
           and "INSTALL_HINTS" in
@@ -1917,14 +1934,22 @@ def t_install_paths() -> None:
           (ROOT / "gozar" / "doctor_checks.py").read_text())
 
     # the regression that matters: discover must not run without an engine
-    src = (ROOT / "gozar" / "cli.py").read_text()
-    for fn in ("def cmd_discover", "def cmd_check", "def cmd_connect", "def cmd_run"):
+    # 2.9.3: each command lives in its group file now
+    _fn_files = {
+        "def cmd_discover": "gozar/cli/commands/hunt.py",
+        "def cmd_check": "gozar/cli/commands/hunt.py",
+        "def cmd_connect": "gozar/cli/commands/connect.py",
+        "def cmd_run": "gozar/cli/commands/hunt.py",
+    }
+    for fn, _rel in _fn_files.items():
+        src = (ROOT / _rel).read_text()
         seg = src[src.index(fn):]
-        seg = seg[:seg.index("\ndef ")]
+        seg = seg[:seg.index("\ndef ")] if "\ndef " in seg else seg
         check(f"{fn.split()[-1]} refuses to start without an engine",
               "_require_engine()" in seg)
+    _shared_txt = (ROOT / "gozar" / "cli" / "shared.py").read_text()
     check("the refusal exits 2 (cannot run), not 0 or 3",
-          "raise SystemExit(2)" in src[src.index("def _require_engine"):][:1200])
+          "raise SystemExit(2)" in _shared_txt[_shared_txt.index("def _require_engine"):][:1200])
 
     # a pyz build must exist as a first-class artefact
     check("a single-file build script ships with the project",
@@ -2006,6 +2031,7 @@ def main() -> int:
     t_release_290()
     t_release_291()
     t_release_292()
+    t_release_293()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2140,7 +2166,7 @@ def t_completion_survives_the_single_file_build():
         check("`completion` works from inside a zipapp",
               r.returncode == 0 and "complete -F" in r.stdout,
               (r.stdout + r.stderr)[-200:])
-    body = (ROOT / "gozar" / "cli.py").read_text()
+    body = (ROOT / "gozar" / "cli" / "commands" / "diag.py").read_text()
     check("completion reads package data, not a filesystem path",
           "pkgutil.get_data" in body, "still using Path(__file__)")
 
@@ -2444,7 +2470,7 @@ def t_swap_mode_keeps_one_port():
     from gozar import swap as S
 
     src = (ROOT / "gozar" / "swap.py").read_text()
-    cli = (ROOT / "gozar" / "cli.py").read_text()
+    cli = _cli_src()
 
     check("swap builds a selector, not a urltest group",
           '"type": "selector"' in src and "SELECTOR_TAG" in src)
@@ -3072,7 +3098,7 @@ def t_opening_block_274() -> None:
     check("discover summary carries sources accounting",
           '"sources": {"planned": cfg.get("_n_src_planned")' in dsrc
           and 'or view.src_total_all' in dsrc)
-    csrc = (ROOT / "gozar" / "cli.py").read_text()
+    csrc = _cli_src()
     check("cmd_check no longer prints the old duplicate log lines",
           '"Check done: best=%d' not in csrc
           and '"Written to %s: best.txt=%d' not in csrc)
@@ -3152,7 +3178,7 @@ def t_carrier_276() -> None:
     csrc = (ROOT / "gozar" / "carrier.py").read_text()
     dsrc = (ROOT / "gozar" / "discover.py").read_text()
     rsrc = (ROOT / "gozar" / "runner.py").read_text()
-    clisrc = (ROOT / "gozar" / "cli.py").read_text()
+    clisrc = _cli_src()
     check("selection order is file > pin > pool > hunt, depth exactly 1",
           'source="file"' not in csrc and 'await _try(pairs, "file"' in csrc
           and '"pin", cfg' in csrc and '"pool", cfg' in csrc
@@ -3220,7 +3246,7 @@ def t_carrier_stability_277() -> None:
 
     csrc = (ROOT / "gozar" / "carrier.py").read_text()
     dsrc = (ROOT / "gozar" / "discover.py").read_text()
-    clisrc = (ROOT / "gozar" / "cli.py").read_text()
+    clisrc = _cli_src()
     psrc = (ROOT / "gozar" / "ui_pick.py").read_text()
     check("first-fit stops at the first good carrier unless --carrier-find",
           'if len(found) >= want' in csrc and "CARRIER_MIN_KBPS" in csrc
@@ -3271,7 +3297,7 @@ def t_hop_278() -> None:
                   for o in act.option_strings}
     check("legacy --via-carrier still parses on discover",
           "--via-carrier" in disc_flags and "--carrier-find" in disc_flags)
-    clisrc = (ROOT / "gozar" / "cli.py").read_text()
+    clisrc = _cli_src()
     check("hop dispatch routes find/autoconnect/discover/check/pick",
           "def cmd_hop_autoconnect" in clisrc
           and "def cmd_hop_find" in clisrc
@@ -3319,7 +3345,7 @@ def t_release_280() -> None:
     a = p.parse_args(["hop", "discover", "--strict"])
     check("hop discover takes --strict", a.strict is True and a.hop_cmd == "discover")
 
-    clisrc = (ROOT / "gozar" / "cli.py").read_text()
+    clisrc = _cli_src()
     check("hop strict bumps the load proof to 150KB + throughput floors",
           "150000" in clisrc and "_load_min" in clisrc
           and "_carrier_min_kbps" in (ROOT / "gozar" / "carrier.py").read_text())
@@ -3409,7 +3435,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.2", _gz.__version__ == "2.9.2", _gz.__version__)
+    check("version is 2.9.3", _gz.__version__ == "2.9.3", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3604,7 +3630,7 @@ def t_release_291() -> None:
               _counts.get("suspect") == 1 and _counts.get("fast") == 1, _counts)
 
     # ---- wiring: sweep at flush + cli ending, revive reachable ----
-    _cli = (ROOT / "gozar" / "cli.py").read_text(encoding="utf-8")
+    _cli = _cli_src()
     _disc = (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8")
     check("every mutating cli ending sweeps to trash via _prune_archive",
           "def _prune_archive" in _cli and "sweep_dead" in _cli
@@ -3694,6 +3720,47 @@ def t_release_292() -> None:
           and "10.0.0.2" in _srv(_sel_fast["gen"])
           and "10.0.0.3" in _srv(_sel_fast["best"] + _sel_fast["bak"]),
           _srv(_sel_fast["best"] + _sel_fast["bak"]))
+
+
+def t_release_293() -> None:
+    """2.9.3 modularization phase 2 — cli.py split into the cli/ package.
+
+    Behaviour must be identical; only homes change: parser.py owns every
+    flag, shared.py owns paths/outputs/prune, app.py owns dispatch,
+    commands/ owns one file per command group. The package shim keeps
+    gozar.cli:main/build_parser/_EXAMPLES/cmd_* import paths alive, and
+    `python -m gozar.cli` keeps working via cli/__main__.py."""
+    import gozar.cli as _cli_pkg
+    from gozar.cli import app as _app, parser as _parser_mod
+
+    _base = ROOT / "gozar" / "cli"
+    check("the old monolith is gone, the package files exist",
+          not (ROOT / "gozar" / "cli.py").exists()
+          and all((_base / rel).exists() for rel in (
+              "__init__.py", "__main__.py", "app.py", "parser.py", "shared.py",
+              "commands/hunt.py", "commands/hop.py", "commands/connect.py",
+              "commands/pool.py", "commands/diag.py")))
+    check("shim identity: gozar.cli.main IS app.main (one door)",
+          _cli_pkg.main is _app.main
+          and _cli_pkg.build_parser is _parser_mod.build_parser)
+    check("shim still exports the names other code imports from gozar.cli",
+          all(hasattr(_cli_pkg, n) for n in (
+              "_EXAMPLES", "help_text", "_COMMAND_GROUPS", "_DIAGNOSTICS",
+              "_print_run_table", "_paths", "_write_outputs",
+              "_speed_filtered", "cfg_for_test", "load_bot_config",
+              "apply_overrides", "cmd_revive", "cmd_hop", "cmd_engine")))
+    check("build_parser lives only in parser.py (flags have one home)",
+          "def build_parser" in (_base / "parser.py").read_text(encoding="utf-8")
+          and "def build_parser" not in (_base / "app.py").read_text(encoding="utf-8"))
+    # --drop-dead is defined twice BY DESIGN (check + hop check, pre-2.9.3)
+    check("each flag is DEFINED once across the cli package (drop-dead x2 by design)",
+          _cli_src().count('add_argument("--carrier-find"') == 1
+          and _cli_src().count('add_argument("--drop-dead"') == 2)
+    check("pyproject ships the subpackages in the wheel",
+          'packages = ["gozar", "gozar.cli", "gozar.cli.commands"]'
+          in (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    check("gozar-dev ENTRY marker points at a real file",
+          'ENTRY="gozar/cli/__init__.py"' in (ROOT / "gozar-dev").read_text(encoding="utf-8"))
 
 
 def t_docs_document_the_flags():

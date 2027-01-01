@@ -35,7 +35,7 @@ SELF="$(resolve_self)"
 SELF_DIR="$(cd "$(dirname "$SELF")" && pwd)"
 
 # the module gozar actually exposes; keep this in step with pyproject/scripts
-ENTRY="gozar/cli.py"
+ENTRY="gozar/cli/__init__.py"
 
 find_pkg_root() {
   local d

@@ -1,5 +1,26 @@
 # تغییرات — gozar (سابقاً rahyab)
 
+## v2.9.3 — ۲۰۲۶-۱۱-۱۴ · تفکیک موتور، فاز ۲: شکستن cli.py به پکیج cli/
+
+فایل ۳۴۰۸ خطی `cli.py` به پکیج `gozar/cli/` تقسیم شد — رفتار
+دقیقاً همان، خانه‌ها جدا:
+
+- **`cli/parser.py`** — تنها خانهٔ فلگ‌ها: `build_parser` و رندر help.
+  از این به بعد تغییر فلگ یعنی دست‌کاری همین یک فایل، نه باز کردن
+  یک فایل ۳۴۰۰ خطی.
+- **`cli/shared.py`** — `_paths`، `_write_outputs`،
+  `_prune_archive`، گیت انجین، `_tun2_pin` و لود کانفیگ؛ مشترک همهٔ
+  دستورها.
+- **`cli/app.py`** — نقطهٔ ورود و dispatch (`main`).
+- **`cli/commands/`** — هر گروه دستور یک فایل: `hunt` (discover/
+  check/loop/run)، `hop`، `connect`، `pool` (list/status/export/
+  revive/calibrate)، `diag` (sources/config/verify/engine/…).
+- **Shim سازگار**: `gozar.cli:main` و بقیهٔ نام‌هایی که کد بیرونی
+  (pyz، completion generatorها، `gozar-dev`) استفاده می‌کردند بی‌تغییر
+  کار می‌کنند و `python -m gozar.cli` هم با `cli/__main__.py` زنده است.
+- `pyproject` زیرپکیج‌ها را در wheel می‌برد و مارکر `gozar-dev` به
+  `gozar/cli/__init__.py` اشاره می‌کند.
+
 ## v2.9.2 — ۲۰۲۶-۱۱-۱۴ · تفکیک موتور، فاز ۱: هسته‌های مشترک (بدون تغییر رفتار)
 
 آغاز بازآرایی ماژولار (گزارش کامل: تفکیک درختی موتور). این انتشار
