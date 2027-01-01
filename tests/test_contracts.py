@@ -2052,6 +2052,7 @@ def main() -> int:
     t_release_293()
     t_release_294()
     t_release_295()
+    t_release_296()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3457,7 +3458,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.5", _gz.__version__ == "2.9.5", _gz.__version__)
+    check("version is 2.9.6", _gz.__version__ == "2.9.6", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3825,6 +3826,117 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_296() -> None:
+    """2.9.6 debug-campaign fixes (F1-F9, gozar-lab/debug/REPORT-fa.md):
+    trash root from layout (F1), curses locale hardening (F2), check
+    empty-pool exit code (F3), prune timestamp guard (F4), --min-kbps
+    alias + fast-tier docs (F5), never-proved second chance (F6), list
+    quota preservation (F7), wireguard redact scrub (F8), timeout help
+    honesty (F9)."""
+    import os as _os, subprocess as _sp2, sys as _sys, tempfile as _tf3
+    from pathlib import Path as _P
+
+    # F4: prune survives corrupt timestamps
+    from gozar.pool import store as _st296
+    _pr = _st296.prune({
+        "badts": {"first_seen": "not-a-number", "successes": 3, "consecutive_fails": 0},
+        "ancient": {"first_seen": 0, "successes": 3, "consecutive_fails": 0},
+    }, 6)
+    check("F4 prune: string timestamp kept (no crash), ancient numeric dropped",
+          "badts" in _pr and "ancient" not in _pr, sorted(_pr))
+
+    # F8: wireguard connection material scrubbed by redact
+    from gozar.links.redact import redact_line as _rl296
+    _wg = _rl296("wireguard://PRIV@10.0.0.1:51820?publickey=PUB&reserved=1,2&mtu=1280&privatekey=LEAK#t")
+    check("F8 redact strips wireguard publickey/reserved/privatekey, keeps mtu",
+          "REDACTED@" in _wg and "publickey" not in _wg.lower()
+          and "reserved" not in _wg.lower() and "privatekey" not in _wg.lower()
+          and "PRIV" not in _wg and "mtu=1280" in _wg, _wg)
+
+    # F1: archive root comes from layout even for profiles/<name> data dirs
+    _saved_env = {k: _os.environ.pop(k, None) for k in ("GOZAR_DATA_DIR", "GOZAR_PROFILE")}
+    try:
+        from gozar.hunt.state import _archive_root as _ar296
+        with _tf3.TemporaryDirectory() as _td:
+            _root = _P(_td)
+            _prof_root = _root / "profiles" / "b4"
+            _got = _ar296({"data_dir": str(_prof_root)}, _prof_root / "state.json")
+            check("F1 archive root: data dir ending profiles/<name> does not climb",
+                  _got == _prof_root, str(_got))
+            _got2 = _ar296({"data_dir": str(_root), "_profile": "p1"},
+                           _root / "profiles" / "p1" / "state.json")
+            check("F1 archive root: named profile archives at the shared root",
+                  _got2 == _root, str(_got2))
+    finally:
+        for _k, _v in _saved_env.items():
+            if _v is not None:
+                _os.environ[_k] = _v
+
+    # F3: check on an empty pool exits nonzero (was: ERROR logged, exit 0)
+    with _tf3.TemporaryDirectory() as _td:
+        _env = {**_os.environ, "PYTHONPATH": str(ROOT)}
+        _env.pop("GOZAR_DATA_DIR", None)
+        _r = _sp2.run([_sys.executable, "-m", "gozar.cli", "check", "-o", _td],
+                      capture_output=True, text=True, cwd=str(ROOT), env=_env, timeout=120)
+        check("F3 check on empty pool exits nonzero", _r.returncode != 0,
+              (_r.returncode, (_r.stdout + _r.stderr)[-200:]))
+
+    # F5: --min-kbps is an alias of --min-speed; fast tier documented latency-based
+    from gozar.cli.parser import build_parser as _bp296
+    _args = _bp296().parse_args(["check", "--min-kbps", "120"])
+    check("F5 --min-kbps alias feeds min_speed_ms", _args.min_speed_ms == 120)
+    from gozar.pool.live import speed_filtered as _sf296
+    _sf = _sf296([{"page_kbps": 500.0, "load_kbps": 10.0, "id": "a"},
+                  {"page_kbps": 10.0, "load_kbps": 500.0, "id": "b"}], 100)
+    check("F5 speed floor uses load_kbps rate (page_kbps artifact ignored)",
+          [r["id"] for r in _sf] == ["b"], [r.get("id") for r in _sf])
+    _psrc = (ROOT / "gozar" / "cli" / "parser.py").read_text(encoding="utf-8")
+    check("F5/F9 help honesty: fast tier is latency-based; timeouts advisory",
+          "latency-based" in _psrc and "derived line-profile deadlines" in _psrc)
+
+    # F6: check() retests recent never-proved records (all_alive gate stays)
+    _rsrc = (ROOT / "gozar" / "hunt" / "run.py").read_text(encoding="utf-8")
+    check("F6 check includes never-proved second-chance records",
+          "never-proved" in _rsrc and "second chance" in _rsrc
+          and "_unproved" in _rsrc)
+    check("F6 all_alive gate itself unchanged (successes>=1)",
+          _st296.all_alive({"n": {"raw": "ss://x", "successes": 0, "tier": "dead"}},
+                           require_target=False, include_dead=True) == [])
+
+    # F7: incidental rewrites preserve existing list sizes unless quota explicit
+    from gozar.cli.shared import _write_outputs as _wo296
+    from gozar.core.config import DEFAULTS as _DEF296
+    def _fast296(port):
+        return {"raw": f"ss://YWVzLTI1Ni1nY206cGFzcw==@203.0.113.21:{port}#t{port}",
+                "type": "shadowsocks", "server": "203.0.113.21", "server_port": port,
+                "tier": "fast", "alive_now": True, "target_ok_now": True,
+                "load_ok_now": True, "page_ok": True, "latency": 100 + port,
+                "successes": 5, "checks": 6, "consecutive_fails": 0, "score": 50,
+                "first_seen": 1700000000, "last_seen": 1700000000}
+    with _tf3.TemporaryDirectory() as _td:
+        _cfg = dict(_DEF296)
+        _cfg.update({"data_dir": _td, "best_n": 2, "bak_n": 0})
+        _cfg.pop("_quota_explicit", None)
+        _P(_td, "best.txt").write_text("ss://a@1.1.1.1:1#x\nss://b@1.1.1.2:2#y\nss://c@1.1.1.3:3#z\n", encoding="utf-8")
+        _state = {f"k{i}": _fast296(440 + i) for i in range(4)}
+        _wo296(dict(_cfg), dict(_state), {"ts": 0})
+        _lines = [ln for ln in _P(_td, "best.txt").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        check("F7 existing best.txt size (3) beats default quota (2) on incidental rewrite",
+              len(_lines) == 3, len(_lines))
+        _cfg2 = dict(_cfg); _cfg2["_quota_explicit"] = True
+        _wo296(_cfg2, dict(_state), {"ts": 0})
+        _lines2 = [ln for ln in _P(_td, "best.txt").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        check("F7 explicit quota (2) still shrinks best.txt to 2",
+              len(_lines2) == 2, len(_lines2))
+
+    # F2: curses picker hardened for C/POSIX locales
+    _up = (ROOT / "gozar" / "ui" / "ui_pick.py").read_text(encoding="utf-8")
+    check("F2 pick TUI forces UTF-8 locale and sanitizes draws",
+          "C.UTF-8" in _up and "def _safe" in _up and "_addn(" in _up
+          and "stdscr.addnstr(" in _up.split("def _addn")[1].split("curses.curs_set")[0]
+          and "getmaxyx" in _up.split("def _addn")[1].split("curses.curs_set")[0])
 
 
 def t_release_295() -> None:

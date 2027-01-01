@@ -313,11 +313,54 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
     Always saves state and outputs on every change and on Ctrl+C / exit."""
     import curses
     from .. import store as store
+    # 2.9.6 (debug F2): curses dies on wide chars under a C/POSIX locale
+    # (addnwstr ERR on flag emoji) and the picker silently fell back to
+    # the line menu. Force a UTF-8 locale when the libc has one, and
+    # sanitize anything still unencodable at draw time (_safe below).
+    import locale as _locale
+    try:
+        _locale.setlocale(_locale.LC_ALL, "")
+        if "utf" not in (_locale.getpreferredencoding(False) or "").lower():
+            for _loc in ("C.UTF-8", "C.utf8"):
+                try:
+                    _locale.setlocale(_locale.LC_ALL, _loc)
+                    break
+                except Exception:                        # noqa: BLE001
+                    continue
+    except Exception:                                    # noqa: BLE001
+        pass
+    _enc = _locale.getpreferredencoding(False) or "ascii"
+
+    def _safe(t):
+        return str(t).encode(_enc, "replace").decode(_enc)
 
     picked = {"ident": None}
     flt = {"v": start_filter}
 
     def run(stdscr):
+        def _addn(y, x, t, n=-1, attr=0):
+            # 2.9.6 (debug F2, corrected root cause): the TUI died with
+            # "addnwstr() returned ERR" — ncurses ERRORS on writes that
+            # run past the right edge or into the bottom-right cell (the
+            # ticker line passed n=w-1 at x>0). Clip every draw to the
+            # window and never let one bad line kill the picker.
+            t = _safe(t)
+            try:
+                h, w = stdscr.getmaxyx()
+                if y < 0 or y >= h or x < 0 or x >= w:
+                    return
+                if n is None or n < 0:
+                    n = w - x
+                else:
+                    n = min(n, w - x)
+                if y == h - 1:
+                    n = min(n, max(0, w - x - 1))
+                if n <= 0:
+                    return
+                return stdscr.addnstr(y, x, t, n, attr)
+            except Exception:                            # noqa: BLE001
+                return
+
         curses.curs_set(0)
         stdscr.timeout(-1)
         sel = 0
@@ -333,8 +376,8 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                 title = (f" pick - {len(view)}/{len(nodes)} nodes | "
                          f"{FILTER_LABEL[flt['v']]} | Enter=connect g=golden "
                          f"d=del r=ping c=mass-check f=filter q=quit ")
-                stdscr.addnstr(0, 0, title.ljust(w), w - 1, curses.A_REVERSE)
-                stdscr.addnstr(1, 0, header(w), w - 1, curses.A_BOLD | curses.A_UNDERLINE)
+                _addn(0, 0, title.ljust(w), w - 1, curses.A_REVERSE)
+                _addn(1, 0, header(w), w - 1, curses.A_BOLD | curses.A_UNDERLINE)
                 body_h = h - 4
                 if sel >= len(rows_view):
                     sel = max(0, len(rows_view) - 1)
@@ -344,7 +387,7 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                     offset = sel - body_h + 1
                 for line, (hdr, ni) in enumerate(rows_view[offset:offset + body_h]):
                     if hdr is not None:
-                        stdscr.addnstr(2 + line, 0, hdr.ljust(w), w - 1,
+                        _addn(2 + line, 0, hdr.ljust(w), w - 1,
                                        curses.A_BOLD | curses.A_UNDERLINE)
                         continue
                     ident, r = nodes[ni]
@@ -352,11 +395,11 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                     attr = curses.A_REVERSE if (offset + line) == sel else (
                         curses.A_BOLD if r.get("golden") or r.get("tier") == "fast"
                         else curses.A_NORMAL)
-                    stdscr.addnstr(2 + line, 0, txt.ljust(w), w - 1, attr)
+                    _addn(2 + line, 0, txt.ljust(w), w - 1, attr)
                 if status:
-                    stdscr.addnstr(h - 2, 0, status[:w - 1], w - 1, curses.A_BOLD)
+                    _addn(h - 2, 0, status[:w - 1], w - 1, curses.A_BOLD)
                 cyclic = f" [{sel + 1}/{len(view)}] " if view else " [empty] "
-                stdscr.addnstr(h - 1, max(0, w - len(cyclic)), cyclic, w - 1,
+                _addn(h - 1, max(0, w - len(cyclic)), cyclic, w - 1,
                                curses.A_DIM)
                 stdscr.refresh()
                 try:
@@ -383,7 +426,7 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                     continue
                 if ch in (ord("c"),):
                     status = "mass re-check..."
-                    stdscr.addnstr(h - 2, 0, status.ljust(w), w - 1, curses.A_BOLD)
+                    _addn(h - 2, 0, status.ljust(w), w - 1, curses.A_BOLD)
                     stdscr.refresh()
                     try:
                         alive, tot = asyncio.run(mass_ping(nodes, timeout=ping_timeout))
@@ -426,7 +469,7 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                     ni = rows_view[sel][1]
                     ident, r = nodes[ni]
                     status = "ping..."
-                    stdscr.addnstr(h - 2, 0, status.ljust(w), w - 1, curses.A_BOLD)
+                    _addn(h - 2, 0, status.ljust(w), w - 1, curses.A_BOLD)
                     stdscr.refresh()
                     ms = asyncio.run(quick_ping(r, timeout=ping_timeout))
                     r["probe_ms"] = ms

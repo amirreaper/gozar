@@ -495,7 +495,9 @@ def prune(state: dict, max_fails: int = 6, max_age_days: int = 10) -> dict:
         # quiet weekend of manual use; only nodes with no recent success rot
         # away (D6).
         anchor = r.get("last_ok") or r.get("first_seen", 0)
-        if now - anchor > max_age_days * 86400:
+        # 2.9.6 (debug F4): a corrupt/hand-edited non-numeric timestamp must
+        # never crash prune — treat it as "just seen" (fails still prune).
+        if isinstance(anchor, (int, float)) and now - anchor > max_age_days * 86400:
             continue
         out[k] = r
     return out

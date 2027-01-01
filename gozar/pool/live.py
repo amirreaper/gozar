@@ -213,10 +213,21 @@ def speed_filtered(recs, min_kbps):
     recs = list(recs)
     if not min_kbps:
         return recs
-    measured = [r for r in recs if r.get("page_kbps") is not None]
-    unmeasured = [r for r in recs if r.get("page_kbps") is None]
-    measured.sort(key=lambda r: float(r["page_kbps"]), reverse=True)
-    kept = [r for r in measured if float(r["page_kbps"]) >= float(min_kbps)]
+    # 2.9.6 (debug F5): rank/filter by the LOAD-proof rate when present.
+    # page_kbps is body_bytes/page_time on a capped page — on small pages
+    # it degenerates to cap/deadline (1.3 KB/s for a 768 KB/s node in the
+    # debug campaign) and is useless as a floor. Older records without a
+    # load measurement fall back to page_kbps, then to unmeasured.
+    def _eff(r):
+        for _k in ("load_kbps", "page_kbps"):
+            _v = r.get(_k)
+            if _v is not None:
+                return float(_v)
+        return None
+    measured = [r for r in recs if _eff(r) is not None]
+    unmeasured = [r for r in recs if _eff(r) is None]
+    measured.sort(key=_eff, reverse=True)
+    kept = [r for r in measured if _eff(r) >= float(min_kbps)]
     return kept + unmeasured
 
 

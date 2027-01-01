@@ -50,7 +50,7 @@ Fetches configs from public sources, runs TCP probes, and tests with sing-box un
 | `--baseline-ms VALUE` | _(internal)_ |
 | `--fast-factor VALUE` | _(internal)_ |
 | `--fast-max VALUE` | Max latency for 'fast' tier (default 500) |
-| `--min-speed VALUE` | Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. |
+| `--min-speed, --min-kbps VALUE` | Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. Note the 'fast' tier itself is latency-based; this adds a throughput floor on top. |
 | `--bak-max VALUE` | Latencies above this are not stored at all |
 | `--max-per-proto VALUE` | Max initial samples per protocol (0 = unlimited) |
 | `--max-per-subnet VALUE` | Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off) |
@@ -61,8 +61,8 @@ Fetches configs from public sources, runs TCP probes, and tests with sing-box un
 | `--probe-concurrency VALUE` | Concurrent TCP probes (default 400) |
 | `--probe VALUE` | TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test. |
 | `--no-probe` | alias for --probe off |
-| `--timeout VALUE` | Echo timeout |
-| `--target-timeout VALUE` | Per-target timeout |
+| `--timeout VALUE` | Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate) |
+| `--target-timeout VALUE` | Per-target timeout (advisory: see --timeout) |
 | `--startup-delay VALUE` | sing-box startup delay per test |
 | `--verify-ssl` | Enforce strict TLS verification |
 | `--no-exit-proof` | disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node) |
@@ -109,7 +109,7 @@ Re-checks currently stored best/bak nodes, drops dead ones, and re-tiers fast/sl
 | `--baseline-ms VALUE` | _(internal)_ |
 | `--fast-factor VALUE` | _(internal)_ |
 | `--fast-max VALUE` | Max latency for 'fast' tier (default 500) |
-| `--min-speed VALUE` | Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. |
+| `--min-speed, --min-kbps VALUE` | Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. Note the 'fast' tier itself is latency-based; this adds a throughput floor on top. |
 | `--bak-max VALUE` | Latencies above this are not stored at all |
 | `--max-per-proto VALUE` | Max initial samples per protocol (0 = unlimited) |
 | `--max-per-subnet VALUE` | Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off) |
@@ -120,8 +120,8 @@ Re-checks currently stored best/bak nodes, drops dead ones, and re-tiers fast/sl
 | `--probe-concurrency VALUE` | Concurrent TCP probes (default 400) |
 | `--probe VALUE` | TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test. |
 | `--no-probe` | alias for --probe off |
-| `--timeout VALUE` | Echo timeout |
-| `--target-timeout VALUE` | Per-target timeout |
+| `--timeout VALUE` | Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate) |
+| `--target-timeout VALUE` | Per-target timeout (advisory: see --timeout) |
 | `--startup-delay VALUE` | sing-box startup delay per test |
 | `--verify-ssl` | Enforce strict TLS verification |
 | `--no-exit-proof` | disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node) |
@@ -169,7 +169,7 @@ Runs an initial discover then re-checks every check-interval seconds; re-discove
 | `--baseline-ms VALUE` | _(internal)_ |
 | `--fast-factor VALUE` | _(internal)_ |
 | `--fast-max VALUE` | Max latency for 'fast' tier (default 500) |
-| `--min-speed VALUE` | Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. |
+| `--min-speed, --min-kbps VALUE` | Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. Note the 'fast' tier itself is latency-based; this adds a throughput floor on top. |
 | `--bak-max VALUE` | Latencies above this are not stored at all |
 | `--max-per-proto VALUE` | Max initial samples per protocol (0 = unlimited) |
 | `--max-per-subnet VALUE` | Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off) |
@@ -180,8 +180,8 @@ Runs an initial discover then re-checks every check-interval seconds; re-discove
 | `--probe-concurrency VALUE` | Concurrent TCP probes (default 400) |
 | `--probe VALUE` | TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test. |
 | `--no-probe` | alias for --probe off |
-| `--timeout VALUE` | Echo timeout |
-| `--target-timeout VALUE` | Per-target timeout |
+| `--timeout VALUE` | Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate) |
+| `--target-timeout VALUE` | Per-target timeout (advisory: see --timeout) |
 | `--startup-delay VALUE` | sing-box startup delay per test |
 | `--verify-ssl` | Enforce strict TLS verification |
 | `--no-exit-proof` | disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node) |
@@ -247,7 +247,7 @@ All-in-one: discovers if needed, verifies each node against targets, then connec
 | `--baseline-ms VALUE` | _(internal)_ |
 | `--fast-factor VALUE` | _(internal)_ |
 | `--fast-max VALUE` | Max latency for 'fast' tier (default 500) |
-| `--min-speed VALUE` | Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. |
+| `--min-speed, --min-kbps VALUE` | Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. Note the 'fast' tier itself is latency-based; this adds a throughput floor on top. |
 | `--bak-max VALUE` | Latencies above this are not stored at all |
 | `--max-per-proto VALUE` | Max initial samples per protocol (0 = unlimited) |
 | `--max-per-subnet VALUE` | Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off) |
@@ -258,8 +258,8 @@ All-in-one: discovers if needed, verifies each node against targets, then connec
 | `--probe-concurrency VALUE` | Concurrent TCP probes (default 400) |
 | `--probe VALUE` | TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test. |
 | `--no-probe` | alias for --probe off |
-| `--timeout VALUE` | Echo timeout |
-| `--target-timeout VALUE` | Per-target timeout |
+| `--timeout VALUE` | Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate) |
+| `--target-timeout VALUE` | Per-target timeout (advisory: see --timeout) |
 | `--startup-delay VALUE` | sing-box startup delay per test |
 | `--verify-ssl` | Enforce strict TLS verification |
 | `--no-exit-proof` | disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node) |
@@ -368,7 +368,7 @@ Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/
 | `--baseline-ms VALUE` | _(internal)_ |
 | `--fast-factor VALUE` | _(internal)_ |
 | `--fast-max VALUE` | Max latency for 'fast' tier (default 500) |
-| `--min-speed VALUE` | Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. |
+| `--min-speed, --min-kbps VALUE` | Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. Note the 'fast' tier itself is latency-based; this adds a throughput floor on top. |
 | `--bak-max VALUE` | Latencies above this are not stored at all |
 | `--max-per-proto VALUE` | Max initial samples per protocol (0 = unlimited) |
 | `--max-per-subnet VALUE` | Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off) |
@@ -379,8 +379,8 @@ Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/
 | `--probe-concurrency VALUE` | Concurrent TCP probes (default 400) |
 | `--probe VALUE` | TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test. |
 | `--no-probe` | alias for --probe off |
-| `--timeout VALUE` | Echo timeout |
-| `--target-timeout VALUE` | Per-target timeout |
+| `--timeout VALUE` | Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate) |
+| `--target-timeout VALUE` | Per-target timeout (advisory: see --timeout) |
 | `--startup-delay VALUE` | sing-box startup delay per test |
 | `--verify-ssl` | Enforce strict TLS verification |
 | `--no-exit-proof` | disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node) |
@@ -420,7 +420,7 @@ Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/
 | `--baseline-ms VALUE` | _(internal)_ |
 | `--fast-factor VALUE` | _(internal)_ |
 | `--fast-max VALUE` | Max latency for 'fast' tier (default 500) |
-| `--min-speed VALUE` | Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. |
+| `--min-speed, --min-kbps VALUE` | Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. Note the 'fast' tier itself is latency-based; this adds a throughput floor on top. |
 | `--bak-max VALUE` | Latencies above this are not stored at all |
 | `--max-per-proto VALUE` | Max initial samples per protocol (0 = unlimited) |
 | `--max-per-subnet VALUE` | Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off) |
@@ -431,8 +431,8 @@ Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/
 | `--probe-concurrency VALUE` | Concurrent TCP probes (default 400) |
 | `--probe VALUE` | TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test. |
 | `--no-probe` | alias for --probe off |
-| `--timeout VALUE` | Echo timeout |
-| `--target-timeout VALUE` | Per-target timeout |
+| `--timeout VALUE` | Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate) |
+| `--target-timeout VALUE` | Per-target timeout (advisory: see --timeout) |
 | `--startup-delay VALUE` | sing-box startup delay per test |
 | `--verify-ssl` | Enforce strict TLS verification |
 | `--no-exit-proof` | disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node) |
@@ -635,7 +635,7 @@ Tests a bounded random sample from every source against the target you pass, the
 | `--baseline-ms VALUE` | _(internal)_ |
 | `--fast-factor VALUE` | _(internal)_ |
 | `--fast-max VALUE` | Max latency for 'fast' tier (default 500) |
-| `--min-speed VALUE` | Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. |
+| `--min-speed, --min-kbps VALUE` | Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: --fast-max / --bak-max. Note the 'fast' tier itself is latency-based; this adds a throughput floor on top. |
 | `--bak-max VALUE` | Latencies above this are not stored at all |
 | `--max-per-proto VALUE` | Max initial samples per protocol (0 = unlimited) |
 | `--max-per-subnet VALUE` | Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off) |
@@ -646,8 +646,8 @@ Tests a bounded random sample from every source against the target you pass, the
 | `--probe-concurrency VALUE` | Concurrent TCP probes (default 400) |
 | `--probe VALUE` | TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test. |
 | `--no-probe` | alias for --probe off |
-| `--timeout VALUE` | Echo timeout |
-| `--target-timeout VALUE` | Per-target timeout |
+| `--timeout VALUE` | Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate) |
+| `--target-timeout VALUE` | Per-target timeout (advisory: see --timeout) |
 | `--startup-delay VALUE` | sing-box startup delay per test |
 | `--verify-ssl` | Enforce strict TLS verification |
 | `--no-exit-proof` | disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node) |

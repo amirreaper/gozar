@@ -292,10 +292,12 @@ def build_parser():
                         help=argparse.SUPPRESS)
     search.add_argument("--fast-max", dest="fast_max_ms", type=int, metavar="MS",
                         help="Max latency for 'fast' tier (default 500)")
-    search.add_argument("--min-speed", dest="min_speed_ms", type=int, metavar="KBPS",
-                        help="Minimum REAL throughput in KB/s (measured on the proof "
+    search.add_argument("--min-speed", "--min-kbps", dest="min_speed_ms", type=int, metavar="KBPS",
+                        help="Minimum REAL throughput in KB/s (measured on the 100KB load "
                              "page); slower nodes never enter best/bak. Latency has "
-                             "its own flags: --fast-max / --bak-max.")
+                             "its own flags: --fast-max / --bak-max. Note the 'fast' "
+                             "tier itself is latency-based; this adds a throughput "
+                             "floor on top.")
     search.add_argument("--bak-max", dest="backup_max_ms", type=int, metavar="MS",
                         help="Latencies above this are not stored at all")
     search.add_argument("--max-per-proto", type=int, metavar="N",
@@ -329,9 +331,11 @@ def build_parser():
     search.add_argument("--no-probe", dest="no_probe", action="store_true",
                         default=argparse.SUPPRESS,
                         help="alias for --probe off")
-    search.add_argument("--timeout", type=int, metavar="SEC", help="Echo timeout")
+    search.add_argument("--timeout", type=int, metavar="SEC",
+                        help="Echo timeout (advisory: on a healthy line the "
+                             "derived line-profile deadlines dominate)")
     search.add_argument("--target-timeout", type=int, metavar="SEC",
-                        help="Per-target timeout")
+                        help="Per-target timeout (advisory: see --timeout)")
     search.add_argument("--startup-delay", type=float, metavar="SEC",
                         help="sing-box startup delay per test")
     search.add_argument("--verify-ssl", action="store_true",

@@ -45,6 +45,15 @@ def redact_line(line: str) -> str:
             main = head.split("://", 1)[0] + f"://{MASK}@{tail}"
         else:
             main = main.split("://", 1)[0] + f"://{MASK}"
+        # 2.9.6 (debug F8): a redacted link must be share-safe — for
+        # wireguard the publickey/reserved query params are connection
+        # material too (the private key sits in userinfo, masked above).
+        if main.split("://", 1)[0] == "wireguard" and "?" in main:
+            _h, _q = main.split("?", 1)
+            _keep = [p for p in _q.split("&")
+                     if p.split("=", 1)[0].lower()
+                     not in ("publickey", "reserved", "privatekey")]
+            main = _h + ("?" + "&".join(_keep) if _keep else "")
     return main + (sep + frag if sep else "")
 
 

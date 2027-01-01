@@ -647,6 +647,29 @@ async def check(cfg, state, state_path: Path):
     for r in state.values():
         if r.get("golden") and store.ident(r) not in have and r.get("raw"):
             recs.append(r)
+    # 2.9.6 (debug F6): all_alive requires successes>=1, so a node that
+    # failed its FIRST-EVER test (one transient glitch during a long
+    # discover) stayed invisible to check forever — only a full rediscover
+    # could retry it. Recent, lightly-failed never-proved records get a
+    # second chance here; deep corpses (cf>2) and month-old rows stay out
+    # so the test path does not slow down re-probing the long dead.
+    _have_ids = {id(r) for r in recs}
+    _unproved = []
+    for r in state.values():
+        if id(r) in _have_ids or r.get("golden") or not r.get("raw"):
+            continue
+        if int(r.get("successes", 0) or 0) >= 1:
+            continue
+        if int(r.get("consecutive_fails", 0) or 0) > 2:
+            continue
+        _ts = r.get("last_seen") or r.get("first_seen") or 0
+        if isinstance(_ts, (int, float)) and _ts and _ts < time.time() - 30 * 86400:
+            continue
+        _unproved.append(r)
+    if _unproved:
+        recs.extend(_unproved)
+        log.info("  (including %d never-proved node(s) that failed lightly "
+                 "last time — second chance)", len(_unproved))
     _usable_in = sum(1 for r in recs
                      if not (r.get("alive_now") is False or r.get("tier") == "dead"))
     log.info("Re-checking %d stored nodes (%d usable + %d previously dead, "

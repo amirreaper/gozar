@@ -60,6 +60,22 @@ def _write_outputs(cfg, state, meta):
     """
     from .. import live
     data, _ = _paths(cfg)
+    # 2.9.6 (debug F7): an incidental rewrite (pick exit, hop-adjacent
+    # writes) must not silently shrink a pool built with a bigger quota
+    # than the default. Unless the user explicitly set a quota this run
+    # (flag or config file), never write FEWER best/bak lines than the
+    # files already on disk hold.
+    if not cfg.get("_quota_explicit"):
+        for _gk, _fn in (("best_n", "best.txt"), ("bak_n", "bak.txt")):
+            try:
+                _existing = sum(
+                    1 for _ln in (data / _fn).read_text(
+                        encoding="utf-8", errors="ignore").splitlines()
+                    if _ln.strip() and not _ln.startswith("#"))
+            except Exception:                            # noqa: BLE001
+                _existing = 0
+            if _existing > int(cfg.get(_gk) or 0):
+                cfg[_gk] = _existing
     # 2.9.2: selection lives in ONE place now (live.choose_lists) \u2014 the
     # mid-run flush in discover used to carry a drifting copy of this block.
     sel = live.choose_lists(state, cfg)
@@ -196,6 +212,17 @@ def load_bot_config(path: str, preset: str | None = None) -> dict:
     cfg["targets"] = [t for t in targets if t and str(t).strip()]
     # mode is explicit so every command can print it: target vs liveness-only
     cfg.setdefault("target_mode", "target" if cfg["targets"] else "liveness")
+    # 2.9.6 (debug F7): remember whether the USER set a list quota in their
+    # config file — _write_outputs preserves on-disk list sizes otherwise.
+    _raw = {}
+    try:
+        _raw = json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
+        if not isinstance(_raw, dict):
+            _raw = {}
+    except Exception:                                    # noqa: BLE001
+        _raw = {}
+    cfg["_quota_explicit"] = any(
+        k in _raw for k in ("best_n", "fast_n", "bak_n", "backup_n"))
     return cfg
 
 
@@ -245,6 +272,8 @@ def apply_overrides(cfg: dict, args) -> dict:
         cfg["fast_n"] = g("best_n")        # -n is the fast target
     if g("fast_n") is not None:
         cfg["fast_n"] = g("fast_n")
+    if g("best_n") is not None or g("fast_n") is not None or g("bak_n") is not None:
+        cfg["_quota_explicit"] = True
     if g("conn_n") is not None:
         cfg["conn_n"] = g("conn_n")
     if g("bak_n") is not None:

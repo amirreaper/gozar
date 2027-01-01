@@ -214,8 +214,9 @@ def cmd_check(cfg, drop_dead=False):
     ct.data_dir_hint[0] = data            # check-phase breakers are journaled too
     state = store.load(sp)
     if not state:
-        log.error("No stored nodes. Run discover first.")
-        return [], []
+        log.error("No stored nodes. Run discover first — for a fresh link "
+                  "file: gozar discover -i FILE.")
+        raise SystemExit(1)
     tc = cfg_for_test(cfg)
     if drop_dead:
         tc["drop_dead_now"] = True   # failing this round deletes immediately (user request)
@@ -337,10 +338,13 @@ def cmd_run(cfg, n, mode, port, force):
                     and r.get("load_ok") is not False
                 if ok and max_acc and (r.get("latency") or 99999) > max_acc:
                     ok = False
-                # real throughput floor, measured on the proof page: a node that
-                # answers everything but trickles is not usable for a browser
-                if ok and min_kbps and r.get("page_kbps") is not None \
-                        and float(r["page_kbps"]) < float(min_kbps):
+                # real throughput floor, measured on the load proof (2.9.6:
+                # page_kbps degenerates to cap/deadline on small pages): a
+                # node that answers everything but trickles is not usable
+                _kb = r.get("load_kbps")
+                if _kb is None:
+                    _kb = r.get("page_kbps")
+                if ok and min_kbps and _kb is not None and float(_kb) < float(min_kbps):
                     ok = False
                 mark = "OK" if ok else "FAIL"
                 log.info("  [%s] %-11s %6sms  %s", mark, rec["type"],

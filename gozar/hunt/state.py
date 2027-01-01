@@ -118,12 +118,26 @@ def _update_state(state, results, fast_thr, backup_max, latency_basis="echo",
                 target_ok += 1
     return alive, target_ok
 def _archive_root(cfg, state_path) -> Path:
-    """Where trash/ lives for this run: the MAIN data dir (cfg _data_dir or
-    the hint cmd_* set), never tun2-work/ — the archive is shared (2.9.1)."""
-    hint = data_dir_hint[0] if data_dir_hint else ""
-    p = Path((cfg or {}).get("_data_dir") or hint or state_path.parent)
-    # named profiles live in <root>/profiles/<name>/ but trash/ is SHARED
-    # at the root (2.9.1) — climb out of the profile dir when in one
+    """Where trash/ lives for this run: trash/ is SHARED at the data root
+    (2.9.1), never inside a profile dir or tun2-work/.
+
+    2.9.6 (debug F1): the root comes from layout (the one path owner), not
+    from guessing at directory names — the old `parent.name == "profiles"`
+    heuristic climbed one level too far whenever the data dir itself ended
+    in profiles/<name> (e.g. `-o profiles/b4`), landing the archive in the
+    cwd where `revive` never looks. The name heuristic survives only as a
+    fallback for exotic state locations layout does not own."""
+    sp = Path(state_path)
+    try:
+        from ..core.layout import data_root, profile_dir
+        root = data_root(cfg or {})
+        prof = profile_dir(cfg or {})
+        sph = sp.resolve().parent
+        if sph == prof.resolve() or sph == root.resolve():
+            return root
+    except Exception:                                    # noqa: BLE001
+        pass
+    p = sp.parent
     if p.parent.name == "profiles":
         return p.parent.parent
     if p.name == "tun2-work":

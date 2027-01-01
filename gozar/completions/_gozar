@@ -68,7 +68,8 @@ _gozar() {
             '--list-mode[target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first]' \
             '--max-per-proto[Max initial samples per protocol (0 = unlimited)]' \
             '--max-per-subnet[Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)]' \
-            '--min-speed[Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max.]' \
+            '--min-kbps[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
+            '--min-speed[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
             '--no-exit-proof[disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)]' \
             '--no-probe[alias for probe off]' \
             '--no-target[liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t  .]' \
@@ -86,8 +87,8 @@ _gozar() {
             '--strict-exit[reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines)]' \
             '--strict-target[OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first)]' \
             '--target[Target URL to test — repeatable (-t A -t B) or comma-separated (-t A,B,C); there is no limit on how many. Leave it empty to run in liveness-only mode.]' \
-            '--target-timeout[Per-target timeout]' \
-            '--timeout[Echo timeout]' \
+            '--target-timeout[Per-target timeout (advisory: see timeout)]' \
+            '--timeout[Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate)]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
             '--version[Show app name and version]' \
@@ -119,7 +120,8 @@ _gozar() {
             '--list-mode[target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first]' \
             '--max-per-proto[Max initial samples per protocol (0 = unlimited)]' \
             '--max-per-subnet[Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)]' \
-            '--min-speed[Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max.]' \
+            '--min-kbps[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
+            '--min-speed[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
             '--no-exit-proof[disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)]' \
             '--no-probe[alias for probe off]' \
             '--no-target[liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t  .]' \
@@ -138,8 +140,8 @@ _gozar() {
             '--strict-exit[reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines)]' \
             '--strict-target[OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first)]' \
             '--target[Target URL to test — repeatable (-t A -t B) or comma-separated (-t A,B,C); there is no limit on how many. Leave it empty to run in liveness-only mode.]' \
-            '--target-timeout[Per-target timeout]' \
-            '--timeout[Echo timeout]' \
+            '--target-timeout[Per-target timeout (advisory: see timeout)]' \
+            '--timeout[Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate)]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
             '--version[Show app name and version]' \
@@ -169,7 +171,8 @@ _gozar() {
             '--list-mode[target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first]' \
             '--max-per-proto[Max initial samples per protocol (0 = unlimited)]' \
             '--max-per-subnet[Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)]' \
-            '--min-speed[Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max.]' \
+            '--min-kbps[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
+            '--min-speed[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
             '--no-exit-proof[disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)]' \
             '--no-probe[alias for probe off]' \
             '--no-target[liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t  .]' \
@@ -186,8 +189,8 @@ _gozar() {
             '--strict-exit[reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines)]' \
             '--strict-target[OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first)]' \
             '--target[Target URL to test — repeatable (-t A -t B) or comma-separated (-t A,B,C); there is no limit on how many. Leave it empty to run in liveness-only mode.]' \
-            '--target-timeout[Per-target timeout]' \
-            '--timeout[Echo timeout]' \
+            '--target-timeout[Per-target timeout (advisory: see timeout)]' \
+            '--timeout[Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate)]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
             '--version[Show app name and version]' \
@@ -231,7 +234,8 @@ _gozar() {
             '--max-per-proto[Max initial samples per protocol (0 = unlimited)]' \
             '--max-per-subnet[Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)]' \
             '--min[speed ceiling for a node to enter the working set (default 1500 ms; slower nodes stay as last resort)]' \
-            '--min-speed[Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max.]' \
+            '--min-kbps[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
+            '--min-speed[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
             '--mode[Connection mode (default from config: proxy)]' \
             '--no-exit-proof[disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)]' \
             '--no-failover[disable the automatic failover; only Ctrl+N swaps]' \
@@ -254,8 +258,8 @@ _gozar() {
             '--strict-exit[reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines)]' \
             '--strict-target[OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first)]' \
             '--target[Target URL to test — repeatable (-t A -t B) or comma-separated (-t A,B,C); there is no limit on how many. Leave it empty to run in liveness-only mode.]' \
-            '--target-timeout[Per-target timeout]' \
-            '--timeout[Echo timeout]' \
+            '--target-timeout[Per-target timeout (advisory: see timeout)]' \
+            '--timeout[Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate)]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
             '--version[Show app name and version]' \
@@ -283,7 +287,8 @@ _gozar() {
             '--list-mode[target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first]' \
             '--max-per-proto[Max initial samples per protocol (0 = unlimited)]' \
             '--max-per-subnet[Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)]' \
-            '--min-speed[Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max.]' \
+            '--min-kbps[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
+            '--min-speed[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
             '--mode[]' \
             '--no-exit-proof[disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)]' \
             '--no-probe[alias for probe off]' \
@@ -302,8 +307,8 @@ _gozar() {
             '--strict-exit[reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines)]' \
             '--strict-target[OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first)]' \
             '--target[Target URL to test — repeatable (-t A -t B) or comma-separated (-t A,B,C); there is no limit on how many. Leave it empty to run in liveness-only mode.]' \
-            '--target-timeout[Per-target timeout]' \
-            '--timeout[Echo timeout]' \
+            '--target-timeout[Per-target timeout (advisory: see timeout)]' \
+            '--timeout[Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate)]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
             '--version[Show app name and version]' \
@@ -390,7 +395,8 @@ _gozar() {
             '--list-mode[target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first]' \
             '--max-per-proto[Max initial samples per protocol (0 = unlimited)]' \
             '--max-per-subnet[Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)]' \
-            '--min-speed[Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max.]' \
+            '--min-kbps[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
+            '--min-speed[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
             '--no-exit-proof[disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)]' \
             '--no-probe[alias for probe off]' \
             '--no-target[liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t  .]' \
@@ -407,8 +413,8 @@ _gozar() {
             '--strict-exit[reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines)]' \
             '--strict-target[OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first)]' \
             '--target[Target URL to test — repeatable (-t A -t B) or comma-separated (-t A,B,C); there is no limit on how many. Leave it empty to run in liveness-only mode.]' \
-            '--target-timeout[Per-target timeout]' \
-            '--timeout[Echo timeout]' \
+            '--target-timeout[Per-target timeout (advisory: see timeout)]' \
+            '--timeout[Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate)]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
             '--version[Show app name and version]' \
@@ -464,7 +470,8 @@ _gozar() {
             '--list-mode[target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first]' \
             '--max-per-proto[Max initial samples per protocol (0 = unlimited)]' \
             '--max-per-subnet[Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)]' \
-            '--min-speed[Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max.]' \
+            '--min-kbps[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
+            '--min-speed[Minimum REAL throughput in KB/s (measured on the 100KB load page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max. Note the fast tier itself is latency-based; this adds a throughput floor on top.]' \
             '--no-exit-proof[disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)]' \
             '--no-probe[alias for probe off]' \
             '--no-target[liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t  .]' \
@@ -483,8 +490,8 @@ _gozar() {
             '--strict-exit[reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines)]' \
             '--strict-target[OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first)]' \
             '--target[Target URL to test — repeatable (-t A -t B) or comma-separated (-t A,B,C); there is no limit on how many. Leave it empty to run in liveness-only mode.]' \
-            '--target-timeout[Per-target timeout]' \
-            '--timeout[Echo timeout]' \
+            '--target-timeout[Per-target timeout (advisory: see timeout)]' \
+            '--timeout[Echo timeout (advisory: on a healthy line the derived line-profile deadlines dominate)]' \
             '--top[how many ranked sources to print (default 15)]' \
             '--verbose[Verbose logging]' \
             '--verify-ssl[Enforce strict TLS verification]' \
