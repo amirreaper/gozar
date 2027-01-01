@@ -78,6 +78,7 @@ _gozar() {
             '--pace[spread test/probe starts (random jitter 0..MS) — anti rate-limit for lines that die after ~200 nodes]' \
             '--probe[TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test.]' \
             '--probe-concurrency[Concurrent TCP probes (default 400)]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--protocols[Protocols, comma-separated: hysteria2,vless,trojan,...]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--repick-carrier[ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)]' \
@@ -130,6 +131,7 @@ _gozar() {
             '--pace[spread test/probe starts (random jitter 0..MS) — anti rate-limit for lines that die after ~200 nodes]' \
             '--probe[TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test.]' \
             '--probe-concurrency[Concurrent TCP probes (default 400)]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--protocols[Protocols, comma-separated: hysteria2,vless,trojan,...]' \
             '--prune-failures[Drop node after N consecutive failures]' \
             '--quiet[Warnings and results only (less log noise)]' \
@@ -181,6 +183,7 @@ _gozar() {
             '--pace[spread test/probe starts (random jitter 0..MS) — anti rate-limit for lines that die after ~200 nodes]' \
             '--probe[TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test.]' \
             '--probe-concurrency[Concurrent TCP probes (default 400)]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--protocols[Protocols, comma-separated: hysteria2,vless,trojan,...]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--reset[start from an EMPTY pool (the old state.json is archived, not deleted)]' \
@@ -206,6 +209,7 @@ _gozar() {
             '--no-pretest[skip the connect pre-test (connect may then pick a dead node)]' \
             '--pin[Connect with a single pinned node by index (see `gozar list`) instead of the urltest auto group]' \
             '--port[Local mixed proxy port]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
@@ -249,6 +253,7 @@ _gozar() {
             '--probe[TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test.]' \
             '--probe-concurrency[Concurrent TCP probes (default 400)]' \
             '--probe-every[seconds between liveness probes of the live node (default 5)]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--protocols[Protocols, comma-separated: hysteria2,vless,trojan,...]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--reset[start from an EMPTY pool (the old state.json is archived, not deleted)]' \
@@ -299,6 +304,7 @@ _gozar() {
             '--port[]' \
             '--probe[TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test.]' \
             '--probe-concurrency[Concurrent TCP probes (default 400)]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--protocols[Protocols, comma-separated: hysteria2,vless,trojan,...]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--reset[start from an EMPTY pool (the old state.json is archived, not deleted)]' \
@@ -321,6 +327,7 @@ _gozar() {
             '--help[show this help message and exit]' \
             '--mode[]' \
             '--port[]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
@@ -336,6 +343,7 @@ _gozar() {
             '--help[show this help message and exit]' \
             '--mode[connect mode for bare `gozar hop` (default: config)]' \
             '--port[local proxy port for bare `gozar hop` (default: config)]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--repick-carrier[ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)]' \
             '--strict[stricter hop: bigger load proof (150KB real data) and, for bare `gozar hop`, the fastest of the top tun2 nodes that pass — reliability over speed]' \
@@ -348,6 +356,7 @@ _gozar() {
           _arguments '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--help[show this help message and exit]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
@@ -359,6 +368,7 @@ _gozar() {
             '--fast-n[how many FAST rows to show (default: config fast_n / best_n)]' \
             '--help[show this help message and exit]' \
             '--pin[row number(s) to pin into the golden pool ⭐]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--recheck[re-test all stored nodes now]' \
             '--verbose[Verbose logging]' \
@@ -370,6 +380,7 @@ _gozar() {
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--from[Which list to export (default: best)]' \
             '--help[show this help message and exit]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--redact[mask credentials (UUID/password/key) in the printed links]' \
             '--verbose[Verbose logging]' \
@@ -405,6 +416,7 @@ _gozar() {
             '--pace[spread test/probe starts (random jitter 0..MS) — anti rate-limit for lines that die after ~200 nodes]' \
             '--probe[TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test.]' \
             '--probe-concurrency[Concurrent TCP probes (default 400)]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--protocols[Protocols, comma-separated: hysteria2,vless,trojan,...]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--reset[start from an EMPTY pool (the old state.json is archived, not deleted)]' \
@@ -424,6 +436,7 @@ _gozar() {
           _arguments '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--help[show this help message and exit]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
@@ -434,6 +447,7 @@ _gozar() {
             '--from[which stored list to verify (default: best)]' \
             '--help[show this help message and exit]' \
             '--port[verify a live local proxy port instead of stored nodes]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--target[target URL(s) to verify (default: config targets)]' \
             '--verbose[Verbose logging]' \
@@ -446,7 +460,6 @@ _gozar() {
             '--profile[conservative = keep more nodes (fewer dead ends), fast = fewer but quicker nodes (default: standard = use the measured numbers as-is)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
-            '--version[Show app name and version]' \
             '--write[write the recommended numbers into config.json]' ;;
         sources)
           _arguments '--bak[Extra backup slots on top of -nf (only used when -nt is not given)]' \
@@ -481,6 +494,7 @@ _gozar() {
             '--per-source[nodes to sample per source (default 20)]' \
             '--probe[TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test.]' \
             '--probe-concurrency[Concurrent TCP probes (default 400)]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--propose[also print the proposed tier order]' \
             '--protocols[Protocols, comma-separated: hysteria2,vless,trojan,...]' \
             '--quiet[Warnings and results only (less log noise)]' \
@@ -505,6 +519,7 @@ _gozar() {
             '--doctor[only report the keys that are stale or inconsistent]' \
             '--get[print one effective value, nothing else]' \
             '--help[show this help message and exit]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--set[set one key in config.json (repeatable); lists accept comma or space separated values]' \
             '--show[print the table (default)]' \
@@ -516,6 +531,7 @@ _gozar() {
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--fix[print the exact repair commands for what was found]' \
             '--help[show this help message and exit]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
@@ -523,6 +539,7 @@ _gozar() {
           _arguments '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--help[show this help message and exit]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quick[same run; says so out loud instead of pretending to be a different mode]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
@@ -533,6 +550,7 @@ _gozar() {
             '--help[show this help message and exit]' \
             '--list-checks[print the check names and exit]' \
             '--only[run a single check (python, packages, engine, limits, data, root, sources, sample, own_ip, targets)]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
@@ -541,6 +559,7 @@ _gozar() {
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--help[show this help message and exit]' \
             '--install[write it to your shells completion dir (or to PATH) instead of stdout]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--verbose[Verbose logging]' \
             '--version[Show app name and version]' ;;
@@ -548,6 +567,7 @@ _gozar() {
           _arguments '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
             '--help[show this help message and exit]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
             '--quiet[Warnings and results only (less log noise)]' \
             '--reinstall[replace an engine that is already present]' \
             '--to[install into DIR instead of the default data dir]' \

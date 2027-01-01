@@ -28,7 +28,8 @@ def data_root(cfg=None) -> Path:
 
 def profile_name(cfg=None) -> str | None:
     cfg = cfg or {}
-    name = str(cfg.get("_profile") or os.environ.get("GOZAR_PROFILE") or "").strip()
+    name = str(cfg.get("_profile") or cfg.get("profile")
+               or os.environ.get("GOZAR_PROFILE") or "").strip()
     return name or None
 
 

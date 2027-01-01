@@ -40,6 +40,7 @@ Fetches configs from public sources, runs TCP probes, and tests with sing-box un
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `-t, --target VALUE` | Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode. |
 | `--no-target` | liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' . |
 | `-n, --count VALUE` | How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'. |
@@ -99,6 +100,7 @@ Re-checks currently stored best/bak nodes, drops dead ones, and re-tiers fast/sl
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `-t, --target VALUE` | Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode. |
 | `--no-target` | liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' . |
 | `-n, --count VALUE` | How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'. |
@@ -159,6 +161,7 @@ Runs an initial discover then re-checks every check-interval seconds; re-discove
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `-t, --target VALUE` | Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode. |
 | `--no-target` | liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' . |
 | `-n, --count VALUE` | How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'. |
@@ -213,6 +216,7 @@ Brings up a local mixed proxy (SOCKS5+HTTP) or a full TUN tunnel using the auto 
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--no-pretest` | skip the connect pre-test (connect may then pick a dead node) |
 | `--mode VALUE` | Connection mode (default from config: proxy) |
 | `--port VALUE` | Local mixed proxy port |
@@ -237,6 +241,7 @@ All-in-one: discovers if needed, verifies each node against targets, then connec
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `-t, --target VALUE` | Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode. |
 | `--no-target` | liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' . |
 | `-n, --count VALUE` | How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'. |
@@ -293,6 +298,7 @@ Prints the best/backup pools. Actions:
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--pin VALUE` | row number(s) to pin into the golden pool ⭐ |
 | `--drop VALUE` | row number(s) to delete from the pool |
 | `--recheck` | re-test all stored nodes now |
@@ -316,6 +322,7 @@ Opens an interactive picker (curses TUI on a terminal, numbered menu otherwise);
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--mode VALUE` | _(internal)_ |
 | `--port VALUE` | _(internal)_ |
 | `--from VALUE` | which pool to show first: best (proved, the default), gen (alive but target NOT passed), all (everything). Inside pick: f cycles filters, G toggles the gen pool. |
@@ -336,6 +343,7 @@ One good node becomes the carrier; sources are fetched and candidates tested THR
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
@@ -358,6 +366,7 @@ Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `-t, --target VALUE` | Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode. |
 | `--no-target` | liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' . |
 | `-n, --count VALUE` | How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'. |
@@ -410,6 +419,7 @@ Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `-t, --target VALUE` | Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode. |
 | `--no-target` | liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' . |
 | `-n, --count VALUE` | How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'. |
@@ -465,6 +475,7 @@ Opens the picker on the tun2 filter; the chosen node is verified and connected T
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
@@ -485,6 +496,7 @@ Validates a fresh carrier (first good wins, or --carrier-find N fastest-of) and 
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
@@ -503,6 +515,7 @@ Deletes the carrier block from meta-tun2.json. Tun2 verdicts keep their via_carr
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 
 ```bash
 gozar hop                             # best tun2 node via pinned carrier
@@ -525,6 +538,7 @@ Removes one node from the stored state. Accepts the short id shown by 'gozar pic
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 
 ```bash
 gozar drop 3                          # by list index (see `gozar list`)
@@ -542,6 +556,7 @@ Question 3 of 3 (see `gozar diag`). Answers 'is it actually connected?' with evi
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--port VALUE` | verify a live local proxy port instead of stored nodes |
 | `--from VALUE` | which stored list to verify (default: best) |
 | `-n, --count VALUE` | how many stored nodes to verify (default: 10) |
@@ -564,6 +579,7 @@ Shows node counts, tier distribution, protocols and targets.
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 
 ```bash
 gozar status
@@ -580,6 +596,7 @@ Without arguments it prints the effective config, grouped, marking each value as
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--show` | print the table (default) |
 | `--get VALUE` | print one effective value, nothing else |
 | `--set VALUE` | set one key in config.json (repeatable); lists accept comma or space separated values |
@@ -603,7 +620,6 @@ Samples the line RTT and the latencies of the nodes already tested on this machi
 | `-c, --config VALUE` | Config file path (default: config.json) |
 | `-v, --verbose` | Verbose logging |
 | `-q, --quiet` | Warnings and results only (less log noise) |
-| `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
 | `--write` | write the recommended numbers into config.json |
 | `--profile VALUE` | conservative = keep more nodes (fewer dead ends), fast = fewer but quicker nodes (default: standard = use the measured numbers as-is) |
@@ -625,6 +641,7 @@ Tests a bounded random sample from every source against the target you pass, the
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `-t, --target VALUE` | Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode. |
 | `--no-target` | liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' . |
 | `-n, --count VALUE` | How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'. |
@@ -682,6 +699,7 @@ selfcheck asks whether the INSTALL is intact, doctor whether the MACHINE is read
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--quick` | same run; says so out loud instead of pretending to be a different mode |
 
 ```bash
@@ -700,6 +718,7 @@ Question 1 of 3 (see `gozar diag`). Answers the traceback `ModuleNotFoundError: 
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--fix` | print the exact repair commands for what was found |
 
 ```bash
@@ -718,6 +737,7 @@ Question 2 of 3 (see `gozar diag`): is this machine able to run gozar — sing-b
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--only VALUE` | run a single check (python, packages, engine, limits, data, root, sources, sample, own_ip, targets) |
 | `--list-checks` | print the check names and exit |
 
@@ -738,6 +758,7 @@ Where the testing engine comes from, and how to get it if it is missing. `instal
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--to VALUE` | install into DIR instead of the default data dir |
 | `--yes` | do not ask before downloading |
 | `--reinstall` | replace an engine that is already present |
@@ -759,6 +780,7 @@ Completion is generated from this parser, so it always knows every command and f
 | `-q, --quiet` | Warnings and results only (less log noise) |
 | `--version` | Show app name and version |
 | `-o, --data-dir VALUE` | Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR) |
+| `--profile VALUE` | pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own --profile speed presets are unaffected.) |
 | `--install VALUE` | write it to your shell's completion dir (or to PATH) instead of stdout |
 
 ```bash

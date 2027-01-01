@@ -260,6 +260,10 @@ DEFAULTS = {
     #   when you upgrade in place. Any other value is used as written:
     #   `gozar config --set data_dir=~/my-gozar`. GOZAR_DATA_DIR overrides both.
     "data_dir": "auto",
+    # pool profile name; "" = the default profile (the data dir itself).
+    # CLI: --profile NAME; env: GOZAR_PROFILE. Named profiles live in
+    # <data-dir>/profiles/<name>/ (see core.layout).
+    "profile": "",
 
     # connect
     "connect": {"mode": "proxy", "port": 2080},

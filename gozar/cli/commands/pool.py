@@ -311,7 +311,10 @@ def cmd_status(cfg):
     _from_cfg = (cfg.get("data_dir") not in (None, "", "auto"))
     _src = ("$GOZAR_DATA_DIR" if os.environ.get("GOZAR_DATA_DIR")
             else ("config.json" if _from_cfg else "default"))
-    print(f"  Pool dir: {data}  (from {_src}; "
+    from ... import layout as _layout2
+    _prof = _layout2.profile_name(cfg)
+    _prof_s = f"; profile={_prof}" if _prof else ""
+    print(f"  Pool dir: {data}  (from {_src}{_prof_s}; "
           f"`gozar config --set data_dir=PATH` to change)")
     print(f"  Total nodes seen: {len(state)}")
     print(f"  Usable: {counts.get('usable',0)}  | fast={counts.get('fast',0)} "

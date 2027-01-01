@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import textwrap
 import time
@@ -122,6 +123,18 @@ def main(argv=None):
     args.quiet = _quiet or getattr(args, "quiet", False)
     args.hard = _hard or getattr(args, "hard", False)
     args.reset = _reset or getattr(args, "reset", False)
+    # --profile NAME: select a named pool profile (2.9.9). Applied via the
+    # env so every cfg-less resolve honors it too; cfg["_profile"] is set
+    # below once the real cfg exists. calibrate's --profile presets use a
+    # different dest, so they never land here.
+    _pool_profile = getattr(args, "pool_profile", None)
+    if _pool_profile:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", _pool_profile):
+            print(f"error: bad profile name {_pool_profile!r} "
+                  "(letters, digits, '.', '_' and '-' only; no paths)",
+                  file=sys.stderr)
+            return 2
+        os.environ["GOZAR_PROFILE"] = _pool_profile
     if getattr(args, "version", False):
         from .. import APP_NAME, __version__
         print(f"{APP_NAME} {__version__}")
@@ -147,6 +160,8 @@ def main(argv=None):
         _cfg_path = _user_cfg if _user_cfg.exists() else Path(DEFAULT_CONFIG)
     cfg = load_bot_config(str(_cfg_path))
     cfg = apply_overrides(cfg, args)
+    if _pool_profile:
+        cfg["_profile"] = _pool_profile
     _adopt_old_pool(cfg)
 
     if args.cmd == "diag":

@@ -2055,6 +2055,7 @@ def main() -> int:
     t_release_296()
     t_release_297()
     t_release_298()
+    t_release_299()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3462,7 +3463,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.8", _gz.__version__ == "2.9.8", _gz.__version__)
+    check("version is 2.9.9", _gz.__version__ == "2.9.9", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3830,6 +3831,61 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_299() -> None:
+    """2.9.9 pool profiles: --profile/GOZAR_PROFILE select
+    <root>/profiles/<name>; default profile = the root itself (unchanged
+    paths). calibrate's --profile presets must not collide."""
+    src = _cli_src()
+    check("299: --profile flag (dest pool_profile)",
+          'dest="pool_profile"' in src and "--profile" in src)
+    check("299: calibrate uses profile-less twin parent",
+          "_common_cal" in src)
+    check("299: app validates + applies pool profile",
+          "bad profile name" in _cli_src() and 'os.environ["GOZAR_PROFILE"]' in src)
+    layout = (ROOT / "gozar" / "core" / "layout.py").read_text(encoding="utf-8")
+    check("299: layout honors cfg profile key",
+          'cfg.get("profile")' in layout)
+    import json as _json, os as _os, subprocess as _sp, sys as _sys, tempfile as _tf
+    import gozar as _gz
+    with _tf.TemporaryDirectory() as _td:
+        _root = Path(_td) / "gozar"
+        (_root / "profiles" / "dev").mkdir(parents=True)
+        def _rec(_ip, _port):
+            return {"raw": f"ss://YWVzLTI1Ni1nY206cGFzcw==@{_ip}:{_port}#x",
+                    "type": "shadowsocks", "server": _ip, "server_port": _port,
+                    "tier": "fast", "alive_now": True, "target_ok_now": True,
+                    "load_ok_now": True, "page_ok": True, "latency": 100,
+                    "successes": 5, "checks": 6, "consecutive_fails": 0,
+                    "score": 50, "stability": 90, "first_seen": 1700000000,
+                    "last_seen": 1700000000, "tag": ""}
+        _ident = _gz.store.ident
+        _parse = _gz.parser.parse
+        _seed = lambda _d, _rs: (_d / "state.json").write_text(
+            _json.dumps({_ident(_parse(r["raw"])): r for r in _rs}), encoding="utf-8")  # noqa: E731
+        _seed(_root, [_rec("203.0.113.1", 443), _rec("203.0.113.2", 444)])
+        _seed(_root / "profiles" / "dev", [_rec("203.0.113.3", 445)])
+        _env = dict(_os.environ); _env.pop("GOZAR_PROFILE", None)
+        def _run(*_a, _envx=None):
+            return _sp.run([_sys.executable, "-m", "gozar", "-o", str(_root), *_a],
+                           capture_output=True, text=True, timeout=120,
+                           cwd="/tmp", env=_envx or _env)
+        _r = _run("status")
+        check("299: default profile reads root pool (2 nodes)",
+              _r.returncode == 0 and "Total nodes seen: 2" in _r.stdout, _r.stdout[-300:])
+        _r = _run("--profile", "dev", "status")
+        check("299: --profile dev reads profiles/dev (1 node)",
+              _r.returncode == 0 and "Total nodes seen: 1" in _r.stdout
+              and "profiles/dev" in _r.stdout and "profile=dev" in _r.stdout,
+              _r.stdout[-300:])
+        _env2 = dict(_env); _env2["GOZAR_PROFILE"] = "dev"
+        _r = _run("status", _envx=_env2)
+        check("299: GOZAR_PROFILE env honored",
+              _r.returncode == 0 and "Total nodes seen: 1" in _r.stdout, _r.stdout[-300:])
+        _r = _run("--profile", "../evil", "status")
+        check("299: path-like profile name rejected (rc=2)",
+              _r.returncode == 2 and "bad profile name" in _r.stderr, _r.stderr[-200:])
 
 
 def t_release_298() -> None:

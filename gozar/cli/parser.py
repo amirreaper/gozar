@@ -366,6 +366,13 @@ def build_parser():
     common.add_argument("-o", "--data-dir", metavar="DIR",
                         default=argparse.SUPPRESS,
                         help="Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)")
+    common.add_argument("--profile", dest="pool_profile", metavar="NAME",
+                        default=argparse.SUPPRESS,
+                        help="pool profile: use <data-dir>/profiles/NAME instead of the "
+                             "default pool (the data dir itself). Profiles are fully "
+                             "separate pools (state/lists), sharing only the trash/ "
+                             "archive. Env: GOZAR_PROFILE. (calibrate's own --profile "
+                             "speed presets are unaffected.)")
     search.add_argument("--cdn", dest="cdn_only", action="store_true",
                         default=argparse.SUPPRESS,
                         help="test ONLY Cloudflare-fronted nodes (CF ranges) — "
@@ -670,7 +677,20 @@ def build_parser():
                     metavar="N", help="how many stored nodes to verify (default: 10)")
     vf.add_argument("-t", "--target", dest="verify_targets", action="append", default=[],
                     metavar="URL", help="target URL(s) to verify (default: config targets)")
-    cal = sub.add_parser("calibrate", parents=[common],
+    # calibrate owns --profile (speed presets conservative/standard/fast):
+    # it gets a profile-less twin of `common` so the pool --profile added
+    # to `common` (2.9.9) doesn't collide at parser-build time.
+    _common_cal = argparse.ArgumentParser(add_help=False)
+    _common_cal.add_argument("-c", "--config", default=argparse.SUPPRESS,
+                             help="Config file path (default: config.json)")
+    _common_cal.add_argument("-v", "--verbose", action="store_true", help="Verbose logging")
+    _common_cal.add_argument("-q", "--quiet", action="store_true",
+                             help="Warnings and results only (less log noise)")
+    _common_cal.add_argument("-o", "--data-dir", metavar="DIR",
+                             default=argparse.SUPPRESS,
+                             help="Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)")
+
+    cal = sub.add_parser("calibrate", parents=[_common_cal],
                          help="Measure YOUR line and propose fast/keep ping ceilings "
                               "and best/bak/gen counts instead of hard-coded guesses",
                          description="Samples the line RTT and the latencies of the nodes "
