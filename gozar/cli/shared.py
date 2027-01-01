@@ -261,7 +261,7 @@ async def find_carrier_keyed(cfg, state, **kw):
         # never silently thrown away for speed on a weak line.
         _srv = f"{meta.get('server')}:{meta.get('server_port')}"
         _kbps = round(float(meta.get("load_kbps") or 0))
-        if cfg.get("hard"):
+        if cfg.get("hard") or cfg.get("preset") == "hard":
             print(f"  pinned carrier {_srv} is slow ({_kbps}KB/s) \u2014 hard "
                   "mode: keeping it (search with --repick-carrier)", flush=True)
             return "keep"

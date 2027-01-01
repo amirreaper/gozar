@@ -2060,6 +2060,7 @@ def main() -> int:
     t_release_2911()
     t_release_2912()
     t_release_2913()
+    t_release_2914()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3467,7 +3468,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.13", _gz.__version__ == "2.9.13", _gz.__version__)
+    check("version is 2.9.14", _gz.__version__ == "2.9.14", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3847,6 +3848,53 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_2914() -> None:
+    """2.9.14 regression: --hard sets cfg["preset"]="hard" (apply_overrides),
+    NOT cfg["hard"] \u2014 the 2.9.13 slow-pin auto-keep (and status' Mode: HARD
+    line) must honor the preset key, or --hard never actually engages for
+    hop on a real CLI run (the 2913 contract passed {"hard": True} directly
+    and masked the plumbing mismatch)."""
+    _src = _cli_src()
+    check("2914: slow-pin keep honors preset=hard (shared + status)",
+          'cfg.get("preset") == "hard"' in _src and _src.count('cfg.get("preset") == "hard"') >= 2)
+    import asyncio as _aio
+    import builtins as _bi, sys as _sys
+    from gozar.cli import shared as _shared
+    from gozar.connect import carrier as _C
+    import gozar.ui.keys as _keysmod
+    _cap = {}
+    async def _fake_fc(_cfg, _state, **_kw):
+        _cap.update(_kw)
+        return "ccfg", "cmeta"
+    class _FakeKR:
+        def __init__(self, *a, **k): pass
+        def start(self): return True
+        def stop(self): pass
+    _orig_fc, _orig_kr = _C.find_carrier, _keysmod.KeyReader
+    import gozar.carrier as _Cshim2914
+    _orig_shim_fc = _Cshim2914.find_carrier
+    _C.find_carrier = _fake_fc
+    _Cshim2914.find_carrier = _fake_fc
+    _keysmod.KeyReader = _FakeKR
+    _real_stdin, _real_input = _sys.stdin, _bi.input
+    try:
+        _aio.run(_shared.find_carrier_keyed({"preset": "hard"}, {}))
+        _cb = _cap.get("slow_pin_choice")
+        class _Tty:
+            def isatty(self): return True
+        _sys.stdin = _Tty()
+        _bi.input = lambda _p="": (_ for _ in ()).throw(
+            AssertionError("hard mode must not prompt"))
+        _r = _cb({"server": "203.0.113.42", "server_port": 442, "load_kbps": 40})
+    finally:
+        _C.find_carrier = _orig_fc
+        _Cshim2914.find_carrier = _orig_shim_fc
+        _keysmod.KeyReader = _orig_kr
+        _sys.stdin, _bi.input = _real_stdin, _real_input
+    check("2914: --hard (preset) keeps slow pin without prompting (tty)",
+          _r == "keep", _r)
 
 
 def t_release_2913() -> None:

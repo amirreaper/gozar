@@ -354,7 +354,7 @@ def cmd_status(cfg):
         print(f"  Targets: {', '.join(targets[:3])}" + (" ..." if len(targets) > 3 else ""))
     if cfg.get("min_kbps"):
         print(f"  Min throughput: {cfg['min_kbps']} KB/s (measured on the proof page)")
-    if cfg.get("hard"):
+    if cfg.get("hard") or cfg.get("preset") == "hard":
         print("  Mode: HARD (filtered/throttled line preset)")
     print("-" * 60)
 
