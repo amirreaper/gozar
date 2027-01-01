@@ -230,6 +230,7 @@ gozar pick                            # live table: id, proto, latency, stabilit
 gozar pick --from best                # start with only the best list visible
 gozar drop 26e0e391                   # delete node by short id or list index
 gozar check --drop-dead               # live re-check, purge nodes proven dead (suspect kept)
+gozar revive                            # re-test newest trash/dead-NNNN.txt (dead nodes archive there as they die; suspects stay in state only)
 gozar connect                         # urltest group over best nodes (proxy on :2080)
 gozar hop                             # hop mode: best tun2 node via the pinned carrier
 gozar hop find                        # pin a good carrier as the hop default

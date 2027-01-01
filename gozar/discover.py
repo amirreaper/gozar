@@ -1116,11 +1116,37 @@ def _update_state(state, results, fast_thr, backup_max, latency_basis="echo",
     return alive, target_ok
 
 
+def _archive_root(cfg, state_path) -> Path:
+    """Where trash/ lives for this run: the MAIN data dir (cfg _data_dir or
+    the hint cmd_* set), never tun2-work/ — the archive is shared (2.9.1)."""
+    hint = data_dir_hint[0] if data_dir_hint else ""
+    p = Path((cfg or {}).get("_data_dir") or hint or state_path.parent)
+    # named profiles live in <root>/profiles/<name>/ but trash/ is SHARED
+    # at the root (2.9.1) — climb out of the profile dir when in one
+    if p.parent.name == "profiles":
+        return p.parent.parent
+    if p.name == "tun2-work":
+        return p.parent
+    return p
+
+
 def _flush_state_and_outputs(cfg: dict, state: dict, state_path: Path,
                              baseline=None, fast_thr=None) -> None:
     """Atomically persist state.json AND best/bak/gen output files so that
     found servers are always on disk in real time (even mid-run or on Ctrl+C)."""
     try:
+        # 2.9.1: confirmed-dead records leave state for trash/ as they die,
+        # even mid-run — the lists written below come from the swept state
+        # and can never resurrect a corpse.
+        try:
+            from . import archive as _archive
+            _kept, _moved = _archive.sweep_dead(
+                _archive_root(cfg, state_path), state, cfg)
+            if _moved:
+                state.clear()
+                state.update(_kept)
+        except Exception:                                # noqa: BLE001
+            pass
         store.save(state_path, state)
         out_dir = state_path.parent
         # Same rule as the final write: alive+usable, target-OK ranked first.
@@ -2049,6 +2075,14 @@ async def check(cfg, state, state_path: Path):
                 and (r.get("alive_now") is False or r.get("tier") == "dead")]
         if dead and not INTERRUPTED:
             log.info("Removing %d dead nodes (consecutive_fails >= %d)...", len(dead), pf)
+            try:
+                from . import archive as _archive
+                _archive.append_dead(_archive_root(cfg, state_path),
+                                     [state[k].get("raw") for k in dead
+                                      if state[k].get("raw")], cfg)
+            except Exception:                            # noqa: BLE001
+                log.warning("dead-node archive failed (removal continues)",
+                            exc_info=True)
             for k in dead:
                 state.pop(k, None)
         else:
@@ -2102,7 +2136,7 @@ async def check(cfg, state, state_path: Path):
              alive, tok, max(0, alive - tok), len(dead), len(state))
     log.info("Pool after check: %d usable = %d fast + %d bak + %d gen | dead=%d "
              "(%d died now, %d revived, %d promoted, %d demoted) | slow=%d (in gen) "
-             "| suspect=%d (failed once, still listed — pick shows ?)",
+             "| suspect=%d (failed once, state/pick only — out of every list)",
              counts.get("usable", 0), counts.get("fast", 0), counts.get("backup", 0),
              counts.get("general", 0), counts.get("dead", 0), len(died),
              len(revived), promoted, demoted, counts.get("slow", 0),

@@ -211,9 +211,14 @@ def proved_now(rec: dict) -> bool:
     never ran (None, e.g. load_proof disabled) stays neutral — the evidence
     gate simply cannot convict it.
     """
+    # 2.9.1: a suspect's proof is by definition NOT fresh (its last check
+    # failed), so it leaves every pool list until it re-proves — it stays
+    # in state.json (and visible in `pick`, marked ?) but never in
+    # best/bak/gen. Golden pins are exempt: the user pinned them knowingly.
     return bool(target_now(rec)
                 and rec.get("load_ok_now") is not False
-                and rec.get("page_ok") is not False)
+                and rec.get("page_ok") is not False
+                and (not rec.get("suspect") or rec.get("golden")))
 
 
 def quarantined_on(rec: dict, line_ip: str | None, now: int | None = None,
@@ -514,8 +519,11 @@ def tier_counts(state: dict) -> dict:
         if is_dead(r):
             c["dead"] += 1
             continue
-        if r.get("suspect"):
+        if r.get("suspect") and not r.get("golden"):
+            # 2.9.1: suspects are in NO pool file, so they are counted only
+            # here — the counts must keep equalling the files.
             c["suspect"] += 1
+            continue
         tier = r.get("tier") or "unknown"
         if r.get("target_ok_now") is None and tier in ("fast", "backup"):
             # liveness-only run: no target verdict exists, the node is simply alive

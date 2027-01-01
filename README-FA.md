@@ -110,7 +110,7 @@ nix-shell -p python3 python3Packages.aiohttp python3Packages.aiohttp-socks
 همه چیز به سه جلسهٔ کوتاه گره می‌خورد. **صبح** (یه بار در روز):
 ```bash
 gozar discover -t https://example.com/ -n 20   # ۱) شکار + تست واقعی (۲-۴ دقیقه)
-gozar check                                     # ۲) احیای استخر؛ مرده‌ها prune می‌شوند
+gozar check                                     # ۲) احیای استخر؛ مرده‌های اثبات‌شده به trash/ آرشیو می‌شوند
 gozar connect                                   # ۳) پروکسی بهترین‌ها روی :2080
 ```
 اگر استخر خشک شد (`best < ۵`) یا خط کند شده:
@@ -162,6 +162,7 @@ gozar list --drop 6       ← حذف از استخر
 gozar list --recheck      ← ری‌چک زنده‌ی همین استخر (میانه‌ی روز)
 gozar export              ← لینک‌های خام اشتراک، هر کدام در یک خط
 gozar export --redact     ← همان، با اعتبار ماسک‌شده (امن برای اسکرین‌شات و گزارش باگ)
+gozar revive              ← بازآزمایی آرشیو مرده‌ها (trash/، پیش‌فرض: جدیدترین فایل)
 
 ## حالت swap — N نود پشت یک پورت، با Ctrl+N عوض کن
 

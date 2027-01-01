@@ -80,6 +80,9 @@ def is_usable(rec: dict, allow_recent_fails: bool = True,
     file (discover counted it, pick showed nothing — the reported mismatch).
     It is gen material, ranked last, never best/bak material.
     """
+    # 2.9.1: a suspect is in NO pool list (state.json + pick only; golden exempt)
+    if rec.get("suspect") and not rec.get("golden"):
+        return False
     v = verdict(rec)
     if v not in ("usable", "no_target"):
         return False

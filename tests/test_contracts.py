@@ -85,8 +85,14 @@ def t_target_freshness() -> None:
     check("one failure -> suspect, verdict kept",
           rec.get("suspect") is True and rec.get("alive_now") is True
           and rec.get("target_ok_now") is True and rec.get("latency") is not None)
-    check("suspect still listed (pick re-verifies before connecting)",
-          bool(store.best(st, 10, require_target=True)))
+    # 2.9.1 (user decision): a suspect is in NO pool list/file — it stays
+    # in state.json (and visible in pick, marked ?) until it re-proves or
+    # is confirmed dead and archived to trash/. Golden pins are exempt.
+    check("2.9.1: suspect out of best/bak/gen, still in state",
+          not store.best(st, 10, require_target=True)
+          and not store.backup(st, 10, require_target=True)
+          and not store.general(st, 10)
+          and store.ident(c) in st and rec.get("suspect") is True)
     store.mark_failed(st, store.ident(c), "probe: no TCP/UDP answer",
                       result_code="probe_dead")
     rec = st[store.ident(c)]
@@ -1995,6 +2001,7 @@ def main() -> int:
     t_release_280()
     t_release_281()
     t_release_290()
+    t_release_291()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3398,7 +3405,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.0", _gz.__version__ == "2.9.0", _gz.__version__)
+    check("version is 2.9.1", _gz.__version__ == "2.9.1", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3507,6 +3514,107 @@ def t_release_290() -> None:
               _rr.returncode == 0, (_rr.stdout + _rr.stderr)[:300])
     else:
         check("ruff absent locally — CI release job enforces it", True)
+
+def t_release_291() -> None:
+    """2.9.1: dead nodes leave state for a shared trash archive on death,
+    suspects leave every pool list (state/pick only), `gozar revive`
+    re-tests the newest archive file, and layout.py owns the paths."""
+    import tempfile as _tf3
+    from gozar import archive as _arch, layout as _lay
+    from gozar.config import DEFAULTS as _DEF
+    from gozar import live as _L
+    from gozar import store as _store
+
+    check("dead_archive_max defaults to 1000 links/file",
+          _DEF.get("dead_archive_max") == 1000)
+
+    with _tf3.TemporaryDirectory() as _td:
+        _root = Path(_td)
+        _cfg = {"data_dir": str(_root)}
+        check("layout: default profile keeps root/state.json (no migration)",
+              _lay.state_path(_cfg) == _root / "state.json"
+              and _lay.profile_dir(_cfg) == _root)
+        check("layout: trash/ is at the data root",
+              _lay.trash_dir(_cfg) == _root / "trash")
+        _pcfg = {"data_dir": str(_root), "_profile": "amir"}
+        check("layout: named profile under profiles/<name>/, trash shared",
+              _lay.state_path(_pcfg) == _root / "profiles" / "amir" / "state.json"
+              and _lay.trash_dir(_pcfg) == _root / "trash")
+
+        # ---- archive rotation + dedupe + latest ----
+        _links = ["vless://uuid%d@198.51.100.%d:443" % (i, i) for i in range(1, 8)]
+        _cfg7 = {"data_dir": str(_root), "dead_archive_max": 3}
+        _n = _arch.append_dead(_root, _links, _cfg7)
+        _files = _arch.trash_files(_root)
+        _inv = [(_f.name, len(_arch.load_lines(_f))) for _f in _files]
+        check("archive rotates at dead_archive_max (3+3+1)",
+              _n == 7 and _inv == [("dead-0001.txt", 3), ("dead-0002.txt", 3),
+                                   ("dead-0003.txt", 1)], _inv)
+        _hdr = _files[0].read_text(encoding="utf-8")
+        check("archive file carries a dated header and stays private (0600)",
+              _hdr.startswith("# gozar dead archive") and "created 20" in _hdr
+              and (_files[0].stat().st_mode & 0o777) == 0o600)
+        check("archive dedupes against the current file",
+              _arch.append_dead(_root, [_links[-1], _links[-1]], _cfg7) == 0)
+        check("latest_trash is the newest file; list_archive counts match",
+              _arch.latest_trash(_root) == _files[-1]
+              and [c for _p, c, _sz in _arch.list_archive(_root)] == [3, 3, 1])
+
+        # ---- sweep policy ----
+        def _rec(raw, **kw):
+            r = {"raw": raw, "successes": 5, "checks": 6, "tier": "fast",
+                 "alive_now": True, "target_ok_now": True}
+            r.update(kw)
+            return r
+        _st = {
+            "corpse": _rec("vless://c1@203.0.113.8:443", tier="dead",
+                           alive_now=False, consecutive_fails=4),
+            "suspect": _rec("vless://s1@203.0.113.9:443", suspect=True,
+                            consecutive_fails=1),
+            "golden": _rec("vless://g1@203.0.113.10:443", tier="dead",
+                           alive_now=False, golden=True),
+            "never": _rec("vless://n1@203.0.113.11:443", tier="dead",
+                          alive_now=False, successes=0),
+            "alive": _rec("vless://a1@203.0.113.12:443"),
+        }
+        _kept, _moved = _arch.sweep_dead(_root, dict(_st), _cfg)
+        check("sweep archives only the proved corpse (not suspect/golden/never/alive)",
+              _moved == ["vless://c1@203.0.113.8:443"]
+              and set(_kept) == {"suspect", "golden", "never", "alive"}, _moved)
+        _kept2, _moved2 = _arch.sweep_dead(_root, dict(_kept), _cfg)
+        check("sweep is idempotent", _moved2 == [] and _kept2 == _kept)
+
+        # ---- suspect visibility gates ----
+        _sus = _rec("vless://s2@203.0.113.20:443", suspect=True,
+                    latency=120, load_ok_now=True, page_ok=True)
+        _gold = _rec("vless://s3@203.0.113.21:443", suspect=True, golden=True,
+                     latency=120, load_ok_now=True, page_ok=True)
+        check("suspect is not proved_now / not usable / not in best (golden exempt)",
+              not _store.proved_now(_sus) and _store.proved_now(_gold)
+              and not _L.is_usable(_sus, allow_slow=True)
+              and _L.is_usable(_gold, allow_slow=True)
+              and not _store.best({"s": _sus}, 5, require_target=True)
+              and bool(_store.best({"g": _gold}, 5, require_target=False)))
+        _counts = _store.tier_counts({"s": _sus, "g": _gold})
+        check("tier_counts: suspect counted once, golden suspect in its tier",
+              _counts.get("suspect") == 1 and _counts.get("fast") == 1, _counts)
+
+    # ---- wiring: sweep at flush + cli ending, revive reachable ----
+    _cli = (ROOT / "gozar" / "cli.py").read_text(encoding="utf-8")
+    _disc = (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8")
+    check("every mutating cli ending sweeps to trash via _prune_archive",
+          "def _prune_archive" in _cli and "sweep_dead" in _cli
+          and _cli.count("_prune_archive(cfg,") >= 6
+          and _cli.count("_prune_archive(cfg, tstate)") >= 2)
+    check("discover flush sweeps corpses mid-run; check tail archives on removal",
+          "sweep_dead" in _disc and "append_dead" in _disc)
+    check("revive is wired: command, parser, dispatch, examples",
+          "def cmd_revive" in _cli and 'add_parser("revive"' in _cli
+          and 'args.cmd == "revive"' in _cli and '"revive": [' in _cli)
+    check("revive seeds archived links as one-failure suspects (cannot fake-proof)",
+          '"suspect": True, "suspect_since": now' in _cli
+          and "consecutive_fails" in _cli.split("def cmd_revive")[1][:2600])
+
 
 def t_docs_document_the_flags():
     """Flags that exist in the parser must exist in the docs, or nobody finds them.

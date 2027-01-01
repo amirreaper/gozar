@@ -250,6 +250,7 @@ DEFAULTS = {
     # wipe a pool that connects fine minutes later. 1 = the old behaviour.
     "fail_demote_after": 2,
     "prune_failures": 6,
+    "dead_archive_max": 1000,
     "check_interval": 1800,
     "discover_interval": 21600,
 
@@ -379,7 +380,7 @@ CONFIG_GROUPS = {
                  "quic_block", "endpoint_quarantine_sec",
                  "probe_mode", "probe_timeout", "probe_retries",
                  "test_breaker_streak", "probe_breaker_window"],
-    "pool size": ["tier_max", "prune_failures",
+    "pool size": ["tier_max", "prune_failures", "dead_archive_max",
                   "fail_demote_after",
                   "check_interval", "discover_interval"],
     "sources": ["domestic_sources", "custom_configs", "import_files"],
@@ -435,6 +436,7 @@ CONFIG_NOTES = {
     "discover_interval": "seconds between discovers in `loop`",
     "tier_max": "sample size per tier; 0 = test everything (slow but thorough)",
     "prune_failures": "consecutive failures before a node is deleted for good",
+    "dead_archive_max": "links per trash/dead-NNNN.txt archive file (rotation; revive feeds them back)",
     "probe_retries": "extra probe attempts after a failed ping before judging (0=one try)",
     "fail_demote_after": "consecutive full-test failures before a proven node leaves its tier (below = suspect only)",
     "load_proof": "finalists must carry one full payload to EOF + parallel requests (browser shape); failure = gen only, never best/bak/ok",

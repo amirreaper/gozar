@@ -2,7 +2,7 @@
 # Do not edit by hand: python3 tools/gen-completions.py rewrites it,
 # and tests/test_contracts.py fails when it is out of date.
 
-set -l gozar_cmds discover check loop connect swap run pick hop drop list export status verify calibrate sources config selfcheck diag doctor completion engine
+set -l gozar_cmds discover check loop connect swap run pick hop drop list export revive status verify calibrate sources config selfcheck diag doctor completion engine
 complete -c gozar -f
 
 # subcommands
@@ -17,6 +17,7 @@ complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a hop -d "Th
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a drop -d "Delete a node from state by id or index"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a list -d "Show best and backup nodes"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a export -d "Print share links from the pool (best/bak/gen)"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a revive -d "Re-test the dead-node archive (trash/)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a status -d "Overall stats and active config"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a verify -d "Do the NODES really tunnel? (exit-IP proof)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a calibrate -d "Measure YOUR line and propose fast/keep ping ceilings and best/bak/gen counts instead of hard-coded guesses"
@@ -338,6 +339,49 @@ complete -c gozar -n "__fish_seen_subcommand_from export" -l version -d "Show ap
 complete -c gozar -n "__fish_seen_subcommand_from export" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
 complete -c gozar -n "__fish_seen_subcommand_from export" -l from -r -a "best bak gen all" -d "Which list to export (default: best)"
 complete -c gozar -n "__fish_seen_subcommand_from export" -l redact -d "mask credentials (UUID/password/key) in the printed links"
+
+# revive
+complete -c gozar -n "__fish_seen_subcommand_from revive" -s c -l config -r -F -d "Config file path (default: config.json)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -s v -l verbose -d "Verbose logging"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -s q -l quiet -d "Warnings and results only (less log noise)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l version -d "Show app name and version"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -s t -l target -r -d "Target URL to test — repeatable (-t A -t B) or comma-separated (-t 'A,B,C'); there is no limit on how many. Leave it empty to run in liveness-only mode."
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l no-target -d "liveness-only mode: ignore targets from config.json and keep every node that is really ALIVE (echo + page + exit proof). Same as -t '' ."
+complete -c gozar -n "__fish_seen_subcommand_from revive" -s n -l count -r -d "How many FAST nodes you want (same as -nf). This is the speed question: 'give me N quick ones'."
+complete -c gozar -n "__fish_seen_subcommand_from revive" -o nf -l fast-n -r -d "Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n."
+complete -c gozar -n "__fish_seen_subcommand_from revive" -o nt -l connected-n -r -d "Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes."
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l bak -r -d "Extra backup slots on top of -nf (only used when -nt is not given)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -s p -l protocols -r -d "Protocols, comma-separated: hysteria2,vless,trojan,..."
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l baseline-ms -r -d "==SUPPRESS=="
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l fast-factor -r -d "==SUPPRESS=="
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l fast-max -r -d "Max latency for 'fast' tier (default 500)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l min-speed -r -d "Minimum REAL throughput in KB/s (measured on the proof page); slower nodes never enter best/bak. Latency has its own flags: fast-max / bak-max."
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l bak-max -r -d "Latencies above this are not stored at all"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l max-per-proto -r -d "Max initial samples per protocol (0 = unlimited)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l max-per-subnet -r -d "Max candidates from one /24 so a single host cannot fill the pool (default 6, 0 = off)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l reset -d "start from an EMPTY pool (the old state.json is archived, not deleted)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l list-mode -r -a "target live" -d "target (default): best/bak = passed every target, the rest stay alive in gen; live: list every alive node, target-OK first"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l strict-target -d "OLD strict behaviour: list ONLY nodes that passed every target (default: alive+usable, target-OK first)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l concurrency -r -d "Concurrent sing-box tests (default 14)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l probe-concurrency -r -d "Concurrent TCP probes (default 400)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l probe -r -a "auto on off" -d "TCP/QUIC pre-filter: auto (default — decides per run by sampling whether the line looks open), on (always), off (never). It only changes how many candidates sing-box starts for, never which ones PASS the real test."
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l no-probe -d "alias for probe off"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l timeout -r -d "Echo timeout"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l target-timeout -r -d "Per-target timeout"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l startup-delay -r -d "sing-box startup delay per test"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l verify-ssl -d "Enforce strict TLS verification"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l no-exit-proof -d "disable the exit-IP tunnel proof (faster, but a 2xx no longer proves traffic crossed the node)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l strict-exit -d "reject nodes whose exit IP cannot be read (paranoid mode for interfered/transparent lines)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l no-verify-ssl -d "Disable TLS verification"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l pace -r -d "spread test/probe starts (random jitter 0..MS) — anti rate-limit for lines that die after ~200 nodes"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l breaker -d "accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l latency-basis -r -a "echo target" -d "latency ranking basis: echo (default) or target (download time of the target site — closest to real UX)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l cdn -d "test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive 'national internet' phases"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -s i -l import -r -d "local file with raw node links (mixed lines or base64 sub content); parsed+deduped links are tested FIRST, before known nodes and tiers (repeatable)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l open-sni -d "keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l safe-ports -d "keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)"
+complete -c gozar -n "__fish_seen_subcommand_from revive" -l domestic -d "use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown"
 
 # status
 complete -c gozar -n "__fish_seen_subcommand_from status" -s c -l config -r -F -d "Config file path (default: config.json)"

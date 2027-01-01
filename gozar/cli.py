@@ -208,10 +208,9 @@ def _paths(cfg):
     config.resolve_data_dir(): $GOZAR_DATA_DIR -> cfg["data_dir"] -> the
     per-user data dir.
     """
-    from .config import resolve_data_dir
-    data = Path(resolve_data_dir(cfg)).expanduser()
-    data.mkdir(parents=True, exist_ok=True)
-    return data, data / "state.json"
+    from . import layout as _layout
+    data = store.ensure_private_dir(_layout.profile_dir(cfg))
+    return data, _layout.state_path(cfg)
 
 
 def _speed_filtered(recs, min_kbps):
@@ -395,7 +394,7 @@ def cmd_discover(cfg):
         log.warning("Interrupted. Partial state saved to %s — writing the lists "
                     "from what was found so far.", sp.name)
         summary = {"interrupted": True}
-    state = store.prune(state, cfg.get("prune_failures", 6))
+    state = _prune_archive(cfg, state)
     store.save(sp, state)
     best, bak = _write_outputs(cfg, state, {"ts": int(time.time()),
                                             "mode": "discover", **summary})
@@ -506,7 +505,7 @@ def cmd_discover_carrier(cfg):
         log.error("%s", e)
         return [], []
     _tun2_warn_change(pin, meta)
-    tstate = store.prune(tstate, cfg.get("prune_failures", 6))
+    tstate = _prune_archive(cfg, tstate)
     store.save(tsp, tstate)
     best, bak = carrier_mod.write_tun2_outputs(data, tstate, meta, max_ms,
                                                cfg, summary)
@@ -577,7 +576,7 @@ def cmd_check_carrier(cfg, drop_dead=False):
         log.error("%s", e)
         return [], []
     _tun2_warn_change(pin, meta)
-    tstate = store.prune(tstate, cfg.get("prune_failures", 6))
+    tstate = _prune_archive(cfg, tstate)
     store.save(tsp, tstate)
     best, bak = carrier_mod.write_tun2_outputs(data, tstate, meta, max_ms,
                                                cfg, summary)
@@ -634,10 +633,10 @@ def cmd_hop_find(cfg) -> int:
     if tsp.exists():
         carrier_mod.write_tun2_outputs(data, tstate, meta, max_ms, cfg)
     else:
-        (Path(data) / "meta-tun2.json").write_text(json.dumps(
+        store.write_private_text(data / "meta-tun2.json", json.dumps(
             {"ts": int(time.time()), "mode": "tun2", "carrier": meta,
              "carrier_max_ms": max_ms, "tun2": 0, "tun2bak": 0},
-            ensure_ascii=False, indent=1), encoding="utf-8")
+            ensure_ascii=False, indent=1))
     log.info("hop default carrier pinned: %s:%s (%sms, %sKB/s, source=%s) "
              "— saved in meta-tun2.json",
              meta.get("server"), meta.get("server_port"),
@@ -890,6 +889,29 @@ def cmd_hop(cfg, args) -> int:
                                conn_n=getattr(args, "conn_n", None))
 
 
+def _prune_archive(cfg, state):
+    """prune + archive confirmed dead into trash/ (2.9.1).
+
+    The one ending every mutating command shares: corpses leave
+    state.json the same run they die and land in the revive-able
+    archive instead of lingering as tier=dead records."""
+    from . import archive as _archive
+    from . import layout as _layout
+    root = _layout.data_root(cfg)
+    # Sweep BEFORE prune: prune silently drops fails>=N & successes<=2 (and
+    # aged-out records) — a once-proved raw link must reach trash/ first,
+    # never vanish unarchived. Trash trouble must never break a run.
+    try:
+        state, moved = _archive.sweep_dead(root, state, cfg)
+        if moved:
+            log.info("archived %d dead node(s) to %s — revive them later with "
+                     "`gozar revive`", len(moved), _archive.trash_root(root))
+    except Exception:                                # noqa: BLE001
+        log.warning("dead-node archive failed (run continues)", exc_info=True)
+    state = store.prune(state, cfg.get("prune_failures", 6))
+    return state
+
+
 def cmd_check(cfg, drop_dead=False):
     if cfg.get("_via_carrier"):
         return cmd_check_carrier(cfg, drop_dead=drop_dead)
@@ -909,7 +931,7 @@ def cmd_check(cfg, drop_dead=False):
         store.save(sp, state)
         log.warning("Interrupted. Partial state saved.")
         summary = {"interrupted": True}
-    state = store.prune(state, cfg.get("prune_failures", 6))
+    state = _prune_archive(cfg, state)
     store.save(sp, state)
     best, bak = _write_outputs(cfg, state, {"ts": int(time.time()),
                                             "mode": "check", **summary})
@@ -918,9 +940,10 @@ def cmd_check(cfg, drop_dead=False):
     counts = store.tier_counts(state)
     ndead = counts.get("dead", 0)
     if ndead:
-        log.info("%d node(s) failed this check and left the pool — they are kept "
-                 "in state.json as tier=dead (visible with `gozar pick` → f → dead, "
-                 "deletable with d).", ndead)
+        log.info("%d node(s) failed this check and left the pool — confirmed dead "
+                 "are archived to trash/ (revive: `gozar revive`); suspects stay "
+                 "in state.json only, out of every list. `check --drop-dead` "
+                 "deletes on death instead of archiving.", ndead)
     log.info("To prove a node really tunnels (not just answers), run: "
              "gozar verify -n 10 --from all")
     _print_run_table(
@@ -977,7 +1000,7 @@ def cmd_loop(cfg):
                 last_disc = time.time()
             else:
                 summary = await ct.check(cfg_for_test(cfg), state, sp)
-            state = store.prune(state, cfg.get("prune_failures", 6))
+            state = _prune_archive(cfg, state)
             store.save(sp, state)
             best, bak = _write_outputs(
                 cfg, state, {"ts": int(time.time()), "mode": "loop", **summary})
@@ -1001,7 +1024,7 @@ def cmd_run(cfg, n, mode, port, force):
         run_cfg["best_n"] = max(n, cfg.get("best_n", 50))
         state = store.load(sp)
         summary = asyncio.run(ct.discover(cfg_for_test(run_cfg), state, sp))
-        state = store.prune(state, cfg.get("prune_failures", 6))
+        state = _prune_archive(cfg, state)
         store.save(sp, state)
         best = store.best(state, n, require_target=require_target)
         _write_outputs(cfg, state, {"ts": int(time.time()), "mode": "run", **summary})
@@ -1167,6 +1190,102 @@ def cmd_export(cfg, frm="best", redact=False):
         lines = _redact.redact_lines(lines)
     for _l in lines:
         print(_l)
+    return 0
+
+
+def cmd_revive(cfg, file=None):
+    """`gozar revive [FILE]`: re-test an archived dead file (2.9.1).
+
+    Default target is the NEWEST trash file — after an outage you re-test
+    a handful of recent nodes instead of re-hunting thousands. Archived
+    links enter as one-failure suspects (seeded successes=1): a pass
+    clears suspicion and re-proves them; a fail demotes (and a later
+    revive round sends them back to trash, deduped there). Nothing fake
+    can reach the pool lists meanwhile: suspects are out of best/bak/gen
+    since 2.9.1."""
+    data, sp = _paths(cfg)
+    from . import archive as _archive
+    from . import layout as _layout
+    from . import parser as _parser
+    root = _layout.data_root(cfg)
+    if file:
+        # `gozar revive trash/dead-0003.txt` must mean the archive in the
+        # DATA dir, not a same-named path under the cwd (2.9.1 field bug)
+        path = Path(file).expanduser()
+        if not path.exists():
+            for _cand in (root / path, _archive.trash_root(root) / path.name):
+                if _cand.exists():
+                    path = _cand
+                    break
+        if not path.exists():
+            log.error("archive file not found: %s (looked in %s and %s)",
+                      file, root, _archive.trash_root(root))
+            return 1
+    else:
+        path = _archive.latest_trash(root)
+        if path is None:
+            log.error("no dead archive to revive in %s \u2014 run check/discover first "
+                      "so confirmed-dead nodes get archived",
+                      _archive.trash_root(root))
+            return 1
+    raws = _archive.load_lines(path)
+    if not raws:
+        log.error("%s holds no links — nothing to revive", path)
+        return 1
+    _require_engine()
+    state = store.load(sp)
+    now = int(time.time())
+    seeded = skipped = 0
+    for raw in raws:
+        c = _parser.parse(raw)
+        if not c:
+            skipped += 1
+            continue
+        k = store.ident(c)
+        ex = state.get(k)
+        if ex is not None and not store.is_dead(ex) and not ex.get("suspect"):
+            skipped += 1
+            continue
+        if ex is None:
+            ex = {
+                "raw": raw, "type": c.get("type"),
+                "server": c.get("server"), "server_port": c.get("server_port"),
+                "tag": c.get("tag") or "",
+                "successes": 1, "checks": 1, "consecutive_fails": 1,
+                "tier": "fast", "alive_now": True,
+                "target_ok_now": True, "load_ok_now": True,
+                "suspect": True, "suspect_since": now,
+                "first_seen": now, "last_ok": now, "last_check": now,
+                "latency": None, "avg_latency": None,
+                "revived_from": str(path),
+            }
+            state[k] = ex
+        else:
+            ex.update({"suspect": True, "suspect_since": now,
+                       "consecutive_fails": 1, "alive_now": True,
+                       "target_ok_now": True, "tier": "fast",
+                       "revived_from": str(path)})
+            ex["successes"] = max(1, int(ex.get("successes") or 0))
+        seeded += 1
+    if not seeded:
+        log.info("revive: all %d link(s) in %s are already in the pool",
+                 len(raws), path)
+        return 0
+    tc = cfg_for_test(cfg)
+    tc["_data_dir"] = str(data)
+    log.info("reviving %d archived node(s) from %s...", seeded, path)
+    try:
+        summary = asyncio.run(ct.check(tc, state, sp))
+    except KeyboardInterrupt:
+        store.save(sp, state)
+        log.warning("Interrupted. Partial state saved.")
+        summary = {"interrupted": True}
+    state = _prune_archive(cfg, state)
+    store.save(sp, state)
+    best, bak = _write_outputs(cfg, state, {"ts": int(time.time()),
+                                             "mode": "revive", **summary})
+    log.info("revive done from %s: %d re-tested (%d already pooled/skipped)",
+             path, seeded, skipped)
     return 0
 
 
@@ -2310,6 +2429,10 @@ _EXAMPLES = {
         "gozar export --from all",
         "gozar export --redact                 # masked credentials — safe to share",
     ],
+    "revive": [
+        "gozar revive                        # newest trash/dead-NNNN.txt",
+        "gozar revive trash/dead-0003.txt    # a specific archive file",
+    ],
     "drop": [
         "gozar drop 3                          # by list index (see `gozar list`)",
         "gozar drop a8dc9680                   # by short id",
@@ -2856,6 +2979,17 @@ def build_parser():
                     help="Which list to export (default: best)")
     ex.add_argument("--redact", action="store_true",
                     help="mask credentials (UUID/password/key) in the printed links")
+    rv = sub.add_parser("revive", parents=[common, search],
+                        help="Re-test the dead-node archive (trash/)",
+                        description="Re-tests the raw links in a trash archive "
+                                    "file (default: the newest) and puts back "
+                                    "whatever lives again. Confirmed-dead nodes "
+                                    "are archived to trash/dead-NNNN.txt as "
+                                    "they die (2.9.1) instead of lingering in "
+                                    "state.json; suspects stay in state.json "
+                                    "only, out of every pool list.")
+    rv.add_argument("file", nargs="?", default=None,
+                    help="archive file to revive (default: newest in trash/)")
     sub.add_parser("status", parents=[common], help="Overall stats and active config",
                    description="Shows node counts, tier distribution, protocols and targets.")
     vf = sub.add_parser("verify", parents=[common],
@@ -3189,6 +3323,8 @@ def main(argv=None):
     elif args.cmd == "export":
         return cmd_export(cfg, frm=getattr(args, "export_from", "best"),
                           redact=bool(getattr(args, "redact", False)))
+    elif args.cmd == "revive":
+        return cmd_revive(cfg, getattr(args, "file", None))
     elif args.cmd == "status":
         cmd_status(cfg)
     elif args.cmd == "verify":
