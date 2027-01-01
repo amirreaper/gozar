@@ -2054,6 +2054,7 @@ def main() -> int:
     t_release_295()
     t_release_296()
     t_release_297()
+    t_release_298()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3461,7 +3462,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.7", _gz.__version__ == "2.9.7", _gz.__version__)
+    check("version is 2.9.8", _gz.__version__ == "2.9.8", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3829,6 +3830,93 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_298() -> None:
+    """2.9.8 pick upgrades: TUI multi-select (Tab/Space), D batch delete,
+    paging keys (PgUp/PgDn/Home/End); linear menu resolves the PRINTED
+    index (the old view[int(...)] lookup deleted/connected the wrong node
+    whenever the filter hid an earlier row) and accepts d 1,3,6 batches."""
+    import json as _json298, os as _os298, re as _re298
+    import subprocess as _sp298, sys as _sys298, tempfile as _tf298
+    from pathlib import Path as _P298
+    from gozar.links.parser import parse as _parse298
+    from gozar.pool.store import ident as _ident298
+    _up = (ROOT / "gozar" / "ui" / "ui_pick.py").read_text(encoding="utf-8")
+    check("TUI: Tab/Space multi-select, D batch delete, paging keys present",
+          "selected" in _up and 'ord("D")' in _up and "KEY_PPAGE" in _up
+          and "KEY_NPAGE" in _up and "KEY_HOME" in _up and "KEY_END" in _up
+          and "del-sel" in _up)
+    check("linear menu: printed-index resolver + batch delete present",
+          "def _resolve(" in _up and "_resolve_many" in _up
+          and "d N[,N...]" in _up)
+
+    def _rec298(ip, port, **kw):
+        r = {"raw": f"ss://YWVzLTI1Ni1nY206cGFzcw==@{ip}:{port}#t{port}",
+             "type": "shadowsocks", "server": ip, "server_port": port,
+             "tier": "fast", "alive_now": True, "target_ok_now": True,
+             "load_ok_now": True, "page_ok": True, "latency": 150,
+             "successes": 5, "checks": 6, "consecutive_fails": 0,
+             "score": 80, "stability": 90, "first_seen": 1700000000,
+             "last_seen": 1700000000, "tag": ""}
+        r.update(kw)
+        return r
+
+    def _seed298(td):
+        recs = {
+            "A": _rec298("203.0.113.41", 441, tier="dead", alive_now=False,
+                         target_ok_now=False, load_ok_now=False,
+                         page_ok=False, consecutive_fails=3, score=10),
+            "B": _rec298("203.0.113.42", 442, score=90),
+            "C": _rec298("203.0.113.43", 443, score=80),
+        }
+        ids = {k: _ident298(_parse298(r["raw"])) for k, r in recs.items()}
+        (_P298(td) / "state.json").write_text(
+            _json298.dumps({ids[k]: r for k, r in recs.items()}), encoding="utf-8")
+        return ids
+
+    def _run_pick298(td, inp):
+        env = {**_os298.environ, "PYTHONPATH": str(ROOT)}
+        env.pop("GOZAR_DATA_DIR", None)
+        return _sp298.run([_sys298.executable, "-m", "gozar.cli", "pick", "-o", td],
+                          input=inp, capture_output=True, text=True,
+                          cwd=str(ROOT), env=env, timeout=120)
+
+    def _printed298(stdout, ip):
+        for _ln in stdout.splitlines():
+            if ip in _ln:
+                _mm = _re298.match(r"\s*(\d+)", _ln)
+                if _mm:
+                    return _mm.group(1)
+        return None
+
+    # discover the PRINTED index of B (dead A is hidden by the default view,
+    # so printed indices are global nodes-list positions, not view positions)
+    with _tf298.TemporaryDirectory() as _td:
+        _ids = _seed298(_td)
+        _r = _run_pick298(_td, "q\n")
+        _idxB = _printed298(_r.stdout, "203.0.113.42")
+        check("linear pick prints B with a global index", _idxB is not None,
+              _r.stdout[-300:])
+    with _tf298.TemporaryDirectory() as _td:
+        _ids = _seed298(_td)
+        _r2 = _run_pick298(_td, "q\n")   # q rewrites state unchanged
+        _idxB = _printed298(_r2.stdout, "203.0.113.42")
+        _r = _run_pick298(_td, f"d {_idxB}\nq\n")
+        _after = _json298.loads((_P298(_td) / "state.json").read_text(encoding="utf-8"))
+        check("linear d <printed-index> deletes B (not the next visible row)",
+              _ids["B"] not in _after and _ids["C"] in _after and _ids["A"] in _after,
+              (sorted(_after), _idxB))
+    with _tf298.TemporaryDirectory() as _td:
+        _ids = _seed298(_td)
+        _r0 = _run_pick298(_td, "q\n")
+        _iB = _printed298(_r0.stdout, "203.0.113.42")
+        _iC = _printed298(_r0.stdout, "203.0.113.43")
+        _r = _run_pick298(_td, f"d {_iB},{_iC}\nq\n")
+        _after = _json298.loads((_P298(_td) / "state.json").read_text(encoding="utf-8"))
+        check("linear d 1,3,6 batch deletes both, keeps the hidden dead record",
+              _ids["B"] not in _after and _ids["C"] not in _after
+              and _ids["A"] in _after, sorted(_after))
 
 
 def t_release_297() -> None:

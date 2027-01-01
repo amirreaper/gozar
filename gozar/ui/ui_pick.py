@@ -366,6 +366,7 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
         sel = 0
         offset = 0
         status = ""
+        selected = set()  # 2.9.8: multi-select by ident (Tab/Space, D deletes)
         try:
             while True:
                 view = [i for i, (_ident, r) in enumerate(nodes)
@@ -375,7 +376,7 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                 stdscr.erase()
                 title = (f" pick - {len(view)}/{len(nodes)} nodes | "
                          f"{FILTER_LABEL[flt['v']]} | Enter=connect g=golden "
-                         f"d=del r=ping c=mass-check f=filter q=quit ")
+                         f"d=del D=del-sel Space=select r=ping c=mass f=filter q=quit ")
                 _addn(0, 0, title.ljust(w), w - 1, curses.A_REVERSE)
                 _addn(1, 0, header(w), w - 1, curses.A_BOLD | curses.A_UNDERLINE)
                 body_h = h - 4
@@ -391,14 +392,16 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                                        curses.A_BOLD | curses.A_UNDERLINE)
                         continue
                     ident, r = nodes[ni]
-                    txt = row(ni, ident, r, w)
+                    txt = ("\u2713 " if ident in selected else "  ") + row(ni, ident, r, w)
                     attr = curses.A_REVERSE if (offset + line) == sel else (
                         curses.A_BOLD if r.get("golden") or r.get("tier") == "fast"
                         else curses.A_NORMAL)
                     _addn(2 + line, 0, txt.ljust(w), w - 1, attr)
                 if status:
                     _addn(h - 2, 0, status[:w - 1], w - 1, curses.A_BOLD)
-                cyclic = f" [{sel + 1}/{len(view)}] " if view else " [empty] "
+                cyclic = (f" [{sel + 1}/{len(view)}] "
+                          + (f"\u00b7 {len(selected)} selected " if selected else "")
+                          ) if view else " [empty] "
                 _addn(h - 1, max(0, w - len(cyclic)), cyclic, w - 1,
                                curses.A_DIM)
                 stdscr.refresh()
@@ -441,6 +444,53 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                     continue
                 if not rows_view:
                     continue
+                if ch in (9, 32):                    # Tab / Space: multi-select
+                    _id0 = nodes[rows_view[sel][1]][0]
+                    if _id0 in selected:
+                        selected.discard(_id0)
+                    else:
+                        selected.add(_id0)
+                    status = (f"{len(selected)} selected \u2014 D deletes them, "
+                              f"Enter connects the first" if selected
+                              else "selection cleared")
+                    continue
+                if ch == ord("D"):                   # Shift+D: batch delete
+                    if selected:
+                        _gone = 0
+                        for _ni in range(len(nodes) - 1, -1, -1):
+                            if nodes[_ni][0] in selected:
+                                state.pop(nodes[_ni][0], None)
+                                nodes.pop(_ni)
+                                _gone += 1
+                        selected.clear()
+                        _persist_all(cfg, state, state_path)
+                        sel = 0
+                        offset = 0
+                        status = f"deleted {_gone} selected & saved"
+                    else:
+                        ni = rows_view[sel][1]
+                        ident, r = nodes[ni]
+                        nodes.pop(ni)
+                        state.pop(ident, None)
+                        _persist_all(cfg, state, state_path)
+                        status = f"deleted & saved: {r.get('server')}:{r.get('server_port')}"
+                    continue
+                if ch in (curses.KEY_PPAGE, curses.KEY_NPAGE,
+                          curses.KEY_HOME, curses.KEY_END):   # paging keys
+                    _pg = body_h if body_h > 0 else 10
+                    if ch == curses.KEY_HOME:
+                        _t = 0
+                    elif ch == curses.KEY_END:
+                        _t = len(rows_view) - 1
+                    elif ch == curses.KEY_PPAGE:
+                        _t = max(0, sel - _pg)
+                    else:
+                        _t = min(len(rows_view) - 1, sel + _pg)
+                    _step = 1 if _t >= sel else -1
+                    while 0 <= _t < len(rows_view) and rows_view[_t][0] is not None:
+                        _t += _step
+                    sel = max(0, min(len(rows_view) - 1, _t))
+                    continue
                 if ch in (curses.KEY_UP, ord("k")):
                     sel = (sel - 1) % len(rows_view)
                     while rows_view and rows_view[sel][0] is not None:
@@ -463,6 +513,7 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                     ident, r = nodes[ni]
                     nodes.pop(ni)
                     state.pop(ident, None)
+                    selected.discard(ident)
                     _persist_all(cfg, state, state_path)
                     status = f"deleted & saved: {r.get('server')}:{r.get('server_port')}"
                 elif ch in (ord("r"),):
@@ -481,9 +532,12 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                         note = f"{ms:.0f}ms"
                     status = f"ping {r.get('server')}:{r.get('server_port')} -> {note} (saved)"
                 elif ch in (curses.KEY_ENTER, 10, 13):
-                    ni = rows_view[sel][1]
-                    ident, r = nodes[ni]
-                    picked["ident"] = ident
+                    if selected:
+                        picked["ident"] = next(i2 for i2, _r in nodes
+                                               if i2 in selected)
+                    else:
+                        ni = rows_view[sel][1]
+                        picked["ident"] = nodes[ni][0]
                     _persist_all(cfg, state, state_path)
                     return
         finally:
@@ -519,6 +573,30 @@ def _menu(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=Non
         return view
 
     view = show()
+
+    def _resolve(tok):
+        """Typed number -> global nodes index. The number printed by row()
+        IS the global index; the old view[int(...)] lookup deleted/connected
+        the WRONG node whenever the filter hid an earlier row (2.9.8)."""
+        ni = int(tok)
+        if ni not in view:
+            raise IndexError("not a visible row")
+        return ni
+
+    def _resolve_many(tokens):
+        out = []
+        for tok in tokens:
+            for piece in str(tok).split(","):
+                piece = piece.strip()
+                if not piece:
+                    continue
+                ni = _resolve(piece)
+                if ni not in out:
+                    out.append(ni)
+        if not out:
+            raise IndexError("no indices")
+        return out
+
     if not nodes:
         print("(no nodes)")
         return None
@@ -528,12 +606,12 @@ def _menu(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=Non
             return f"{D.c(D.CYN, key):} {desc}"
         print("\n" + "  |  ".join([
             K("N", "connect"), K("g N", "⭐ pin"),
-            K("d N", "delete"), K("r N", "re-ping"),
+            K("d N[,N...]", "delete"), K("r N", "re-ping"),
             K("c", "rescan"), K("f", "filter"), K("gen", "show gen pool"),
             K("q", "quit"),
         ]))
     except Exception:  # noqa: BLE001
-        print("\nN=connect | g N=toggle golden | d N=delete | r N=ping | "
+        print("\nN=connect | g N=toggle golden | d N[,N...]=delete | r N=ping | "
               "c=mass-check | f=filter | q=quit")
     try:
         while True:
@@ -568,7 +646,7 @@ def _menu(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=Non
                     flt["v"] = None if flt["v"] == "general" else "general"
                     view = show()
                 elif parts[0] == "g" and len(parts) == 2:
-                    ni = view[int(parts[1])]
+                    ni = _resolve(parts[1])
                     ident, r = nodes[ni]
                     store.set_golden(state, ident, not r.get("golden"))
                     _persist_all(cfg, state, state_path)
@@ -576,16 +654,19 @@ def _menu(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=Non
                     print(("golden PINNED & saved" if r.get("golden") else "unpinned & saved")
                           + f": {r.get('server')}:{r.get('server_port')}")
                     view = show()
-                elif parts[0] == "d" and len(parts) == 2:
-                    ni = view[int(parts[1])]
-                    ident, r = nodes[ni]
-                    nodes.pop(ni)
-                    state.pop(ident, None)
+                elif parts[0] == "d" and len(parts) >= 2:
+                    # d 3 | d 1,3,6 | d 1 3 6 — validate ALL before deleting any
+                    nis = _resolve_many(parts[1:])
+                    gone = []
+                    for ni in sorted(nis, reverse=True):
+                        _ident, _r = nodes.pop(ni)
+                        state.pop(_ident, None)
+                        gone.append(f"{_r.get('server')}:{_r.get('server_port')}")
                     _persist_all(cfg, state, state_path)
-                    print(f"deleted & saved: {r.get('server')}:{r.get('server_port')}")
+                    print(f"deleted & saved ({len(gone)}): " + ", ".join(gone))
                     view = show()
                 elif parts[0] == "r" and len(parts) == 2:
-                    ni = view[int(parts[1])]
+                    ni = _resolve(parts[1])
                     _, r = nodes[ni]
                     ms = asyncio.run(quick_ping(r, timeout=ping_timeout))
                     r["probe_ms"] = ms
@@ -595,11 +676,11 @@ def _menu(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=Non
                     else:
                         print(f"ping: {ms:.0f}ms (saved)")
                 else:
-                    ni = view[int(parts[0])]
+                    ni = _resolve(parts[0])
                     _persist_all(cfg, state, state_path)
                     return nodes[ni][0]
             except (ValueError, IndexError):
-                print("invalid - use: N, or: g N / d N / r N / c / f / q")
+                print("invalid - use: N, or: g N / d N[,N...] / r N / c / f / q")
     finally:
         _persist_all(cfg, state, state_path)
 
