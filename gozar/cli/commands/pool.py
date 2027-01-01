@@ -19,7 +19,7 @@ from ...display import _print_run_table
 
 log = logging.getLogger("bot")
 
-from ..shared import (DEFAULT_CONFIG, PROTO_ALIASES, _paths,
+from ..shared import (DEFAULT_CONFIG, PROTO_ALIASES, _paths, confirm_purge,
                          _prune_archive, _require_engine, _speed_filtered,
                          _tun2_pin, _tun2_warn_change, _write_outputs,
                          cfg_for_test, load_or_reset_state)
@@ -344,15 +344,18 @@ def cmd_status(cfg):
     print("-" * 60)
 
 
-def cmd_forget(cfg, patterns, dry_run=False):
+def cmd_forget(cfg, patterns, dry_run=False, yes=False):
     """`gozar forget <pattern>...` — total amnesia for matching nodes.
 
     Unlike `drop` (by list index, pool only), forget matches by pattern
     (substring of the ident, server or raw link; min 4 chars so a stray
     "1" can't nuke the pool) and erases EVERY trace: the state.json
     entry, any line in the shared trash archive, and a pinned tun2
-    carrier if it matches. --dry-run only reports. Exit 1 if any
-    pattern matched nothing (the rest are still forgotten).
+    carrier if it matches. It is a complete purge, so it ALWAYS asks
+    first (2.9.11): --dry-run only reports; --yes skips the prompt;
+    without a tty and without --yes it refuses (rc=2). Exit 1 if any
+    pattern matched nothing (the rest are still forgotten) or if the
+    user declines the prompt.
     """
     patterns = [str(x).strip() for x in (patterns or []) if str(x).strip()]
     if not patterns:
@@ -369,9 +372,10 @@ def cmd_forget(cfg, patterns, dry_run=False):
     from ... import layout as _layout
     from ... import parser as _parser
     matched = {}          # ident -> rec (pool hits)
-    trash_hits = 0        # trash lines purged (or would be)
-    trash_plan = {}       # path -> kept lines (when not dry-run we write)
+    trash_hits = 0        # trash lines to purge
+    trash_plan = {}       # path -> kept lines
     misses = []
+    pat_hit = {}
     for pat in patterns:
         pl = pat.lower()
         hit = False
@@ -412,10 +416,9 @@ def cmd_forget(cfg, patterns, dry_run=False):
                                           if x in kept or pl not in x.lower()]
                     else:
                         trash_plan[tf] = kept
+        pat_hit[pat] = hit
         if not hit:
             misses.append(pat)
-        print(f"  {'would forget' if dry_run else 'forgot'} pattern "
-              f"{pat!r}: " + ("matched" if hit else "NO MATCH"))
     # pinned carrier?
     mp = Path(data) / "meta-tun2.json"
     pin = {}
@@ -429,38 +432,152 @@ def cmd_forget(cfg, patterns, dry_run=False):
         or any(pat.lower() in str(pin.get("server", "")).lower()
                or pat.lower() in str(pin.get("ident", "")).lower()
                for pat in patterns))
-    for ident, rec in sorted(matched.items()):
-        print(f"  {'would forget' if dry_run else 'forgot'} "
-              f"{rec.get('server')}:{rec.get('server_port')} "
-              f"[{rec.get('type')}] ({ident[:8]}…) [pool]")
-    if trash_hits:
-        print(f"  {'would purge' if dry_run else 'purged'} {trash_hits} "
-              f"line(s) from the trash archive")
-    if pin_hit:
-        print(f"  {'would unpin' if dry_run else 'unpinned'} carrier "
-              f"{pin.get('server')}:{pin.get('server_port')}")
+    nothing = not matched and not trash_hits and not pin_hit
+
+    def _report(verb_pool, verb_trash, verb_pin):
+        for pat in patterns:
+            print(f"  {verb_pool} pattern {pat!r}: "
+                  + ("matched" if pat_hit[pat] else "NO MATCH"))
+        for ident, rec in sorted(matched.items()):
+            print(f"  {verb_pool} {rec.get('server')}:"
+                  f"{rec.get('server_port')} [{rec.get('type')}] "
+                  f"({ident[:8]}\u2026) [pool]")
+        if trash_hits:
+            print(f"  {verb_trash} {trash_hits} line(s) from the "
+                  f"trash archive")
+        if pin_hit:
+            print(f"  {verb_pin} carrier {pin.get('server')}:"
+                  f"{pin.get('server_port')}")
+
+    if dry_run:
+        _report("would forget", "would purge", "would unpin")
+        if misses:
+            print(f"forget: no match for: {', '.join(misses)}", file=sys.stderr)
+        return 1 if misses else 0
+    if nothing:
+        _report("forgot", "purged", "unpinned")
+        if misses:
+            print(f"forget: no match for: {', '.join(misses)}", file=sys.stderr)
+        return 1 if misses else 0
+    # complete purge => confirmation (2.9.11)
+    if not yes:
+        if not sys.stdin.isatty():
+            print("forget: refusing to purge without confirmation in a "
+                  "non-interactive terminal \u2014 re-run with --yes to "
+                  "skip the prompt, or --dry-run to preview first.",
+                  file=sys.stderr)
+            return 2
+        print("  about to forget, everywhere, with no undo:")
+        _report("forget", "purge", "unpin")
+        q = (f"Purge {len(matched)} pool node(s), {trash_hits} trash "
+             f"line(s)" + (" and unpin the carrier" if pin_hit else "")
+             + "? [y/N] ")
+        if not confirm_purge(q):
+            print("forget: aborted \u2014 nothing forgotten.")
+            return 1
+    _report("forgot", "purged", "unpinned")
     if misses:
         print(f"forget: no match for: {', '.join(misses)}", file=sys.stderr)
-    if not dry_run:
-        for ident in matched:
-            state.pop(ident, None)
-        if matched:
-            store.save(sp, state)
-            output.refresh_pool(Path(data), state, cfg)
-        for tf, kept in trash_plan.items():
-            if kept:
-                store.write_private_text(tf, "\n".join(kept) + "\n")
-            else:
-                try:
-                    tf.unlink()
-                except OSError:
-                    pass
-        if pin_hit:
+    for ident in matched:
+        state.pop(ident, None)
+    if matched:
+        store.save(sp, state)
+        output.refresh_pool(Path(data), state, cfg)
+    for tf, kept in trash_plan.items():
+        if kept:
+            store.write_private_text(tf, "\n".join(kept) + "\n")
+        else:
             try:
-                doc = json.loads(mp.read_text(encoding="utf-8")) or {}
-            except Exception:                            # noqa: BLE001
-                doc = {}
-            doc.pop("carrier", None)
-            mp.write_text(json.dumps(doc, ensure_ascii=False, indent=1),
-                          encoding="utf-8")
+                tf.unlink()
+            except OSError:
+                pass
+    if pin_hit:
+        try:
+            doc = json.loads(mp.read_text(encoding="utf-8")) or {}
+        except Exception:                                # noqa: BLE001
+            doc = {}
+        doc.pop("carrier", None)
+        mp.write_text(json.dumps(doc, ensure_ascii=False, indent=1),
+                      encoding="utf-8")
     return 1 if misses else 0
+
+
+_PROFILE_RE = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+
+
+def cmd_profile(cfg, args):
+    """`gozar profile list|new|rm` — pool-profile lifecycle (2.9.11).
+
+    Creation is implicit in normal use (first `--profile NAME` run makes
+    the dir), but `new` creates it explicitly; `rm` deletes the profile
+    directory after confirmation (a complete purge \u2014 the shared
+    trash/ archive at the root is NOT touched). The default profile is
+    the data root itself and cannot be removed here.
+    """
+    import re as _re
+    import shutil as _shutil
+    from ... import layout as _layout
+    sub = getattr(args, "profile_cmd", None) or "list"
+    root = _layout.data_root(cfg)
+    prof_root = root / "profiles"
+    if sub == "list":
+        def _count(_d):
+            try:
+                return len(store.load(_d / "state.json"))
+            except Exception:                            # noqa: BLE001
+                return 0
+        print(f"  profiles under {prof_root} (default = the data root itself):")
+        print(f"    {'default':<14} {_count(root):>4} node(s)   {root}")
+        if prof_root.exists():
+            for d in sorted(x for x in prof_root.iterdir() if x.is_dir()):
+                print(f"    {d.name:<14} {_count(d):>4} node(s)   {d}")
+        else:
+            print("    (no named profiles yet \u2014 create one with "
+                  "`gozar profile new NAME` or any `--profile NAME` run)")
+        return 0
+    name = (getattr(args, "name", "") or "").strip()
+    if not name or not _re.fullmatch(_PROFILE_RE, name):
+        print(f"profile: bad profile name {name!r} (letters, digits, "
+              "'.', '_' and '-' only; no paths)", file=sys.stderr)
+        return 2
+    pdir = prof_root / name
+    if sub == "new":
+        if name == "default":
+            print("profile: 'default' is the data root itself \u2014 it "
+                  "always exists; nothing to create.", file=sys.stderr)
+            return 2
+        store.ensure_private_dir(pdir)
+        print(f"  profile '{name}' ready at {pdir}")
+        print(f"  use it with:  gozar --profile {name} discover"
+              f"   (or GOZAR_PROFILE={name})")
+        return 0
+    if sub == "rm":
+        if name == "default":
+            print("profile: refusing to remove 'default' \u2014 that is "
+                  "the data root itself (" + str(root) + "). Remove the "
+                  "whole data dir deliberately with -o pointed elsewhere "
+                  "if that is really what you want.", file=sys.stderr)
+            return 2
+        if not pdir.exists():
+            print(f"profile: no such profile {name!r} ({pdir})",
+                  file=sys.stderr)
+            return 1
+        n = len(store.load(pdir / "state.json"))
+        if not getattr(args, "yes", False):
+            if not sys.stdin.isatty():
+                print("profile rm: refusing to delete without "
+                      "confirmation in a non-interactive terminal \u2014 "
+                      "re-run with --yes to skip the prompt.",
+                      file=sys.stderr)
+                return 2
+            q = (f"Delete profile '{name}' ({pdir}, {n} node(s)) "
+                 f"entirely? The shared trash/ archive is kept. [y/N] ")
+            if not confirm_purge(q):
+                print("profile rm: aborted \u2014 profile kept.")
+                return 1
+        _shutil.rmtree(pdir)
+        print(f"  removed profile '{name}' ({pdir}); the shared "
+              f"trash/ archive was kept.")
+        return 0
+    print(f"profile: unknown action {sub!r}", file=sys.stderr)
+    return 2

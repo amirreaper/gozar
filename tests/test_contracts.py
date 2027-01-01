@@ -2057,6 +2057,7 @@ def main() -> int:
     t_release_298()
     t_release_299()
     t_release_2910()
+    t_release_2911()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3464,7 +3465,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.10", _gz.__version__ == "2.9.10", _gz.__version__)
+    check("version is 2.9.11", _gz.__version__ == "2.9.11", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3846,6 +3847,66 @@ def t_release_294() -> None:
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
 
 
+def t_release_2911() -> None:
+    """2.9.11: complete purges ask first — `forget` and `profile rm` refuse
+    from a non-interactive terminal without --yes; `gozar profile`
+    manages the lifecycle (list/new/rm). Per-profile files (state, best,
+    carrier pin) stay in the profile dir; trash/ stays shared."""
+    _src = _cli_src()
+    check("2911: confirm_purge gate + profile cmdamounts",
+          "def confirm_purge" in _src and "def cmd_profile" in _src
+          and "refusing to purge without confirmation" in _src
+          and "refusing to delete without" in _src)
+    import gozar as _gz
+    import json as _json, os as _os, subprocess as _sp, sys as _sys, tempfile as _tf
+    with _tf.TemporaryDirectory() as _td:
+        _root = Path(_td) / "data"
+        (_root / "profiles" / "dev").mkdir(parents=True)
+        (_root / "trash").mkdir(parents=True)
+        def _rec(_ip, _port):
+            return {"raw": f"ss://YWVzLTI1Ni1nY206cGFzcw==@{_ip}:{_port}#x",
+                    "type": "shadowsocks", "server": _ip, "server_port": _port,
+                    "tier": "fast", "alive_now": True, "target_ok_now": True,
+                    "load_ok_now": True, "page_ok": True, "latency": 100,
+                    "successes": 5, "checks": 6, "consecutive_fails": 0,
+                    "score": 50, "stability": 90, "first_seen": 1700000000,
+                    "last_seen": 1700000000, "tag": ""}
+        _r1 = _rec("203.0.113.42", 442)
+        _id1 = _gz.store.ident(_gz.parser.parse(_r1["raw"]))
+        (_root / "profiles" / "dev" / "state.json").write_text(
+            _json.dumps({_id1: _r1}), encoding="utf-8")
+        (_root / "state.json").write_text(_json.dumps({_id1: _r1}), encoding="utf-8")
+        (_root / "trash" / "dead-0001.txt").write_text(_r1["raw"] + "\n", encoding="utf-8")
+        _env = dict(_os.environ); _env.pop("GOZAR_PROFILE", None)
+        def _run(*_a):
+            return _sp.run([_sys.executable, "-m", "gozar", "-o", str(_root), *_a],
+                           capture_output=True, text=True, timeout=120,
+                           stdin=_sp.DEVNULL, cwd="/tmp", env=_env)
+        _r = _run("profile", "list")
+        check("2911: profile list shows default + dev",
+              _r.returncode == 0 and "default" in _r.stdout and "dev" in _r.stdout,
+              _r.stdout[-200:])
+        _r = _run("profile", "new", "work")
+        check("2911: profile new creates dir",
+              _r.returncode == 0 and (_root / "profiles" / "work").is_dir(), _r.stdout[-200:])
+        _r = _run("profile", "rm", "default")
+        check("2911: rm default refused (rc=2)", _r.returncode == 2, _r.stderr[-200:])
+        _r = _run("profile", "rm", "dev")
+        check("2911: rm without --yes refused from pipe, dir intact",
+              _r.returncode == 2 and (_root / "profiles" / "dev").is_dir(), _r.stderr[-200:])
+        _r = _run("--profile", "dev", "forget", "203.0.113.42")
+        _st = _json.loads((_root / "profiles" / "dev" / "state.json").read_text(encoding="utf-8"))
+        check("2911: forget without --yes refused from pipe, state intact",
+              _r.returncode == 2 and _id1 in _st, _r.stderr[-200:])
+        _r = _run("profile", "rm", "dev", "--yes")
+        check("2911: rm --yes deletes profile dir, keeps shared trash",
+              _r.returncode == 0 and not (_root / "profiles" / "dev").exists()
+              and (_root / "trash" / "dead-0001.txt").exists(), _r.stdout[-200:])
+        _r = _run("profile", "rm", "work", "--yes")
+        check("2911: rm empty profile ok", _r.returncode == 0
+              and not (_root / "profiles" / "work").exists(), _r.stdout[-200:])
+
+
 def t_release_2910() -> None:
     """2.9.10: top-level `gozar forget` (pool + trash + carrier pin purge,
     dry-run, min-length guard) and P6-lite: library warnings in
@@ -3892,7 +3953,7 @@ def t_release_2910() -> None:
         check("2910: dry-run changes nothing",
               _r.returncode == 0 and _id1 in _json.loads(
                   (_root / "state.json").read_text(encoding="utf-8")), _r.stdout[-200:])
-        _r = _run("forget", "203.0.113.42")
+        _r = _run("forget", "203.0.113.42", "--yes")
         _st = _json.loads((_root / "state.json").read_text(encoding="utf-8"))
         _trash = (_root / "trash" / "dead-0001.txt").read_text(encoding="utf-8")
         _pin = _json.loads((_root / "meta-tun2.json").read_text(encoding="utf-8"))

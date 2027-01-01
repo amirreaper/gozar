@@ -111,6 +111,12 @@ _EXAMPLES = {
     "forget": [
         "gozar forget 203.0.113.42             # erase a node everywhere (pool+trash)",
         "gozar forget ab12cd --dry-run         # preview only",
+        "gozar forget 203.0.113.42 --yes       # skip the confirmation prompt",
+    ],
+    "profile": [
+        "gozar profile list                    # default + named profiles with node counts",
+        "gozar profile new dev                 # create profiles/dev",
+        "gozar profile rm dev                  # delete a profile (asks first; --yes skips)",
     ],
     "drop": [
         "gozar drop 3                          # by list index (see `gozar list`)",
@@ -659,6 +665,23 @@ def build_parser():
                                     "only, out of every pool list.")
     rv.add_argument("file", nargs="?", default=None,
                     help="archive file to revive (default: newest in trash/)")
+    prof = sub.add_parser("profile", parents=[common],
+                            help="Manage pool profiles: list / new / rm. A profile "
+                                 "is a fully separate pool under "
+                                 "<data-dir>/profiles/<name>/ (own state, best/bak/gen "
+                                 "and hop carrier pin); only trash/ stays shared. "
+                                 "Select one with --profile NAME / GOZAR_PROFILE.")
+    _psub = prof.add_subparsers(dest="profile_cmd", metavar="<action>")
+    _psub.add_parser("list", parents=[common],
+                     help="list the default and named profiles with node counts")
+    _pn = _psub.add_parser("new", parents=[common],
+                           help="create a named profile directory")
+    _pn.add_argument("name", metavar="NAME", help="profile name")
+    _pr = _psub.add_parser("rm", parents=[common],
+                           help="delete a profile directory entirely (asks first)")
+    _pr.add_argument("name", metavar="NAME", help="profile name to delete")
+    _pr.add_argument("--yes", "-y", action="store_true",
+                     help="skip the confirmation prompt (required from scripts/pipes)")
     fg = sub.add_parser("forget", parents=[common],
                           help="Erase nodes everywhere by pattern (ident/server/raw "
                                "substring): pool + trash archive + carrier pin. "
@@ -668,6 +691,8 @@ def build_parser():
                     help="ident fragment, server or raw-link substring (repeatable)")
     fg.add_argument("--dry-run", action="store_true",
                     help="report what would be forgotten, change nothing")
+    fg.add_argument("--yes", "-y", action="store_true",
+                    help="skip the confirmation prompt (required from scripts/pipes)")
     sub.add_parser("status", parents=[common], help="Overall stats and active config",
                    description="Shows node counts, tier distribution, protocols and targets.")
     vf = sub.add_parser("verify", parents=[common],

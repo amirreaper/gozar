@@ -27,7 +27,7 @@ from .commands.hunt import (cmd_check, cmd_check_carrier,
 from .commands.hop import cmd_hop
 from .commands.connect import cmd_connect
 from .commands.pool import (cmd_calibrate, cmd_export,
-                            cmd_forget, cmd_list, cmd_revive, cmd_status)
+                            cmd_forget, cmd_list, cmd_profile, cmd_revive, cmd_status)
 from .commands.diag import (cmd_completion, cmd_config,
                             cmd_diag, cmd_engine, cmd_sources,
                             cmd_sources_list, cmd_verify)
@@ -232,7 +232,10 @@ def main(argv=None):
         return cmd_revive(cfg, getattr(args, "file", None))
     elif args.cmd == "forget":
         return cmd_forget(cfg, getattr(args, "patterns", []),
-                          dry_run=bool(getattr(args, "dry_run", False)))
+                          dry_run=bool(getattr(args, "dry_run", False)),
+                          yes=bool(getattr(args, "yes", False)))
+    elif args.cmd == "profile":
+        return cmd_profile(cfg, args)
     elif args.cmd == "status":
         cmd_status(cfg)
     elif args.cmd == "verify":

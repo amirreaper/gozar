@@ -43,6 +43,22 @@ def _paths(cfg):
     from .. import layout as _layout
     data = store.ensure_private_dir(_layout.profile_dir(cfg))
     return data, _layout.state_path(cfg)
+def confirm_purge(question: str) -> bool:
+    """Yes/no gate for irreversible purges (`forget`, `profile rm`, 2.9.11).
+
+    Interactive terminal: ask, default No. Non-interactive stdin: False —
+    scripts must pass --yes explicitly; a prompt in a pipe would hang or,
+    worse, consume piped data as consent. The caller prints the refusal.
+    """
+    if not sys.stdin.isatty():
+        return False
+    try:
+        ans = input(question).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return ans in ("y", "yes")
+
+
 _speed_filtered = live.speed_filtered  # canonical home: live.py (2.9.2)
 def _write_outputs(cfg, state, meta):
     """Select and write best/bak/gen under the DEFAULT rule: alive and usable.
