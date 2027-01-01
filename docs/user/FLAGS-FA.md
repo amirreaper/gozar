@@ -79,7 +79,7 @@ Fetches configs from public sources, runs TCP probes, and tests with sing-box un
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
-| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 
 ```bash
@@ -138,7 +138,7 @@ Re-checks currently stored best/bak nodes, drops dead ones, and re-tiers fast/sl
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
-| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 | `--prune-failures VALUE` | Drop node after N consecutive failures |
 | `--drop-dead` | immediately delete nodes failing THIS check (skip prune_failures wait) |
@@ -339,7 +339,7 @@ One good node becomes the carrier; sources are fetched and candidates tested THR
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
-| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 | `--mode VALUE` | connect mode for bare `gozar hop` (default: config) |
 | `--port VALUE` | local proxy port for bare `gozar hop` (default: config) |
@@ -397,7 +397,7 @@ Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
-| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 | `--strict` | require a bigger load proof (150KB real data) per node |
 
@@ -449,7 +449,7 @@ Same engine as `discover --via-carrier`: carrier pinned in meta-tun2.json, tun2/
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
-| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 | `--drop-dead` | immediately delete nodes failing THIS check (skip prune_failures wait) |
 | `--strict` | require a bigger load proof (150KB real data) per node |
@@ -468,7 +468,7 @@ Opens the picker on the tun2 filter; the chosen node is verified and connected T
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
-| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 | `--mode VALUE` | _(internal)_ |
 | `--port VALUE` | _(internal)_ |
@@ -488,7 +488,7 @@ Validates a fresh carrier (first good wins, or --carrier-find N fastest-of) and 
 | `--via-carrier` | hunt THROUGH one fast carrier node: pick it (explicit --carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.) |
 | `--carrier-file VALUE` | carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted |
 | `--carrier-max-ms VALUE` | carrier ceiling + tun2 latency ceiling in ms (default 3000) |
-| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now) |
+| `--carrier-find VALUE` | validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far |
 | `--repick-carrier` | ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier) |
 | `--strict` | carrier must sustain 250KB/s on its proof load |
 

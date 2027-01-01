@@ -50,7 +50,7 @@ _gozar() {
             '--baseline-ms[==SUPPRESS==]' \
             '--breaker[accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)]' \
             '--carrier-file[carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted]' \
-            '--carrier-find[validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)]' \
+            '--carrier-find[validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far]' \
             '--carrier-max-ms[carrier ceiling + tun2 latency ceiling in ms (default 3000)]' \
             '--cdn[test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive national internet phases]' \
             '--concurrency[Concurrent sing-box tests (default 14)]' \
@@ -101,7 +101,7 @@ _gozar() {
             '--baseline-ms[==SUPPRESS==]' \
             '--breaker[accepted for compatibility: the circuit breaker is always on (see test_breaker_streak / probe_breaker_window in config.py)]' \
             '--carrier-file[carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted]' \
-            '--carrier-find[validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)]' \
+            '--carrier-find[validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far]' \
             '--carrier-max-ms[carrier ceiling + tun2 latency ceiling in ms (default 3000)]' \
             '--cdn[test ONLY Cloudflare-fronted nodes (CF ranges) — the nodes that survive national internet phases]' \
             '--concurrency[Concurrent sing-box tests (default 14)]' \
@@ -327,7 +327,7 @@ _gozar() {
         hop)
           _arguments '1:subcommand:(discover check pick find forget)' \
             '--carrier-file[carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted]' \
-            '--carrier-find[validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)]' \
+            '--carrier-find[validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far]' \
             '--carrier-max-ms[carrier ceiling + tun2 latency ceiling in ms (default 3000)]' \
             '--config[Config file path (default: config.json)]' \
             '--connected-n[for bare `gozar hop`: connected tun2 goal (default 12)]' \

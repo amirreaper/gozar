@@ -427,7 +427,8 @@ def build_parser():
     carrier_flags.add_argument("--carrier-find", dest="carrier_find",
                     type=int, metavar="N",
                     help="validate up to N good carriers and keep the fastest "
-                         "(default 1: first good carrier wins, work starts now)")
+                         "(default 1: first good carrier wins, work starts now). "
+                         "Interactive TTY hunts: Ctrl+T takes the best-so-far")
     carrier_flags.add_argument("--repick-carrier", dest="repick_carrier",
                     action="store_true",
                     help="ignore the carrier pinned by the last tun2 run and "

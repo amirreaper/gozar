@@ -2053,6 +2053,7 @@ def main() -> int:
     t_release_294()
     t_release_295()
     t_release_296()
+    t_release_297()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -2505,13 +2506,15 @@ def t_swap_mode_keeps_one_port():
           "def sync(" in src and "self.api.current()" in src)
     check("the watchdog syncs before it judges the node",
           "await loop.run_in_executor(None, pool.sync)" in src)
-    # the escape sequence is written in the source as a literal backslash-x0e
+    # 2.9.7: the key reader moved to ui/keys.py (canonical key names);
+    # swap's handler accepts both "ctrl+n" and plain "n".
+    _ksrc = (ROOT / "gozar" / "ui" / "keys.py").read_text(encoding="utf-8")
     check("Ctrl+N and plain n both swap",
-          chr(92) + "x0e" in src and '"n", "N"' in src)
+          '"ctrl+n"' in src and '"n"' in src and "ctrl+n" in _ksrc)
     check("the terminal is put in a mode that keeps Ctrl+C working",
-          "setcbreak" in src and "tcsetattr" in src)
+          "setcbreak" in _ksrc and "tcsetattr" in _ksrc)
     check("keys are only grabbed on a real terminal",
-          "sys.stdin.isatty()" in src)
+          "sys.stdin.isatty()" in _ksrc)
     check("a manual swap is allowed to land on a dead node",
           "def manual_next" in src and "manual=True" in src)
     check("failover skips nodes that do not answer",
@@ -3458,7 +3461,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.6", _gz.__version__ == "2.9.6", _gz.__version__)
+    check("version is 2.9.7", _gz.__version__ == "2.9.7", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3826,6 +3829,126 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_297() -> None:
+    """2.9.7 interactive keys: ui/keys.py is the one key reader (swap's old
+    local KeyReader moved there); Ctrl+T takes the best-so-far carrier in
+    hop hunts (find_carrier take_event/on_best + find_carrier_keyed in
+    cli/shared, wired into hop find and discover --via-carrier); Ctrl+D
+    deletes the current node from the pool (swap sessions advance to the
+    next node; single-node connect stops with rc=3)."""
+    import asyncio as _aio297, tempfile as _tf297
+    from pathlib import Path as _P297
+
+    # --- keys.py: one normalisation for every interactive session ---
+    from gozar.ui.keys import parse_keys as _pk297, KeyReader as _KR297
+    check("keys parse: ctrl letters, arrows, enter/tab, letter folding",
+          _pk297(bytes([14])) == ["ctrl+n"] and _pk297(bytes([16])) == ["ctrl+p"]
+          and _pk297(bytes([20])) == ["ctrl+t"] and _pk297(bytes([4])) == ["ctrl+d"]
+          and _pk297(b"\x1b[A") == ["up"] and _pk297(b"\x1b[B") == ["down"]
+          and _pk297(b"Q") == ["q"] and _pk297(b"\r") == ["enter"]
+          and _pk297(b"\t") == ["tab"] and _pk297(b"n\x04") == ["n", "ctrl+d"]
+          and _pk297(b"") == [])
+    from gozar.connect import swap as _swap297
+    check("swap.KeyReader is ui.keys.KeyReader (one implementation)",
+          _swap297.KeyReader is _KR297)
+    _ssrc = (ROOT / "gozar" / "connect" / "swap.py").read_text(encoding="utf-8")
+    check("swap: Ctrl+D wired (delete current + advance), old byte keys gone",
+          '"ctrl+d"' in _ssrc and "do_delete_current" in _ssrc
+          and "delete_from_pool" in _ssrc and '"\\x0e", "n"' not in _ssrc)
+    _csrc = (ROOT / "gozar" / "connect" / "connect.py").read_text(encoding="utf-8")
+    check("connect: single-node Ctrl+D deletes + stops with rc=3",
+          '"ctrl+d"' in _csrc and "return 3 if _deleted else 0" in _csrc)
+
+    # --- Ctrl+D core: delete_from_pool drops state + list membership ---
+    from gozar.links.parser import parse as _parse297
+    from gozar.pool.store import ident as _ident297
+    def _ss297(port):
+        return f"ss://YWVzLTI1Ni1nY206cGFzcw==@203.0.113.40:{port}#t{port}"
+    def _rec297(port):
+        return {"raw": _ss297(port), "type": "shadowsocks",
+                "server": "203.0.113.40", "server_port": port, "tier": "fast",
+                "alive_now": True, "target_ok_now": True, "load_ok_now": True,
+                "page_ok": True, "latency": 100 + port, "successes": 5,
+                "checks": 6, "consecutive_fails": 0, "score": 50,
+                "first_seen": 1700000000, "last_seen": 1700000000}
+    with _tf297.TemporaryDirectory() as _td:
+        _ra, _rb = _rec297(440), _rec297(441)
+        _ia, _ib = _ident297(_parse297(_ra["raw"])), _ident297(_parse297(_rb["raw"]))
+        _st = {_ia: _ra, _ib: _rb}
+        from gozar.pool import store as _store297
+        _store297.save(_P297(_td) / "state.json", _st)
+        _P297(_td, "best.txt").write_text(_ra["raw"] + "\n" + _rb["raw"] + "\n", encoding="utf-8")
+        check("delete_from_pool removes the node from state",
+              _swap297.delete_from_pool(_P297(_td), _ia) is True
+              and _ia not in _store297.load(_P297(_td) / "state.json"))
+        _best_after = _P297(_td, "best.txt").read_text(encoding="utf-8")
+        check("delete_from_pool refreshes best.txt without the deleted node",
+              _ra["raw"] not in _best_after and _rb["raw"] in _best_after)
+        check("delete_from_pool on a missing ident is a clean False",
+              _swap297.delete_from_pool(_P297(_td), _ia) is False)
+        _store297.save(_P297(_td) / "state.json", {"stale-key-297": dict(_rb)})
+        check("delete_from_pool falls back to raw match for stale state keys",
+              _swap297.delete_from_pool(_P297(_td), "wrong-ident", _rb["raw"]) is True
+              and "stale-key-297" not in _store297.load(_P297(_td) / "state.json"))
+
+    # --- Ctrl+T: find_carrier stops at the best-so-far ---
+    from gozar.connect import carrier as _C297
+    _orig297 = _C297.validate_candidate
+    _calls297 = []
+    async def _fake297(*a, **k):
+        _cfgd = a[0] if a else k.get("cfgd", {})
+        _calls297.append(_cfgd.get("server_port"))
+        return True, {"latency_ms": 400, "load_kbps": 500, "type": "shadowsocks",
+                      "server": _cfgd.get("server"),
+                      "server_port": _cfgd.get("server_port"),
+                      "ident": _ident297(_cfgd)}, ""
+    _C297.validate_candidate = _fake297
+    try:
+        _state297 = {}
+        for _port in (450, 451, 452):
+            _r = _rec297(_port)
+            _state297[_ident297(_parse297(_r["raw"]))] = _r
+        _ev = _aio297.Event()
+        def _take_first(cfgd, meta, is_fallback):
+            _ev.set()
+        _cfgd297, _meta297 = _aio297.run(_C297.find_carrier(
+            {}, dict(_state297), max_ms=3000, hunt=False, find_n=3,
+            take_event=_ev, on_best=_take_first))
+        check("Ctrl+T take: search stops at first qualifying carrier",
+              len(_calls297) == 1 and _meta297.get("source") == "pool",
+              (len(_calls297), _meta297.get("source")))
+        # negative: take requested but nothing qualifies -> still raises
+        async def _never297(*a, **k):
+            _cfgd = a[0] if a else k.get("cfgd", {})
+            _calls297.append(_cfgd.get("server_port"))
+            return False, {"latency_ms": None, "load_kbps": 0,
+                           "type": "shadowsocks", "server": _cfgd.get("server"),
+                           "server_port": _cfgd.get("server_port"),
+                           "ident": _ident297(_cfgd)}, "nope"
+        _C297.validate_candidate = _never297
+        _calls297.clear()
+        _ev2 = _aio297.Event(); _ev2.set()
+        try:
+            _aio297.run(_C297.find_carrier(
+                {}, dict(_state297), max_ms=3000, hunt=False, find_n=3,
+                take_event=_ev2))
+            check("Ctrl+T with no qualifying carrier still raises CarrierError", False)
+        except _C297.CarrierError:
+            check("Ctrl+T with no qualifying carrier still raises CarrierError",
+                  len(_calls297) == 3, len(_calls297))
+    finally:
+        _C297.validate_candidate = _orig297
+
+    # --- wiring: hop find + via-carrier discover use the keyed finder ---
+    _shared297 = (ROOT / "gozar" / "cli" / "shared.py").read_text(encoding="utf-8")
+    _hop297 = (ROOT / "gozar" / "cli" / "commands" / "hop.py").read_text(encoding="utf-8")
+    _hunt297 = (ROOT / "gozar" / "cli" / "commands" / "hunt.py").read_text(encoding="utf-8")
+    check("hop find + discover --via-carrier hunt through find_carrier_keyed",
+          "def find_carrier_keyed" in _shared297 and '"ctrl+t"' in _shared297
+          and "find_carrier_keyed_sync(" in _hop297
+          and "await find_carrier_keyed(" in _hunt297)
 
 
 def t_release_296() -> None:

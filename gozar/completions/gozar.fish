@@ -74,7 +74,7 @@ complete -c gozar -n "__fish_seen_subcommand_from discover" -l domestic -d "use 
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l via-carrier -d "hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.)"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-file -r -d "carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-max-ms -r -d "carrier ceiling + tun2 latency ceiling in ms (default 3000)"
-complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-find -r -d "validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)"
+complete -c gozar -n "__fish_seen_subcommand_from discover" -l carrier-find -r -d "validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far"
 complete -c gozar -n "__fish_seen_subcommand_from discover" -l repick-carrier -d "ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)"
 
 # check
@@ -122,7 +122,7 @@ complete -c gozar -n "__fish_seen_subcommand_from check" -l domestic -d "use ONL
 complete -c gozar -n "__fish_seen_subcommand_from check" -l via-carrier -d "hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.)"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-file -r -d "carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-max-ms -r -d "carrier ceiling + tun2 latency ceiling in ms (default 3000)"
-complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-find -r -d "validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)"
+complete -c gozar -n "__fish_seen_subcommand_from check" -l carrier-find -r -d "validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l repick-carrier -d "ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l prune-failures -r -d "Drop node after N consecutive failures"
 complete -c gozar -n "__fish_seen_subcommand_from check" -l drop-dead -d "immediately delete nodes failing THIS check (skip prune_failures wait)"
@@ -304,7 +304,7 @@ complete -c gozar -n "__fish_seen_subcommand_from hop" -s o -l data-dir -r -F -d
 complete -c gozar -n "__fish_seen_subcommand_from hop" -l via-carrier -d "hunt THROUGH one fast carrier node: pick it (explicit carrier-file first, then the stored pool, then a short hunt), fetch sources and test candidates through it, and publish tun2.txt/tun2bak.txt (proved only, no gen). Main lists/state are untouched. Depth is 1 carrier. (Legacy spelling of `gozar hop ...`.)"
 complete -c gozar -n "__fish_seen_subcommand_from hop" -l carrier-file -r -d "carrier node file (one node link, or a gozar list file); checked FIRST and never silently substituted"
 complete -c gozar -n "__fish_seen_subcommand_from hop" -l carrier-max-ms -r -d "carrier ceiling + tun2 latency ceiling in ms (default 3000)"
-complete -c gozar -n "__fish_seen_subcommand_from hop" -l carrier-find -r -d "validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now)"
+complete -c gozar -n "__fish_seen_subcommand_from hop" -l carrier-find -r -d "validate up to N good carriers and keep the fastest (default 1: first good carrier wins, work starts now). Interactive TTY hunts: Ctrl+T takes the best-so-far"
 complete -c gozar -n "__fish_seen_subcommand_from hop" -l repick-carrier -d "ignore the carrier pinned by the last tun2 run and pick fresh (old verdicts stay stamped via_carrier)"
 complete -c gozar -n "__fish_seen_subcommand_from hop" -l mode -r -a "proxy tun" -d "connect mode for bare `gozar hop` (default: config)"
 complete -c gozar -n "__fish_seen_subcommand_from hop" -l port -r -d "local proxy port for bare `gozar hop` (default: config)"

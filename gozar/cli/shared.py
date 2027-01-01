@@ -198,6 +198,56 @@ def _prune_archive(cfg, state):
     return state
 
 
+async def find_carrier_keyed(cfg, state, **kw):
+    """find_carrier with live terminal keys (2.9.7): during the hunt the
+    best-so-far carrier is printed as it improves, and Ctrl+T stops the
+    search and takes it. Non-TTY runs are plain find_carrier (the key
+    reader simply never starts)."""
+    from .. import carrier as _carrier_mod
+    from ..ui.keys import KeyReader
+    take = asyncio.Event()
+    best = {"meta": None}
+
+    def _on_best(cfgd, meta, is_fallback):
+        cur = best["meta"]
+        lat = meta.get("latency_ms") or 99999
+        better = (cur is None
+                  or (cur.get("_fallback") and not is_fallback)
+                  or (not cur.get("_fallback") and not is_fallback
+                      and lat < (cur.get("latency_ms") or 99999)))
+        if better:
+            best["meta"] = dict(meta, _fallback=is_fallback)
+            print(f"  [best so far] {meta.get('server')}:{meta.get('server_port')} "
+                  f"{meta.get('latency_ms')}ms "
+                  f"@{round(meta.get('load_kbps') or 0)}KB/s"
+                  + (" (slow fallback)" if is_fallback else "")
+                  + " — Ctrl+T to take it now", flush=True)
+
+    def _on_key(k):
+        if k == "ctrl+t":
+            if best["meta"] is None:
+                print("  Ctrl+T: no qualifying carrier yet — keep waiting",
+                      flush=True)
+            else:
+                print("  Ctrl+T — taking the best-so-far, stopping the search",
+                      flush=True)
+                take.set()
+
+    reader = KeyReader(asyncio.get_running_loop(), _on_key)
+    started = reader.start()
+    try:
+        return await _carrier_mod.find_carrier(
+            cfg, state, take_event=take, on_best=_on_best, **kw)
+    finally:
+        if started:
+            reader.stop()
+
+
+def find_carrier_keyed_sync(cfg, state, **kw):
+    """Sync wrapper for one-shot commands (hop find): asyncio.run(...)."""
+    return asyncio.run(find_carrier_keyed(cfg, state, **kw))
+
+
 def load_bot_config(path: str, preset: str | None = None) -> dict:
     cfg = load_config(path, preset=preset)
     # Normalize protocol aliases so filtering matches parser type names

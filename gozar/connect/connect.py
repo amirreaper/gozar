@@ -172,6 +172,36 @@ async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
             for sig in (signal.SIGINT, signal.SIGTERM):
                 loop.add_signal_handler(sig, _signal)
 
+        # 2.9.7: Ctrl+D deletes the connected node from the pool and stops
+        # (single-node sessions only; the urltest group has no single
+        # "current" node — `gozar swap` switches/deletes live there).
+        _deleted: list = []
+        _reader = None
+        _chosen_rec = locals().get("chosen")
+        if _chosen_rec is not None:
+            from ..ui.keys import KeyReader as _KeyReader
+
+            async def _do_delete():
+                from .swap import delete_from_pool as _del
+                _cfgd = parser.parse(_chosen_rec.get("raw", ""))
+                _ident = store.ident(_cfgd) if _cfgd else store.ident(_chosen_rec)
+                await asyncio.get_running_loop().run_in_executor(
+                    None, _del, data_dir, _ident, _chosen_rec.get("raw"))
+                _deleted.append(_ident)
+                print(f"  deleted {_chosen_rec.get('server')}:"
+                      f"{_chosen_rec.get('server_port')} from the pool — stopping",
+                      flush=True)
+                stop.set()
+
+            def _connect_key(k):
+                if k == "ctrl+d":
+                    asyncio.ensure_future(_do_delete())
+
+            _reader = _KeyReader(asyncio.get_running_loop(), _connect_key)
+            if _reader.start():
+                print("  Ctrl+D: delete this node from the pool and stop",
+                      flush=True)
+
         async def pump():
             assert proc.stdout is not None
             while True:
@@ -203,7 +233,9 @@ async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
             await asyncio.wait_for(pump_task, timeout=2)
         except (asyncio.TimeoutError, asyncio.CancelledError):
             pump_task.cancel()
-        return 0
+        if _reader is not None:
+            _reader.stop()
+        return 3 if _deleted else 0
     finally:
         for rel in relays:
             try:

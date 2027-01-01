@@ -26,10 +26,13 @@ Keys (TTY only)
 * Ctrl+N / `n` — next node (alive or not, as the user asked: a manual swap is a
   decision, not a guess).
 * Ctrl+P / `p` — previous node.   `s` — show status.   `Ctrl+C` — quit.
+* Ctrl+D — delete the live node from the pool (state.json + lists) and move
+  on to the next one. An explicit user decision, like pick's `d`.
 
-`Ctrl+N` itself cannot be read without putting the terminal in raw mode, which
-would break `input()` and line editing for anything else; the raw-mode reader
-here maps `\x0e` (Ctrl+N) and `n`, so both work.
+Keys are read by ui/keys.py (cbreak mode, ISIG kept). `Ctrl+N` itself cannot
+be read without putting the terminal in raw mode, which would break
+`input()` and line editing for anything else; the reader there maps
+`\x0e` (Ctrl+N) and `n`, so both work.
 """
 from __future__ import annotations
 
@@ -49,6 +52,7 @@ from .. import output as out
 from .. import parser as parser
 from .. import runner as runner
 from .. import store as store
+from ..ui.keys import KeyReader  # 2.9.7: the one key reader (re-exported)
 
 log = logging.getLogger("core.swap")
 
@@ -223,56 +227,6 @@ def pick_api_port(port: int = 2080) -> int:
 
 
 # ────────────────────────── terminal keys ──────────────────────────
-class KeyReader:
-    """Read single keys (incl. Ctrl+N) without an Enter press, TTY only."""
-
-    def __init__(self, loop: asyncio.AbstractEventLoop, on_key):
-        self.loop = loop
-        self.on_key = on_key
-        self._fd = None
-        self._saved = None
-
-    def start(self) -> bool:
-        if not (sys.stdin.isatty() and sys.platform != "win32"):
-            return False
-        import termios
-        import tty
-        self._fd = sys.stdin.fileno()
-        self._saved = termios.tcgetattr(self._fd)
-        tty.setcbreak(self._fd)           # keep ISIG: Ctrl+C still interrupts
-        self.loop.add_reader(self._fd, self._readable)
-        return True
-
-    def _readable(self):
-        try:
-            data = os.read(self._fd, 8)
-        except OSError:
-            data = b""
-        if not data:                       # EOF (terminal closed)
-            self.loop.remove_reader(self._fd)
-            return
-        try:
-            self.on_key(data.decode("utf-8", "ignore"))
-        except Exception:                  # noqa: BLE001
-            pass
-
-    def stop(self):
-        if self._fd is None:
-            return
-        try:
-            if self.loop:                  # noqa: BLE001
-                self.loop.remove_reader(self._fd)
-        except Exception:
-            pass
-        if self._saved is not None:
-            import termios
-            try:
-                termios.tcsetattr(self._fd, termios.TCSADRAIN, self._saved)
-            except Exception:              # noqa: BLE001
-                pass
-        self._fd = None
-
-
 # ────────────────────────── the pool ──────────────────────────
 class SwapPool:
     """Which node is live, what else works, and how to move between them.
@@ -415,6 +369,42 @@ class SwapPool:
 
 
 # ────────────────────────── runtime ──────────────────────────
+def delete_from_pool(data_dir, ident=None, raw=None) -> bool:
+    """Remove one node from state.json + the pool lists (2.9.7, Ctrl+D).
+
+    An explicit user decision — mirrors pick's `d` (golden included: this is
+    the user expelling a node, not automation pruning). Lists refresh with
+    their current sizes preserved so one deletion cannot shrink a big pool
+    to the default quota. Returns True if the node was pooled.
+
+    Matching: state keys are ident(parse(raw)) from discovery time, while a
+    live record dict has no uuid/password fields to re-derive that hash
+    from (the D18 stale-key trap) — so `raw` is the reliable join: pass
+    both, ident first, raw as the fallback that always lands.
+    """
+    sp = Path(data_dir) / "state.json"
+    state = store.load(sp)
+    key = ident if ident in state else None
+    if key is None and raw:
+        key = next((k for k, r in state.items() if r.get("raw") == raw), None)
+    if key is None:
+        return False
+    del state[key]
+    store.save(sp, state)
+    cfgq: dict = {}
+    for _gk, _fn in (("best_n", "best.txt"), ("bak_n", "bak.txt")):
+        try:
+            _n = sum(1 for _ln in (Path(data_dir) / _fn).read_text(
+                encoding="utf-8", errors="ignore").splitlines()
+                if _ln.strip() and not _ln.startswith("#"))
+        except Exception:                            # noqa: BLE001
+            _n = 0
+        if _n:
+            cfgq[_gk] = _n
+    out.refresh_pool(Path(data_dir), state, cfgq)
+    return True
+
+
 async def run_swap(data_dir: Path, mode: str = "proxy", port: int = 2080,
                    recs=None, selected: int = 3, max_ms: int = 1500,
                    auto_failover: bool = True, keys: bool = True,
@@ -569,14 +559,50 @@ async def run_swap(data_dir: Path, mode: str = "proxy", port: int = 2080,
         print(f"  {tag} → {pool.label(pool.active)}", flush=True)
         print(pool.status_line(), flush=True)
 
-    def on_key(k: str):
-        if k in ("\x0e", "n", "N"):                      # Ctrl+N
+    async def do_delete_current():
+        """Ctrl+D: expel the live node from the pool, land on the next."""
+        if not pool.recs:
+            return
+        pool.sync()
+        i = pool.active
+        label = pool.label(i)
+        _rec = pool.recs[i]
+        _cfgd = parser.parse(_rec.get("raw", ""))
+        ident = store.ident(_cfgd) if _cfgd else store.ident(_rec)
+        loop = asyncio.get_running_loop()
+        removed = await loop.run_in_executor(
+            None, delete_from_pool, data_dir, ident, _rec.get("raw"))
+        if not removed:
+            print(f"  {label} is not in state.json (ephemeral rec) — "
+                  f"cannot delete it from the pool", flush=True)
+            return
+        del pool.recs[i]
+        if i < len(pool.tags):
+            del pool.tags[i]
+        pool.latency.clear()          # indices shifted; watchdog re-probes
+        print(f"  deleted {label} from the pool", flush=True)
+        if not pool.recs:
+            print("  pool empty — ending session", flush=True)
+            stop.set()
+            return
+        target = i if i < len(pool.recs) else 0
+        if not pool.go(target, manual=True):
+            if pool.failover() is None:
+                pool.active = target
+                print("  no node could be activated — Ctrl+N/Ctrl+P to move, "
+                      "or Ctrl+C to quit", flush=True)
+        print(pool.status_line(), flush=True)
+
+    def on_key(k: str):                              # ui/keys.py key names
+        if k in ("ctrl+n", "n"):
             asyncio.ensure_future(do_swap(1))
-        elif k in ("\x10", "p", "P"):                    # Ctrl+P
+        elif k in ("ctrl+p", "p"):
             asyncio.ensure_future(do_swap(-1))
-        elif k in ("s", "S", " ", "\r"):
+        elif k == "ctrl+d":                          # 2.9.7: delete + next
+            asyncio.ensure_future(do_delete_current())
+        elif k in ("s", " ", "enter"):
             print(pool.status_line(), flush=True)
-        elif k == "\x03":
+        elif k == "ctrl+c":
             stop.set()
 
     reader = KeyReader(asyncio.get_running_loop(), on_key)

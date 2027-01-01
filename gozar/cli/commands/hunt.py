@@ -22,7 +22,8 @@ log = logging.getLogger("bot")
 from ..shared import (DEFAULT_CONFIG, PROTO_ALIASES, _paths,
                          _prune_archive, _require_engine, _speed_filtered,
                          _tun2_pin, _tun2_warn_change, _write_outputs,
-                         cfg_for_test, load_or_reset_state)
+                         cfg_for_test, find_carrier_keyed,
+                         load_or_reset_state)
 
 
 def cmd_discover(cfg):
@@ -94,7 +95,8 @@ def cmd_discover_carrier(cfg):
                                    150000)
 
     async def _run():
-        carrier_cfg, meta = await carrier_mod.find_carrier(
+        # 2.9.7: Ctrl+T takes the best-so-far carrier during the hunt
+        carrier_cfg, meta = await find_carrier_keyed(
             tc, main_state, carrier_file=cfg.get("_carrier_file"),
             max_ms=max_ms, pin=pin, repick=bool(cfg.get("_repick_carrier")),
             find_n=find_n)

@@ -47,7 +47,12 @@ def cmd_connect(cfg, mode, port, pin, source, pretest=True,
                  len(best_recs) + len(bak_recs) + len(gen_recs),
                  len(best_recs), len(bak_recs), len(gen_recs))
     data, _ = _paths(cfg)
-    return asyncio.run(connect.run_connect(
+    rc = asyncio.run(connect.run_connect(
         data, mode=mode, port=port, pin_index=pin, source=source,
         allow_no_target=allow_no_target,
         quic_block=bool(cfg.get("quic_block", False))))
+    if rc == 3:
+        log.info("the connected node was deleted from the pool (Ctrl+D) — "
+                 "reconnecting picks the next best; `gozar swap` switches "
+                 "and deletes without restarting")
+    return rc

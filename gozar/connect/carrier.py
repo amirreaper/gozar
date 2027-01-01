@@ -171,13 +171,22 @@ def deadline_bump_sec(meta: dict) -> float:
     return round(min(10.0, 4.0 * lat / 1000.0), 1) if lat else 0.0
 
 
-async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap):
+async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap,
+               take_event=None, on_best=None):
     """Validate candidates sequentially. Returns (found, fallback):
     found = passing with decent throughput (up to `want`), fallback = first
-    passing-but-slow candidate kept in case nothing better exists."""
+    passing-but-slow candidate kept in case nothing better exists.
+
+    2.9.7: `take_event` (asyncio.Event) makes the search interruptible —
+    once set (hop's Ctrl+T) and at least one candidate qualifies, the loop
+    stops and returns the best-so-far. `on_best(cfgd, meta, is_fallback)`
+    fires for every qualifying candidate so callers can show it live."""
     found, fallback, probes = [], None, 0
     for cfgd, raw in pairs:
         if len(found) >= want or probes >= probe_cap:
+            break
+        if (take_event is not None and take_event.is_set()
+                and (found or fallback is not None)):
             break
         ident = store.ident(cfgd)
         if ident in tried:
@@ -196,8 +205,18 @@ async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap):
         _floor = float(cfg.get("_carrier_min_kbps") or CARRIER_MIN_KBPS)
         if kbps >= _floor:
             found.append((cfgd, meta))
+            if on_best is not None:
+                try:
+                    on_best(cfgd, meta, False)
+                except Exception:                    # noqa: BLE001
+                    pass
         elif fallback is None:
             fallback = (cfgd, meta)
+            if on_best is not None:
+                try:
+                    on_best(cfgd, meta, True)
+                except Exception:                    # noqa: BLE001
+                    pass
             log.info("carrier candidate %s:%s passes but is slow "
                      "(%.0fKB/s < %.0fKB/s floor) — kept as fallback only",
                      cfgd.get("server"), cfgd.get("server_port"), kbps,
@@ -214,7 +233,7 @@ def _choose(found, fallback):
 async def find_carrier(cfg: dict, state: dict, carrier_file=None,
                        max_ms: float = 3000, hunt: bool = True,
                        pin: dict | None = None, repick: bool = False,
-                       find_n: int = 1):
+                       find_n: int = 1, take_event=None, on_best=None):
     """Pick THE carrier. Order: explicit file > pinned carrier > stored
     pool > fresh hunt. First-fit by default (start working as soon as a
     GOOD carrier passes: latency <= ceiling AND throughput >= floor);
@@ -225,7 +244,11 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
     as-is: tun2 verdicts stay comparable across runs until the pinned
     carrier actually fails (or --repick-carrier overrides). Returns
     (carrier_cfg_dict, meta); meta always carries raw + ident so the same
-    carrier can be rebuilt at pick/connect time. Raises CarrierError."""
+    carrier can be rebuilt at pick/connect time. Raises CarrierError.
+
+    2.9.7: `take_event` + `on_best` (see _try) make the search
+    interruptible from the keyboard — hop's Ctrl+T takes the best-so-far
+    carrier instead of waiting for the full candidate list."""
     explicit = carrier_file is not None
     want = max(1, int(find_n or 1))
     tried: set[str] = set()
@@ -244,7 +267,7 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
             raise CarrierError(f"carrier file {carrier_file} holds no usable "
                                "plain-outbound node link")
         f, fb = await _try(pairs, "file", cfg, max_ms, want, tried,
-                           probe_cap)
+                           probe_cap, take_event=take_event, on_best=on_best)
         _absorb(f, fb)
         got = _choose(collected, fallback)
         if got is None:
@@ -258,9 +281,10 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
         pcfg = gparser.parse(pin["raw"])
         if pcfg and not runner.uses_endpoint(pcfg):
             f, fb = await _try([(pcfg, pin["raw"])], "pin", cfg, max_ms, 1,
-                               tried, 1)
+                               tried, 1, take_event=take_event, on_best=on_best)
             _absorb(f, fb)
-            if collected and len(collected) >= want:
+            if collected and (len(collected) >= want
+                                or (take_event is not None and take_event.is_set())):
                 log.info("carrier pinned from the last tun2 run "
                          "(%s:%s) — reusing it so verdicts stay comparable",
                          pcfg.get("server"), pcfg.get("server_port"))
@@ -280,15 +304,19 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
 
     pool_pairs = [(c, r.get("raw") or "") for c, r in pool_candidates(state)]
     f, fb = await _try(pool_pairs, "pool", cfg, max_ms,
-                       want - len(collected), tried, probe_cap)
+                       want - len(collected), tried, probe_cap,
+                       take_event=take_event, on_best=on_best)
     _absorb(f, fb)
-    if len(collected) < want and hunt:
+    _taken = (take_event is not None and take_event.is_set()
+              and (collected or fallback is not None))
+    if len(collected) < want and hunt and not _taken:
         log.info("no good carrier yet — hunting fresh node(s) with a short "
                  "discover (stops at %d proved fast node(s))...", want)
         hunted = await _hunt(cfg, want=want)
         f, fb = await _try([(c, r.get("raw") or "") for c, r in hunted],
                            "hunt", cfg, max_ms, want - len(collected),
-                           tried, probe_cap)
+                           tried, probe_cap, take_event=take_event,
+                           on_best=on_best)
         _absorb(f, fb)
     got = _choose(collected, fallback)
     if got is None:

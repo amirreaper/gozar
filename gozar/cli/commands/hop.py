@@ -23,7 +23,8 @@ from .hunt import cmd_check_carrier, cmd_discover_carrier
 from ..shared import (DEFAULT_CONFIG, PROTO_ALIASES, _paths,
                          _prune_archive, _require_engine, _speed_filtered,
                          _tun2_pin, _tun2_warn_change, _write_outputs,
-                         cfg_for_test, load_or_reset_state)
+                         cfg_for_test, find_carrier_keyed_sync,
+                         load_or_reset_state)
 
 
 def _hop_ask(prompt: str) -> bool:
@@ -60,9 +61,10 @@ def cmd_hop_find(cfg) -> int:
         # 250KB/s throughput floor (`_carrier_min_kbps` in carrier._try)
         tc["_carrier_min_kbps"] = 250
     try:
-        _ccfg, meta = asyncio.run(carrier_mod.find_carrier(
+        # 2.9.7: interactive hunt — Ctrl+T takes the best-so-far carrier
+        _ccfg, meta = find_carrier_keyed_sync(
             tc, pool, carrier_file=cfg.get("_carrier_file"),
-            max_ms=max_ms, pin=None, repick=True, find_n=find_n))
+            max_ms=max_ms, pin=None, repick=True, find_n=find_n)
     except carrier_mod.CarrierError as e:
         log.error("%s", e)
         return 2
