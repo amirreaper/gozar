@@ -6,7 +6,10 @@ given a non-None value.
 """
 
 import json
+import logging
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 DEFAULTS = {
     # all parser-supported protocols — universal by default; narrow with
@@ -358,7 +361,7 @@ def load_config(path: str = "config.json", preset: str | None = None) -> dict:
                 if v is not None:
                     cfg[k] = v
         except Exception as e:  # noqa: BLE001
-            print(f"[!] Failed to read {path}, using defaults: {e}")
+            log.warning("Failed to read %s, using defaults: %s", path, e)
     return cfg
 
 # ─────────────────────────── config management ───────────────────────────

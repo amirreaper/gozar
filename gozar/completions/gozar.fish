@@ -2,7 +2,7 @@
 # Do not edit by hand: python3 tools/gen-completions.py rewrites it,
 # and tests/test_contracts.py fails when it is out of date.
 
-set -l gozar_cmds discover check loop connect swap run pick hop drop list export revive status verify calibrate sources config selfcheck diag doctor completion engine
+set -l gozar_cmds discover check loop connect swap run pick hop drop list export revive forget status verify calibrate sources config selfcheck diag doctor completion engine
 complete -c gozar -f
 
 # subcommands
@@ -18,6 +18,7 @@ complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a drop -d "D
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a list -d "Show best and backup nodes"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a export -d "Print share links from the pool (best/bak/gen)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a revive -d "Re-test the dead-node archive (trash/)"
+complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a forget -d "Erase nodes everywhere by pattern (ident/server/raw substring): pool + trash archive + carrier pin. Unlike drop (by index), forget leaves no trace. Min 4 chars per pattern; dry-run previews."
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a status -d "Overall stats and active config"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a verify -d "Do the NODES really tunnel? (exit-IP proof)"
 complete -c gozar -n "not __fish_seen_subcommand_from $gozar_cmds" -a calibrate -d "Measure YOUR line and propose fast/keep ping ceilings and best/bak/gen counts instead of hard-coded guesses"
@@ -394,6 +395,15 @@ complete -c gozar -n "__fish_seen_subcommand_from revive" -s i -l import -r -d "
 complete -c gozar -n "__fish_seen_subcommand_from revive" -l open-sni -d "keep ONLY nodes whose SNI is in today's open corridor set (*.ir always passes; foreign hosts from a saved shutdown profile + built-in safe list)"
 complete -c gozar -n "__fish_seen_subcommand_from revive" -l safe-ports -d "keep ONLY nodes on filter-friendly ports (443, 8443, 80, 2083)"
 complete -c gozar -n "__fish_seen_subcommand_from revive" -l domestic -d "use ONLY domestic (.ir) sources from config [domestic_sources] — for a full internet shutdown"
+
+# forget
+complete -c gozar -n "__fish_seen_subcommand_from forget" -s c -l config -r -F -d "Config file path (default: config.json)"
+complete -c gozar -n "__fish_seen_subcommand_from forget" -s v -l verbose -d "Verbose logging"
+complete -c gozar -n "__fish_seen_subcommand_from forget" -s q -l quiet -d "Warnings and results only (less log noise)"
+complete -c gozar -n "__fish_seen_subcommand_from forget" -l version -d "Show app name and version"
+complete -c gozar -n "__fish_seen_subcommand_from forget" -s o -l data-dir -r -F -d "Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)"
+complete -c gozar -n "__fish_seen_subcommand_from forget" -l profile -r -d "pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrate's own profile speed presets are unaffected.)"
+complete -c gozar -n "__fish_seen_subcommand_from forget" -l dry-run -d "report what would be forgotten, change nothing"
 
 # status
 complete -c gozar -n "__fish_seen_subcommand_from status" -s c -l config -r -F -d "Config file path (default: config.json)"

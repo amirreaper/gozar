@@ -108,6 +108,10 @@ _EXAMPLES = {
         "gozar revive                        # newest trash/dead-NNNN.txt",
         "gozar revive trash/dead-0003.txt    # a specific archive file",
     ],
+    "forget": [
+        "gozar forget 203.0.113.42             # erase a node everywhere (pool+trash)",
+        "gozar forget ab12cd --dry-run         # preview only",
+    ],
     "drop": [
         "gozar drop 3                          # by list index (see `gozar list`)",
         "gozar drop a8dc9680                   # by short id",
@@ -655,6 +659,15 @@ def build_parser():
                                     "only, out of every pool list.")
     rv.add_argument("file", nargs="?", default=None,
                     help="archive file to revive (default: newest in trash/)")
+    fg = sub.add_parser("forget", parents=[common],
+                          help="Erase nodes everywhere by pattern (ident/server/raw "
+                               "substring): pool + trash archive + carrier pin. "
+                               "Unlike drop (by index), forget leaves no trace. "
+                               "Min 4 chars per pattern; --dry-run previews.")
+    fg.add_argument("patterns", nargs="+", metavar="PATTERN",
+                    help="ident fragment, server or raw-link substring (repeatable)")
+    fg.add_argument("--dry-run", action="store_true",
+                    help="report what would be forgotten, change nothing")
     sub.add_parser("status", parents=[common], help="Overall stats and active config",
                    description="Shows node counts, tier distribution, protocols and targets.")
     vf = sub.add_parser("verify", parents=[common],

@@ -342,3 +342,125 @@ def cmd_status(cfg):
     if cfg.get("hard"):
         print("  Mode: HARD (filtered/throttled line preset)")
     print("-" * 60)
+
+
+def cmd_forget(cfg, patterns, dry_run=False):
+    """`gozar forget <pattern>...` — total amnesia for matching nodes.
+
+    Unlike `drop` (by list index, pool only), forget matches by pattern
+    (substring of the ident, server or raw link; min 4 chars so a stray
+    "1" can't nuke the pool) and erases EVERY trace: the state.json
+    entry, any line in the shared trash archive, and a pinned tun2
+    carrier if it matches. --dry-run only reports. Exit 1 if any
+    pattern matched nothing (the rest are still forgotten).
+    """
+    patterns = [str(x).strip() for x in (patterns or []) if str(x).strip()]
+    if not patterns:
+        print("forget: give at least one pattern (ident fragment, server "
+              "or raw-link substring, min 4 chars)", file=sys.stderr)
+        return 2
+    for pat in patterns:
+        if len(pat) < 4:
+            print(f"forget: pattern {pat!r} is too short (min 4 chars) — "
+                  "refusing to guess", file=sys.stderr)
+            return 2
+    data, sp = _paths(cfg)
+    state = store.load(sp)
+    from ... import layout as _layout
+    from ... import parser as _parser
+    matched = {}          # ident -> rec (pool hits)
+    trash_hits = 0        # trash lines purged (or would be)
+    trash_plan = {}       # path -> kept lines (when not dry-run we write)
+    misses = []
+    for pat in patterns:
+        pl = pat.lower()
+        hit = False
+        for ident, rec in state.items():
+            if (pl in ident.lower() or pl in str(rec.get("server", "")).lower()
+                    or pl in str(rec.get("raw", "")).lower()):
+                matched[ident] = rec
+                hit = True
+        # trash archive lines (raw links; match by substring or parsed ident)
+        tdir = _layout.trash_dir(cfg)
+        if tdir.exists():
+            for tf in sorted(tdir.glob("*.txt")):
+                try:
+                    lines = tf.read_text(encoding="utf-8", errors="ignore").splitlines()
+                except OSError:
+                    continue
+                kept, dropped = [], 0
+                for ln in lines:
+                    if not ln.strip():
+                        continue
+                    _id = None
+                    try:
+                        _cfgd = _parser.parse(ln.strip())
+                        _id = store.ident(_cfgd) if _cfgd else None
+                    except Exception:                    # noqa: BLE001
+                        _id = None
+                    if (_id and _id in matched) or pl in ln.lower():
+                        dropped += 1
+                        hit = True
+                    else:
+                        kept.append(ln)
+                if dropped:
+                    trash_hits += dropped
+                    if tf in trash_plan:
+                        # second pattern on same file: plan from prior kept set
+                        prev = trash_plan[tf]
+                        trash_plan[tf] = [x for x in prev
+                                          if x in kept or pl not in x.lower()]
+                    else:
+                        trash_plan[tf] = kept
+        if not hit:
+            misses.append(pat)
+        print(f"  {'would forget' if dry_run else 'forgot'} pattern "
+              f"{pat!r}: " + ("matched" if hit else "NO MATCH"))
+    # pinned carrier?
+    mp = Path(data) / "meta-tun2.json"
+    pin = {}
+    if mp.exists():
+        try:
+            pin = (json.loads(mp.read_text(encoding="utf-8")) or {}).get("carrier") or {}
+        except Exception:                                # noqa: BLE001
+            pin = {}
+    pin_hit = bool(pin) and (
+        pin.get("ident") in matched
+        or any(pat.lower() in str(pin.get("server", "")).lower()
+               or pat.lower() in str(pin.get("ident", "")).lower()
+               for pat in patterns))
+    for ident, rec in sorted(matched.items()):
+        print(f"  {'would forget' if dry_run else 'forgot'} "
+              f"{rec.get('server')}:{rec.get('server_port')} "
+              f"[{rec.get('type')}] ({ident[:8]}…) [pool]")
+    if trash_hits:
+        print(f"  {'would purge' if dry_run else 'purged'} {trash_hits} "
+              f"line(s) from the trash archive")
+    if pin_hit:
+        print(f"  {'would unpin' if dry_run else 'unpinned'} carrier "
+              f"{pin.get('server')}:{pin.get('server_port')}")
+    if misses:
+        print(f"forget: no match for: {', '.join(misses)}", file=sys.stderr)
+    if not dry_run:
+        for ident in matched:
+            state.pop(ident, None)
+        if matched:
+            store.save(sp, state)
+            output.refresh_pool(Path(data), state, cfg)
+        for tf, kept in trash_plan.items():
+            if kept:
+                store.write_private_text(tf, "\n".join(kept) + "\n")
+            else:
+                try:
+                    tf.unlink()
+                except OSError:
+                    pass
+        if pin_hit:
+            try:
+                doc = json.loads(mp.read_text(encoding="utf-8")) or {}
+            except Exception:                            # noqa: BLE001
+                doc = {}
+            doc.pop("carrier", None)
+            mp.write_text(json.dumps(doc, ensure_ascii=False, indent=1),
+                          encoding="utf-8")
+    return 1 if misses else 0

@@ -17,6 +17,7 @@ _gozar() {
     'list:Show best and backup nodes'
     'export:Print share links from the pool (best/bak/gen)'
     'revive:Re-test the dead-node archive (trash/)'
+    'forget:Erase nodes everywhere by pattern (ident/server/raw substring): pool + trash archive + carrier pin. Unlike drop (by index), forget leaves no trace. Min 4 chars per pattern; dry-run previews.'
     'status:Overall stats and active config'
     'verify:Do the NODES really tunnel? (exit-IP proof)'
     'calibrate:Measure YOUR line and propose fast/keep ping ceilings and best/bak/gen counts instead of hard-coded guesses'
@@ -432,6 +433,15 @@ _gozar() {
             '--version[Show app name and version]' \
             '-nf[Fast-node target: how many nodes must be BOTH connected and quick. Wins over -n.]' \
             '-nt[Connected target: how many nodes need to be merely connected and working, speed aside. Set it above -nf and the extra slot into bak; useful on targets that simply have very few working nodes.]' ;;
+        forget)
+          _arguments '--config[Config file path (default: config.json)]' \
+            '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \
+            '--dry-run[report what would be forgotten, change nothing]' \
+            '--help[show this help message and exit]' \
+            '--profile[pool profile: use <data-dir>/profiles/NAME instead of the default pool (the data dir itself). Profiles are fully separate pools (state/lists), sharing only the trash/ archive. Env: GOZAR_PROFILE. (calibrates own profile speed presets are unaffected.)]' \
+            '--quiet[Warnings and results only (less log noise)]' \
+            '--verbose[Verbose logging]' \
+            '--version[Show app name and version]' ;;
         status)
           _arguments '--config[Config file path (default: config.json)]' \
             '--data-dir[Output and state dir (default: ~/.local/share/gozar; also $GOZAR_DATA_DIR)]' \

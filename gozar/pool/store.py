@@ -19,6 +19,9 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
+
+log = logging.getLogger(__name__)
 import os
 import sys
 import time
@@ -117,13 +120,13 @@ def load(path: Path) -> dict:
     if bak.exists():
         d = _load_one(bak)
         if d is not None:
-            print(f"[gozar] WARNING: {path} is missing or corrupt — restored "
-                  f"the pool from its backup ({bak}). The next save rebuilds "
-                  "the main file.", file=sys.stderr)
+            log.warning("%s is missing or corrupt — restored the pool "
+                        "from its backup (%s). The next save rebuilds the "
+                        "main file.", path, bak)
             return d
     if path.exists():
-        print(f"[gozar] WARNING: {path} is corrupt and no usable backup "
-              "exists — starting with an empty pool.", file=sys.stderr)
+        log.warning("%s is corrupt and no usable backup exists — "
+                    "starting with an empty pool.", path)
     return {}
 
 

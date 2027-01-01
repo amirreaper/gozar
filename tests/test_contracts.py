@@ -2056,6 +2056,7 @@ def main() -> int:
     t_release_297()
     t_release_298()
     t_release_299()
+    t_release_2910()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3463,7 +3464,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.9", _gz.__version__ == "2.9.9", _gz.__version__)
+    check("version is 2.9.10", _gz.__version__ == "2.9.10", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3485,19 +3486,31 @@ def t_release_290() -> None:
         check("concurrent save blocks on flock, then proceeds after release",
               _blocked and _done == [1]
               and json.loads(_sp.read_text(encoding="utf-8")) == {"a": 3})
+        import logging  # noqa: F401  (2.9.10: store warnings via logging)
         _sp.write_text("{garbage", encoding="utf-8")
-        _err = _io.StringIO()
-        with _ctx.redirect_stderr(_err):
+        # 2.9.10 (P6-lite): store warnings go through logging now, not print
+        _recs = []
+        class _Cap(logging.Handler):
+            def emit(self, record):
+                _recs.append(record.getMessage())
+        _lg = logging.getLogger("gozar.pool.store")  # impl logger (shim: gozar.store)
+        _h = _Cap(); _lg.addHandler(_h); _lg.setLevel(logging.WARNING)
+        try:
             _got = _store.load(_sp)
+        finally:
+            _lg.removeHandler(_h)
         check("corrupt state falls back to .bak with a loud WARNING",
-              _got == {"a": 2} and "WARNING" in _err.getvalue(),
-              (_got, _err.getvalue()[:80]))
+              _got == {"a": 2} and any("missing or corrupt" in m for m in _recs),
+              (_got, _recs[:2]))
         _sp2 = Path(_td) / "x.json"; _sp2.write_text("nope", encoding="utf-8")
-        _err = _io.StringIO()
-        with _ctx.redirect_stderr(_err):
+        _recs.clear()
+        _lg.addHandler(_h)
+        try:
             _got2 = _store.load(_sp2)
+        finally:
+            _lg.removeHandler(_h)
         check("corrupt with no backup -> {} WITH warning (never silent)",
-              _got2 == {} and "WARNING" in _err.getvalue())
+              _got2 == {} and any("no usable backup" in m for m in _recs), _recs[:2])
         _err = _io.StringIO()
         with _ctx.redirect_stderr(_err):
             _got3 = _store.load(Path(_td) / "missing.json")
@@ -3831,6 +3844,66 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_2910() -> None:
+    """2.9.10: top-level `gozar forget` (pool + trash + carrier pin purge,
+    dry-run, min-length guard) and P6-lite: library warnings in
+    pool/store.py + core/config.py go through logging, not bare print."""
+    _store = (ROOT / "gozar" / "pool" / "store.py").read_text(encoding="utf-8")
+    _cfg = (ROOT / "gozar" / "core" / "config.py").read_text(encoding="utf-8")
+    check("2910: store warnings via logging",
+          "log.warning" in _store and '[gozar] WARNING: {path} is missing' not in _store)
+    check("2910: config warning via logging",
+          'log.warning("Failed to read %s' in _cfg and '[!] Failed to read' not in _cfg)
+    _src = _cli_src()
+    check("2910: forget command wired (parser+dispatch)",
+          'add_parser("forget"' in _src and "cmd_forget" in _src
+          and '"gozar forget ' in _src)
+    import gozar as _gz
+    import json as _json, os as _os, subprocess as _sp, sys as _sys, tempfile as _tf
+    with _tf.TemporaryDirectory() as _td:
+        _root = Path(_td) / "pool"
+        (_root / "trash").mkdir(parents=True)
+        def _rec(_ip, _port):
+            return {"raw": f"ss://YWVzLTI1Ni1nY206cGFzcw==@{_ip}:{_port}#x",
+                    "type": "shadowsocks", "server": _ip, "server_port": _port,
+                    "tier": "fast", "alive_now": True, "target_ok_now": True,
+                    "load_ok_now": True, "page_ok": True, "latency": 100,
+                    "successes": 5, "checks": 6, "consecutive_fails": 0,
+                    "score": 50, "stability": 90, "first_seen": 1700000000,
+                    "last_seen": 1700000000, "tag": ""}
+        _r1, _r2 = _rec("203.0.113.42", 442), _rec("203.0.113.43", 443)
+        _id1 = _gz.store.ident(_gz.parser.parse(_r1["raw"]))
+        (_root / "state.json").write_text(_json.dumps(
+            {_id1: _r1, _gz.store.ident(_gz.parser.parse(_r2["raw"])): _r2}),
+            encoding="utf-8")
+        (_root / "trash" / "dead-0001.txt").write_text(
+            _r1["raw"] + "\n" + _rec("203.0.113.99", 449)["raw"] + "\n", encoding="utf-8")
+        (_root / "meta-tun2.json").write_text(_json.dumps(
+            {"ts": 1, "mode": "tun2", "carrier": {"ident": _id1,
+             "server": "203.0.113.42", "server_port": 442}}), encoding="utf-8")
+        _env = dict(_os.environ); _env.pop("GOZAR_PROFILE", None)
+        def _run(*_a):
+            return _sp.run([_sys.executable, "-m", "gozar", "-o", str(_root), *_a],
+                           capture_output=True, text=True, timeout=120,
+                           cwd="/tmp", env=_env)
+        _r = _run("forget", "203.0.113.42", "--dry-run")
+        check("2910: dry-run changes nothing",
+              _r.returncode == 0 and _id1 in _json.loads(
+                  (_root / "state.json").read_text(encoding="utf-8")), _r.stdout[-200:])
+        _r = _run("forget", "203.0.113.42")
+        _st = _json.loads((_root / "state.json").read_text(encoding="utf-8"))
+        _trash = (_root / "trash" / "dead-0001.txt").read_text(encoding="utf-8")
+        _pin = _json.loads((_root / "meta-tun2.json").read_text(encoding="utf-8"))
+        check("2910: forget purges pool+trash+pin",
+              _r.returncode == 0 and _id1 not in _st and len(_st) == 1
+              and "203.0.113.42" not in _trash and "203.0.113.99" in _trash
+              and not _pin.get("carrier"), _r.stdout[-200:])
+        _r = _run("forget", "1.2")
+        check("2910: short pattern refused (rc=2)", _r.returncode == 2, _r.stderr[-200:])
+        _r = _run("forget", "nomatch999")
+        check("2910: no-match pattern rc=1", _r.returncode == 1, _r.stderr[-200:])
 
 
 def t_release_299() -> None:
