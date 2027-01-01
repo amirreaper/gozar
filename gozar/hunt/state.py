@@ -119,7 +119,11 @@ def _update_state(state, results, fast_thr, backup_max, latency_basis="echo",
     return alive, target_ok
 def _archive_root(cfg, state_path) -> Path:
     """Where trash/ lives for this run: trash/ is SHARED at the data root
-    (2.9.1), never inside a profile dir or tun2-work/.
+    (2.9.1) for MAIN-pool states — but 2.9.16: tun2-work states archive
+    into tun2-work/trash (their own dir). Via-carrier deaths are verdicts
+    about ONE path (our line + that carrier + that node), not about the
+    node on our direct internet, so they must never enter the main dead
+    list (and a main-pool death must not kill a tun2 record either).
 
     2.9.6 (debug F1): the root comes from layout (the one path owner), not
     from guessing at directory names — the old `parent.name == "profiles"`
@@ -141,7 +145,7 @@ def _archive_root(cfg, state_path) -> Path:
     if p.parent.name == "profiles":
         return p.parent.parent
     if p.name == "tun2-work":
-        return p.parent
+        return p            # 2.9.16: tun2 verdicts die in tun2-work/trash
     return p
 def _flush_state_and_outputs(cfg: dict, state: dict, state_path: Path,
                              baseline=None, fast_thr=None) -> None:

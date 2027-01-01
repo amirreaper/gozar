@@ -194,6 +194,12 @@ async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
         10 was the bug the user hit: a hard target produced few fast nodes and
         the run either stopped too early or (with bak_n folded in) never stopped.
         """
+        if cfg.get("_hunt"):
+            # 2.9.16: the carrier hunt's sub-discover wants exactly one
+            # carrier-grade node; discover's own fast/connected goals
+            # (meetable from stale known records) must never stop it
+            # early \u2014 only the carrier stop_event ends this run.
+            return stop_event is not None and stop_event.is_set()
         return _fast_count() >= fast_goal and _conn_count() >= conn_goal
 
     def _stop_reason() -> str:
@@ -345,7 +351,8 @@ async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
             log.info("User import done: alive=%d target_ok=%d | fast=%d/%d",
                      a, t, fast_total, best_n)
 
-        if known and fast_total < best_n and not stop_event.is_set():
+        if known and (fast_total < best_n or cfg.get("_hunt")) \
+                and not stop_event.is_set():
             log.info("Re-checking %d known good nodes first...", len(known))
             # 2.8.1 (user field report): stored nodes get a FULL test, no
             # cheap TCP-probe prefilter. The probe used to silently drop
@@ -536,7 +543,7 @@ async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
         if stop_event.is_set():
             INTERRUPTED = True
         _flush_state_and_outputs(cfg, state, state_path, baseline, fast_thr)
-        if INTERRUPTED:
+        if INTERRUPTED and not cfg.get("_hunt"):
             log.warning("Ctrl+C / stop received — saved %d tested nodes (%d alive, "
                         "%d proved, %d not-proved) to %s.",
                         total_tested, total_alive, total_target_ok,
@@ -545,14 +552,15 @@ async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
 
     try:
         view.erase()                     # the panel becomes one final block
-        if sys.stderr.isatty():
-            sys.stderr.write(display.RunView.finish(view) + "\n")
-            sys.stderr.flush()
-        else:
-            t = view.totals()
-            log.info("run total: alive=%d proved=%d fast=%d/%d tested=%d "
-                     "across %d phase(s)", t["alive"], t["tok"], t["fast"],
-                     best_n, t["tested"], len(view.tier_rows))
+        if not cfg.get("_hunt"):         # 2.9.16: carrier-hunt scratch runs end quietly
+            if sys.stderr.isatty():
+                sys.stderr.write(display.RunView.finish(view) + "\n")
+                sys.stderr.flush()
+            else:
+                t = view.totals()
+                log.info("run total: alive=%d proved=%d fast=%d/%d tested=%d "
+                         "across %d phase(s)", t["alive"], t["tok"], t["fast"],
+                         best_n, t["tested"], len(view.tier_rows))
     except Exception:                                    # noqa: BLE001
         pass
     # The run counters above count THIS run, once per node. The pool line
@@ -562,12 +570,13 @@ async def discover(cfg, state, state_path: Path, on_live=None, stop_event=None):
     # pick's default view is fast+bak target-OK, so tok nodes that are slow
     # on this line or suspect after one failed attempt explain the gap.
     _counts = store.tier_counts(state)
-    log.info("Pool now: %d usable = %d fast + %d bak + %d gen (incl %d slow) "
-             "| suspect=%d dead=%d | this run: alive=%d proved=%d (unique nodes)",
-             _counts.get("usable", 0), _counts.get("fast", 0),
-             _counts.get("backup", 0), _counts.get("general", 0),
-             _counts.get("slow", 0), _counts.get("suspect", 0),
-             _counts.get("dead", 0), total_alive, total_target_ok)
+    if not cfg.get("_hunt"):             # 2.9.16: scratch-pool counts are noise
+        log.info("Pool now: %d usable = %d fast + %d bak + %d gen (incl %d slow) "
+                 "| suspect=%d dead=%d | this run: alive=%d proved=%d (unique nodes)",
+                 _counts.get("usable", 0), _counts.get("fast", 0),
+                 _counts.get("backup", 0), _counts.get("general", 0),
+                 _counts.get("slow", 0), _counts.get("suspect", 0),
+                 _counts.get("dead", 0), total_alive, total_target_ok)
     run_rows.sort(key=lambda r: (not (r.get("target_ok")
                                       and r.get("load_ok") is not False
                                       and r.get("page_ok") is not False),

@@ -23,8 +23,8 @@ from .hunt import cmd_check_carrier, cmd_discover_carrier
 from ..shared import (DEFAULT_CONFIG, PROTO_ALIASES, _paths,
                          _prune_archive, _require_engine, _speed_filtered,
                          _tun2_pin, _tun2_warn_change, _write_outputs,
-                         cfg_for_test, find_carrier_keyed_sync,
-                         load_or_reset_state)
+                         cfg_for_test, find_carrier_keyed,
+                         find_carrier_keyed_sync, load_or_reset_state)
 
 
 def _hop_ask(prompt: str) -> bool:
@@ -213,16 +213,26 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
     tstate, meta_doc, best, bak = _load()
     pin = (meta_doc or {}).get("carrier")
     carrier_cfgd = None
+    _pin_sink: list = []
+    _pin_rejected = False
     if pin and (best or bak):
         pool = dict(store.load(sp))
         pool.update(tstate)
         tc = cfg_for_test(cfg)
         tc["_data_dir"] = str(data)
         try:
-            carrier_cfgd, _cm = asyncio.run(carrier_mod.find_carrier(
-                tc, pool, max_ms=max_ms, pin=pin, hunt=False, find_n=1))
+            # 2.9.16: keyed pin attempt — Ctrl+T takes the best-so-far pool
+            # candidate while it probes, and a slow/soft pin prompts
+            # y/f/n here (it used to be silently discarded, hunt and all).
+            carrier_cfgd, _cm = asyncio.run(find_carrier_keyed(
+                tc, pool, max_ms=max_ms, pin=pin, hunt=False, find_n=1,
+                pin_choice_sink=_pin_sink))
         except carrier_mod.CarrierError:
             carrier_cfgd = None
+            _pin_rejected = True
+    if _pin_sink and _pin_sink[-1] == "abort":
+        log.info("hop: cancelled at the pinned-carrier prompt.")
+        return 1
     if carrier_cfgd is None:
         if not _hop_ask("No working pinned carrier / proven tun2 node. "
                         "Find a suitable carrier and hunt tun2 nodes now? "
@@ -236,11 +246,37 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
         # on `gozar hop` override.
         small["fast_n"] = int(fast_n or 9)
         small["connected_n"] = int(conn_n or 12)
+        _pre_ident = (pin or {}).get("ident")
         cmd_discover_carrier(small)
         tstate, meta_doc, best, bak = _load()
         pin = (meta_doc or {}).get("carrier")
         craw = (pin or {}).get("raw")
         carrier_cfgd = gparser.parse(craw) if craw else None
+        if (carrier_cfgd is not None and _pre_ident
+                and (pin or {}).get("ident") == _pre_ident and _pin_rejected):
+            # 2.9.16: the hunt pinned nothing new (same ident as the pin
+            # rejected minutes ago) — never reuse it blind. One fresh
+            # keyed validation decides: a flaky line may pass now (and a
+            # slow/soft pin prompts again); if it still fails, stop here
+            # instead of connecting through a carrier we just rejected.
+            _pool2 = dict(store.load(sp))
+            _pool2.update(tstate)
+            _tc2 = cfg_for_test(cfg)
+            _tc2["_data_dir"] = str(data)
+            try:
+                carrier_cfgd, _cm2 = asyncio.run(find_carrier_keyed(
+                    _tc2, _pool2, max_ms=max_ms, pin=pin, hunt=False,
+                    find_n=1, pin_choice_sink=_pin_sink))
+            except carrier_mod.CarrierError:
+                if _pin_sink and _pin_sink[-1] == "abort":
+                    log.info("hop: cancelled at the pinned-carrier prompt.")
+                    return 1
+                log.error("hop: no new carrier was pinned and the old "
+                          "pinned carrier (%s:%s) still does not validate "
+                          "\u2014 not connecting through it. Run "
+                          "`gozar hop find` to pin a working carrier.",
+                          pin.get("server"), pin.get("server_port"))
+                return 2
     if carrier_cfgd is None or not (best or bak):
         log.error("hop: nothing proved through a carrier. Run "
                   "`gozar hop find`, then `gozar hop discover`.")

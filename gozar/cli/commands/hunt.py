@@ -130,7 +130,9 @@ def cmd_discover_carrier(cfg):
         log.error("%s", e)
         return [], []
     _tun2_warn_change(pin, meta)
-    tstate = _prune_archive(cfg, tstate)
+    # 2.9.16: via-carrier deaths archive into tun2-work/trash, never the
+    # main pool's dead list (path-specific verdicts, see _prune_archive).
+    tstate = _prune_archive(cfg, tstate, root=Path(data) / "tun2-work")
     store.save(tsp, tstate)
     best, bak = carrier_mod.write_tun2_outputs(data, tstate, meta, max_ms,
                                                cfg, summary)
@@ -171,7 +173,9 @@ def cmd_check_carrier(cfg, drop_dead=False):
         tc["drop_dead_now"] = True
 
     async def _run():
-        carrier_cfg, meta = await carrier_mod.find_carrier(
+        # 2.9.16: keyed (Ctrl+T best-so-far + slow/soft pin prompt), same
+        # as discover --via-carrier \u2014 a check should not stall silently.
+        carrier_cfg, meta = await find_carrier_keyed(
             tc, pool_src, carrier_file=cfg.get("_carrier_file"),
             max_ms=max_ms, pin=pin, repick=bool(cfg.get("_repick_carrier")),
             find_n=find_n)
@@ -199,7 +203,7 @@ def cmd_check_carrier(cfg, drop_dead=False):
         log.error("%s", e)
         return [], []
     _tun2_warn_change(pin, meta)
-    tstate = _prune_archive(cfg, tstate)
+    tstate = _prune_archive(cfg, tstate, root=work)   # 2.9.16: tun2-trash
     store.save(tsp, tstate)
     best, bak = carrier_mod.write_tun2_outputs(data, tstate, meta, max_ms,
                                                cfg, summary)

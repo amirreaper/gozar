@@ -121,7 +121,12 @@ async def validate_candidate(cfgd: dict, cfg: dict, max_ms: float,
             "type": cfgd.get("type"), "server": cfgd.get("server"),
             "server_port": cfgd.get("server_port"),
             "ident": store.ident(cfgd),
-            "target_ok": res.get("target_ok")}
+            "target_ok": res.get("target_ok"),
+            # 2.9.16: tunnel-alive classification for soft-pin handling —
+            # echo+page OK but payload/canary incomplete is a WORKING tunnel
+            # on a weak line, not a dead node (see _try soft fallback).
+            "alive": bool(res.get("alive")), "page_ok": bool(res.get("page_ok")),
+            "leak": bool(res.get("leak"))}
     if require_targets:
         if not _proved(res):
             return False, meta, (res.get("load_reason")
@@ -221,7 +226,7 @@ async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap,
     once set (hop's Ctrl+T) and at least one candidate qualifies, the loop
     stops and returns the best-so-far. `on_best(cfgd, meta, is_fallback)`
     fires for every qualifying candidate so callers can show it live."""
-    found, fallback, probes = [], None, 0
+    found, fallback, soft, probes = [], None, None, 0
     for cfgd, raw in pairs:
         if len(found) >= want or probes >= probe_cap:
             break
@@ -241,6 +246,19 @@ async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap,
                  f"OK {meta.get('latency_ms')}ms @{kbps:.0f}KB/s" if ok
                  else f"rejected ({why})")
         if not ok:
+            # 2.9.16 soft candidate: the tunnel demonstrably carries echo +
+            # a real page but the payload proof (or canary/latency) failed —
+            # on a weak line that is a working node measured at a bad
+            # moment, not a corpse. Kept (tagged soft) as the last-resort
+            # fallback so a pin like this is ASKED about, never silently
+            # discarded; never fires on_best (Ctrl+T must not take it
+            # silently) and never beats a proved candidate.
+            if meta.get("alive") and meta.get("page_ok") and not meta.get("leak"):
+                _sm = dict(meta, source=source, raw=raw, soft=True, why=why)
+                if (soft is None
+                        or (_sm.get("load_bytes") or 0)
+                        > (soft[1].get("load_bytes") or 0)):
+                    soft = (cfgd, _sm)
             continue
         meta = dict(meta, source=source, raw=raw)
         _floor = float(cfg.get("_carrier_min_kbps") or CARRIER_MIN_KBPS)
@@ -264,7 +282,7 @@ async def _try(pairs, source, cfg, max_ms, want, tried, probe_cap,
                          "(%.0fKB/s < %.0fKB/s floor) — kept as fallback only",
                          cfgd.get("server"), cfgd.get("server_port"), kbps,
                          _floor)
-    return found, fallback
+    return found, (fallback if fallback is not None else soft)
 
 
 def _choose(found, fallback):
@@ -307,14 +325,18 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
     explicit = carrier_file is not None
     want = max(1, int(find_n or 1))
     tried: set[str] = set()
-    probe_cap = max(5, want * 3)
+    probe_cap = max(12, want * 3)   # 2.9.16: re-check the live list properly before hunting
     collected, fallback = [], None
 
     def _absorb(f, fb):
         nonlocal fallback
         collected.extend(f)
-        if fallback is None and fb is not None:
+        if fb is None:
+            return
+        if fallback is None:
             fallback = fb
+        elif fallback[1].get("soft") and not fb[1].get("soft"):
+            fallback = fb   # 2.9.16: proved slow beats soft, always
 
     if explicit:
         pairs = file_candidates(carrier_file)
@@ -325,6 +347,8 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
                            probe_cap, take_event=take_event, on_best=on_best)
         _absorb(f, fb)
         got = _choose(collected, fallback)
+        if got is not None and got[1].get("soft"):
+            got = None   # 2.9.16: an explicit file must PROVE, not almost
         if got is None:
             raise CarrierError(f"carrier file node(s) failed validation "
                                f"({carrier_file}) — the file is explicit, so "
@@ -352,33 +376,38 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
                          "%d — validating more for a fastest-of comparison",
                          pcfg.get("server"), pcfg.get("server_port"), want)
             elif fb is not None:
-                # Pin PROVED but slow (2.9.13): a working carrier is never
-                # silently discarded for speed alone \u2014 the caller decides
+                # Pin PROVED but slow (2.9.13) \u2014 or SOFT (2.9.16: echo+page
+                # OK, payload proof incomplete on a weak line): a working
+                # carrier is never silently discarded \u2014 the caller decides
                 # (interactive y/f/n prompt; --hard / non-tty keep it).
                 # A dead pin (fb is None) still falls through automatically.
                 _kbps = fb[1].get("load_kbps") or 0
+                _soft = bool(fb[1].get("soft"))
+                _desc = (f"payload proof incomplete ({fb[1].get('why')})"
+                         if _soft else f"slow ({_kbps:.0f}KB/s)")
                 if take_event is not None and take_event.is_set():
-                    log.info("Ctrl+T \u2014 keeping the slow pinned carrier "
-                             "(%s:%s, %.0fKB/s) instead of searching",
-                             pcfg.get("server"), pcfg.get("server_port"), _kbps)
+                    log.info("Ctrl+T \u2014 keeping the %s pinned carrier "
+                             "(%s:%s) instead of searching",
+                             _desc, pcfg.get("server"), pcfg.get("server_port"))
                     return await _finish(fb[0], fb[1], cfg, state, max_ms)
-                log.info("pinned carrier %s:%s is alive but slow "
+                log.info("pinned carrier %s:%s is alive but %s "
                          "(%.0fKB/s < %.0fKB/s floor)",
-                         pcfg.get("server"), pcfg.get("server_port"), _kbps,
+                         pcfg.get("server"), pcfg.get("server_port"), _desc,
+                         _kbps,
                          float(cfg.get("_carrier_min_kbps") or CARRIER_MIN_KBPS))
                 _choice = slow_pin_choice(fb[1]) if slow_pin_choice else "find"
                 if _choice == "keep":
-                    log.info("keeping the slow pinned carrier \u2014 verdicts "
+                    log.info("keeping the pinned carrier \u2014 verdicts "
                              "stay comparable; --repick-carrier searches "
-                             "for a faster one")
+                             "for a better one")
                     return await _finish(fb[0], fb[1], cfg, state, max_ms)
                 if _choice == "abort":
                     raise CarrierError(
                         f"pinned carrier {pcfg.get('server')}:"
-                        f"{pcfg.get('server_port')} is slow ({_kbps:.0f}KB/s) "
+                        f"{pcfg.get('server_port')} is {_desc} "
                         "and you chose not to continue with it. Re-run to "
-                        "search for a faster carrier, or keep this pin.")
-                log.info("searching for a faster carrier (the slow pin "
+                        "search for a better carrier, or keep this pin.")
+                log.info("searching for a better carrier (the pinned one "
                          "stays as fallback)...")
             else:
                 log.warning("pinned carrier %s:%s no longer validates — "
@@ -405,6 +434,12 @@ async def find_carrier(cfg: dict, state: dict, carrier_file=None,
                            on_best=on_best)
         _absorb(f, fb)
     got = _choose(collected, fallback)
+    if got is not None and got[1].get("soft"):
+        log.warning("using %s:%s as a LAST-RESORT carrier \u2014 echo+page OK "
+                    "but payload proof incomplete (%s); verdicts earned "
+                    "through it this run are provisional",
+                    got[0].get("server"), got[0].get("server_port"),
+                    got[1].get("why"))
     if got is None:
         raise CarrierError("no usable carrier found (pool exhausted"
                            + (", fresh hunt found none" if hunt else "")

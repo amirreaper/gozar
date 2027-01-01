@@ -2062,6 +2062,7 @@ def main() -> int:
     t_release_2913()
     t_release_2914()
     t_release_2915()
+    t_release_2916()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3469,7 +3470,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.15", _gz.__version__ == "2.9.15", _gz.__version__)
+    check("version is 2.9.16", _gz.__version__ == "2.9.16", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3681,7 +3682,8 @@ def t_release_291() -> None:
     check("every mutating cli ending sweeps to trash via _prune_archive",
           "def _prune_archive" in _cli and "sweep_dead" in _cli
           and _cli.count("_prune_archive(cfg,") >= 6
-          and _cli.count("_prune_archive(cfg, tstate)") >= 2)
+          and _cli.count("_prune_archive(cfg, tstate") >= 2
+          and "tun2-work" in _cli)   # 2.9.16: tun2 endings archive tun2-scoped
     check("discover flush sweeps corpses mid-run; check tail archives on removal",
           "sweep_dead" in _disc and "append_dead" in _disc)
     check("revive is wired: command, parser, dispatch, examples",
@@ -3849,6 +3851,166 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_2916() -> None:
+    """2.9.16 hop verdict isolation + carrier resilience (field report: a
+    payload-incomplete pin was silently discarded with no keep/find prompt,
+    the carrier hunt goal-stopped on stale known-pool records and skipped
+    the fresh cascade, then the same rejected pin was reused blind \u2014
+    while via-carrier deaths were archived into the MAIN dead list):
+    tun2 deaths go to tun2-work/trash only; a pin with echo+page OK but
+    failed payload proof is SOFT and takes the slow-pin prompt; pool
+    re-check probes up to 12 candidates; the hunt sub-discover ignores
+    fast/connected goals (stop_event only) and always re-checks knowns;
+    bare hop validates its pin through the keyed path (Ctrl+T + prompt)
+    and never connects through a pin rejected this run without a fresh
+    validation pass."""
+    import asyncio as _aio, json as _json, os as _os, tempfile as _tf, time as _time
+    from pathlib import Path as _P
+    import gozar as _gz
+    _csrc = (ROOT / "gozar" / "connect" / "carrier.py").read_text(encoding="utf-8")
+    _hsrc_2916 = (ROOT / "gozar" / "hunt" / "run.py").read_text(encoding="utf-8")
+    _hop2916 = (ROOT / "gozar" / "cli" / "commands" / "hop.py").read_text(encoding="utf-8")
+    _shared2916 = (ROOT / "gozar" / "cli" / "shared.py").read_text(encoding="utf-8")
+    check("2916: soft classification + 12-probe re-check + blind-pin guard wired",
+          "soft=True" in _csrc and "max(12, want * 3)" in _csrc
+          and "LAST-RESORT carrier" in _csrc
+          and 'if cfg.get("_hunt"):' in _hsrc_2916
+          and 'or cfg.get("_hunt")' in _hsrc_2916
+          and "pin_choice_sink" in _shared2916
+          and "still does not validate" in _hop2916)
+    # ---- (1) archive isolation: tun2 corpse -> tun2-work/trash only ----
+    from gozar.hunt.state import _archive_root as _aroot2916
+    from gozar.cli.shared import _prune_archive as _pa2916
+    with _tf.TemporaryDirectory() as _td:
+        _root = _P(_td)
+        _work = _root / "tun2-work"
+        _work.mkdir(parents=True)
+        _raw = "ss://YWVzLTI1Ni1nY206cGFzcw==@203.0.113.77:31077#d"
+        _dead = {"raw": _raw, "type": "shadowsocks", "server": "203.0.113.77",
+                 "server_port": 31077, "tier": "fast", "alive_now": False,
+                 "target_ok_now": True, "load_ok_now": True, "page_ok": True,
+                 "successes": 5, "checks": 9, "consecutive_fails": 9,
+                 "score": 10, "stability": 10, "first_seen": int(_time.time()),
+                 "last_seen": int(_time.time()),
+                 "last_check": int(_time.time()),
+                 "last_ok": int(_time.time()) - 100000, "tag": ""}
+        _ident = _gz.store.ident(_gz.parser.parse(_raw))
+        _tsp = _work / "state-tun2.json"
+        _cfgd = {"data_dir": str(_root)}
+        check("2916: _archive_root for a tun2-work state is tun2-work itself",
+              _aroot2916(_cfgd, _tsp) == _work, _aroot2916(_cfgd, _tsp))
+        _out = _pa2916(_cfgd, {_ident: dict(_dead)}, root=_work)
+        _thas = ((_work / "trash").exists()
+                 and any(_raw in _f.read_text(encoding="utf-8", errors="ignore")
+                         for _f in (_work / "trash").glob("*")))
+        check("2916: tun2 corpse archived to tun2-work/trash, main trash clean",
+              _ident not in _out and _thas and not (_root / "trash").exists(),
+              (sorted(_out), _thas))
+    # ---- (2) soft pin: classification, prompt-keep, explicit-file reject ----
+    from gozar.connect import carrier as _C2916
+    async def _fake_soft2916(*_a, **_kw):
+        return {"alive": True, "page_ok": True, "load_ok": False,
+                "load_bytes": 20000, "load_ms": 5000, "latency": 800,
+                "target_ok": False, "leak": None, "exit_ip": "198.51.100.3",
+                "page_ms": 300, "error": None, "targets": {}}
+    _ssraw2916 = "ss://YWVzLTI1Ni1nY206cGFzcw==@203.0.113.78:31078#s"
+    _sscfgd2916 = _gz.parser.parse(_ssraw2916)
+    _orig_tc2916 = _C2916.runner.test_config
+    _C2916.runner.test_config = _fake_soft2916
+    try:
+        _okc, _metac, _whyc = _aio.run(_C2916.validate_candidate(
+            _sscfgd2916, {}, 3000, require_targets=False))
+        _fnd, _fb = _aio.run(_C2916._try(
+            [(_sscfgd2916, _ssraw2916)], "pin", {}, 3000, 1, set(), 1))
+        _got_cfgd, _got_meta = _aio.run(_C2916.find_carrier(
+            {}, {}, pin={"raw": _ssraw2916,
+                         "ident": _gz.store.ident(_sscfgd2916)},
+            hunt=False, slow_pin_choice=lambda _m: "keep"))
+        with _tf.TemporaryDirectory() as _td2:
+            _lf = _P(_td2) / "carriers.txt"
+            _lf.write_text(_ssraw2916 + "\n", encoding="utf-8")
+            _err = None
+            try:
+                _aio.run(_C2916.find_carrier({}, {}, carrier_file=str(_lf),
+                                             hunt=False))
+            except _C2916.CarrierError as _e:
+                _err = str(_e)
+    finally:
+        _C2916.runner.test_config = _orig_tc2916
+    check("2916: payload-incomplete tunnel classifies SOFT (fallback, tagged)",
+          _okc is False and _metac.get("alive") and _metac.get("page_ok")
+          and _fnd == [] and _fb is not None and _fb[1].get("soft") is True,
+          (_okc, _whyc, _fb))
+    check("2916: soft pin kept via the shared choice (never silent discard)",
+          _got_meta.get("soft") is True
+          and _got_cfgd.get("server") == "203.0.113.78", _got_meta)
+    check("2916: explicit carrier file must prove (soft node rejected)",
+          _err is not None and "failed validation" in _err, _err)
+    # ---- (3) bare hop: rejected pin is never reused blind after a hunt ----
+    import gozar.carrier as _carr_shim2916
+    from gozar.connect import carrier as _carr_impl2916
+    import gozar.connect as _conn_pkg2916
+    from gozar.connect import connect as _conn_impl2916
+    import gozar.cli.commands.hop as _hopmod2916
+    _saved_env = {k: _os.environ.pop(k, None)
+                  for k in ("GOZAR_DATA_DIR", "GOZAR_PROFILE")}
+    _saved2916 = []
+    def _patch2916(_mod, _name, _val):
+        _saved2916.append((_mod, _name, getattr(_mod, _name, None)))
+        setattr(_mod, _name, _val)
+    async def _raise_fc2916(*_a, **_kw):
+        raise _C2916.CarrierError("no carrier (contract stub)")
+    _conn_calls = []
+    async def _fake_rc2916(*_a, **_kw):
+        _conn_calls.append(1)
+        return 0
+    _patch2916(_carr_shim2916, "find_carrier", _raise_fc2916)
+    _patch2916(_carr_impl2916, "find_carrier", _raise_fc2916)
+    _patch2916(_conn_pkg2916, "run_connect", _fake_rc2916)
+    _patch2916(_conn_impl2916, "run_connect", _fake_rc2916)
+    _patch2916(_hopmod2916, "_require_engine", lambda: None)
+    _patch2916(_hopmod2916, "_hop_ask", lambda _prompt: True)
+    _patch2916(_hopmod2916, "cmd_discover_carrier", lambda _cfg: None)
+    try:
+        with _tf.TemporaryDirectory() as _td:
+            _os.environ["GOZAR_DATA_DIR"] = _td
+            _data = _P(_td)
+            (_data / "tun2-work").mkdir(parents=True)
+            _traw = "ss://YWVzLTI1Ni1nY206cGFzcw==@203.0.113.81:31081#t"
+            _trec = {"raw": _traw, "type": "shadowsocks",
+                     "server": "203.0.113.81", "server_port": 31081,
+                     "tier": "fast", "alive_now": True, "target_ok_now": True,
+                     "load_ok_now": True, "page_ok": True, "latency": 100,
+                     "avg_latency": 100, "successes": 5, "checks": 6,
+                     "consecutive_fails": 0, "score": 80, "stability": 90,
+                     "first_seen": int(_time.time()),
+                     "last_seen": int(_time.time()),
+                     "last_check": int(_time.time()),
+                     "last_ok": int(_time.time()), "tag": ""}
+            (_data / "tun2-work" / "state-tun2.json").write_text(
+                _json.dumps({_gz.store.ident(_gz.parser.parse(_traw)): _trec}),
+                encoding="utf-8")
+            _craw = "ss://YWVzLTI1Ni1nY206cGFzcw==@203.0.113.80:31080#c"
+            (_data / "meta-tun2.json").write_text(_json.dumps(
+                {"carrier": {"raw": _craw,
+                             "ident": _gz.store.ident(_gz.parser.parse(_craw)),
+                             "server": "203.0.113.80", "server_port": 31080,
+                             "source": "pool"}}), encoding="utf-8")
+            _rc = _hopmod2916.cmd_hop_autoconnect(
+                {"data_dir": str(_data), "best_n": 30, "bak_n": 60,
+                 "carrier_max_ms": 3000})
+            check("2916: hop refuses to reuse a just-rejected pin blind (rc=2)",
+                  _rc == 2 and _conn_calls == [], (_rc, _conn_calls))
+    finally:
+        for _mod, _name, _val in reversed(_saved2916):
+            setattr(_mod, _name, _val)
+        for _k, _v in _saved_env.items():
+            if _v is None:
+                _os.environ.pop(_k, None)
+            else:
+                _os.environ[_k] = _v
 
 
 def t_release_2915() -> None:

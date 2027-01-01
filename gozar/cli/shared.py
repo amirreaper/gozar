@@ -191,15 +191,21 @@ def _tun2_warn_change(pin, meta):
                     "earned through the new path.",
                     pin.get("server"), pin.get("server_port"),
                     meta.get("server"), meta.get("server_port"))
-def _prune_archive(cfg, state):
+def _prune_archive(cfg, state, root=None):
     """prune + archive confirmed dead into trash/ (2.9.1).
 
     The one ending every mutating command shares: corpses leave
     state.json the same run they die and land in the revive-able
-    archive instead of lingering as tier=dead records."""
+    archive instead of lingering as tier=dead records.
+
+    2.9.16: `root` overrides the archive root — tun2 (via-carrier) states
+    pass their tun2-work dir so path-specific deaths archive into
+    tun2-work/trash and NEVER into the main pool's dead list: a node that
+    fails THROUGH one carrier may be perfectly alive on our direct line
+    (and vice versa), so the verdict is not the node's to carry."""
     from .. import archive as _archive
     from .. import layout as _layout
-    root = _layout.data_root(cfg)
+    root = Path(root) if root else _layout.data_root(cfg)
     # Sweep BEFORE prune: prune silently drops fails>=N & successes<=2 (and
     # aged-out records) — a once-proved raw link must reach trash/ first,
     # never vanish unarchived. Trash trouble must never break a run.
@@ -221,6 +227,7 @@ async def find_carrier_keyed(cfg, state, **kw):
     reader simply never starts)."""
     from .. import carrier as _carrier_mod
     from ..ui.keys import KeyReader
+    _sink = kw.pop("pin_choice_sink", None)   # 2.9.16: caller-visible choice log
     take = asyncio.Event()
     best = {"meta": None}
 
@@ -259,25 +266,33 @@ async def find_carrier_keyed(cfg, state, **kw):
         # (y keep / f find / n abort); --hard or a pipe keeps it with a
         # warning \u2014 a carrier that demonstrably carries the connection is
         # never silently thrown away for speed on a weak line.
+        # 2.9.16: SOFT pins (echo+page OK, payload proof incomplete) take
+        # the same path with honest wording \u2014 they are working tunnels
+        # measured at a bad moment, not slow proved ones.
+        def _done(_c):
+            if _sink is not None:
+                _sink.append(_c)
+            return _c
         _srv = f"{meta.get('server')}:{meta.get('server_port')}"
         _kbps = round(float(meta.get("load_kbps") or 0))
+        _desc = (f"payload proof incomplete ({meta.get('why')})"
+                 if meta.get("soft") else f"slow ({_kbps}KB/s)")
         if cfg.get("hard") or cfg.get("preset") == "hard":
-            print(f"  pinned carrier {_srv} is slow ({_kbps}KB/s) \u2014 hard "
+            print(f"  pinned carrier {_srv} is {_desc} \u2014 hard "
                   "mode: keeping it (search with --repick-carrier)", flush=True)
-            return "keep"
+            return _done("keep")
         if not sys.stdin.isatty():
-            print(f"  pinned carrier {_srv} is slow ({_kbps}KB/s) \u2014 keeping "
-                  "it; use --repick-carrier to search for a faster one",
+            print(f"  pinned carrier {_srv} is {_desc} \u2014 keeping "
+                  "it; use --repick-carrier to search for a better one",
                   flush=True)
-            return "keep"
+            return _done("keep")
         while True:
             if started:
                 reader.stop()
             try:
                 ans = input(
-                    f"  pinned carrier {_srv} works but is slow "
-                    f"({_kbps}KB/s).\n"
-                    "  [y] keep it and continue \u00b7 [f] find a faster one "
+                    f"  pinned carrier {_srv} works but is {_desc}.\n"
+                    "  [y] keep it and continue \u00b7 [f] find a better one "
                     "\u00b7 [n] abort: ").strip().lower()
             except (EOFError, KeyboardInterrupt):
                 ans = "n"
@@ -285,11 +300,11 @@ async def find_carrier_keyed(cfg, state, **kw):
                 if started:
                     reader.start()
             if ans in ("y", "yes", ""):
-                return "keep"
+                return _done("keep")
             if ans in ("f", "find"):
-                return "find"
+                return _done("find")
             if ans in ("n", "no"):
-                return "abort"
+                return _done("abort")
             print("  please answer y, f or n", flush=True)
 
     kw.setdefault("slow_pin_choice", _slow_pin_choice)
