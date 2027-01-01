@@ -381,8 +381,9 @@ def _tui(nodes, state, state_path, ping_timeout=3.5, start_filter=None, cfg=None
                 h, w = stdscr.getmaxyx()
                 stdscr.erase()
                 title = (f" pick - {len(view)}/{len(nodes)} nodes | "
-                         f"{FILTER_LABEL[flt['v']]} | Enter=connect g=golden "
-                         f"d=del D=del-sel Space=select r=ping c=mass f=filter q=quit ")
+                         f"{FILTER_LABEL[flt['v']]} | Enter connect \u00b7 g golden "
+                         f"\u00b7 d delete \u00b7 D delete-selected \u00b7 Space select "
+                         f"\u00b7 r ping \u00b7 c mass \u00b7 f filter \u00b7 q quit ")
                 _addn(0, 0, title.ljust(w), w - 1, curses.A_REVERSE)
                 _addn(1, 0, header(w), w - 1, curses.A_BOLD | curses.A_UNDERLINE)
                 body_h = h - 4
@@ -890,10 +891,17 @@ def cmd_pick(cfg, port: int | None = None, mode: str | None = None,
     else:
         log.info("Connecting to %s:%s (%s, %s)...", rec.get("server"),
                  rec.get("server_port"), rec.get("type"), _lat(rec))
-    return asyncio.run(connect.run_connect(
+    # pick has no session list to walk, so nav keys are off (2.9.15);
+    # Ctrl+D still deletes this node and ends the session (rc 3).
+    _rc = asyncio.run(connect.run_connect(
         data, mode=mode, port=port, pin_index=0, source="best", recs=[rec],
         quic_block=bool(cfg.get("quic_block", False)),
-        carrier_cfg=_carrier_cfgd))
+        carrier_cfg=_carrier_cfgd, nav_keys=False))
+    if _rc == 3:
+        log.info("that node was deleted from the pool (Ctrl+D) — re-run "
+                 "`gozar pick` for the next one, or `gozar swap` to switch "
+                 "and delete without leaving the session")
+    return _rc
 
 
 def cmd_drop(cfg, short_id: str) -> int:

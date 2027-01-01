@@ -163,6 +163,15 @@ def _dur(s) -> str:
     return f"{s // 60}m{s % 60:02d}s" if s >= 60 else f"{s}s"
 
 
+def key_hints(items: list[tuple[str, str]], prefix: str = "  Keys: ") -> str:
+    """One-line keyboard hints in the shared banner format (2.9.15):
+    [('Ctrl+N', 'next'), ('Ctrl+D', 'delete'), ('Ctrl+C', 'stop')] ->
+    '  Keys: Ctrl+N next · Ctrl+D delete · Ctrl+C stop'.
+    Every interactive surface (connect / swap / hop sessions) renders its
+    keys through this so hints always sit INSIDE the banner content."""
+    return prefix + " \u00b7 ".join(f"{k} {v}" for k, v in items)
+
+
 def card(lines: list[tuple[str, str]], width=72, title: str = "summary") -> str:
     """Style B — boxed summary card. `lines` = [(label, value)].
     The label column auto-sizes so long labels (e.g. `gozar verify`) stay aligned."""

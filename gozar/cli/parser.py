@@ -476,7 +476,11 @@ def build_parser():
     cn = sub.add_parser("connect", parents=[common],
                         help="Start sing-box with best nodes",
                         description="Brings up a local mixed proxy (SOCKS5+HTTP) or a "
-                                    "full TUN tunnel using the auto urltest group.")
+                                    "full TUN tunnel using the auto urltest group. "
+                                    "Single-node sessions (--pin, or one-node pools) "
+                                    "support session keys: Ctrl+N next \u00b7 Ctrl+P previous "
+                                    "\u00b7 Ctrl+D delete this node and advance \u00b7 "
+                                    "Ctrl+C stop.")
     cn.add_argument("--no-pretest", action="store_true",
                     help="skip the connect pre-test (connect may then pick a dead node)")
     cn.add_argument("--mode", choices=["proxy", "tun"], default=None,
@@ -495,7 +499,9 @@ def build_parser():
                         description="Serves the tunnel through ONE sing-box with "
                                     "N nodes wired into a selector, so the local "
                                     "port never changes. Ctrl+N switches to the "
-                                    "next node (alive or not), Ctrl+P back, and "
+                                    "next node (alive or not), Ctrl+P back, "
+                                    "Ctrl+D deletes the current node and moves to "
+                                    "the next, and "
                                     "an automatic failover promotes the next node "
                                     "that really answers when the live one dies.")
     sw.add_argument("--mode", choices=["proxy", "tun"], default=None,

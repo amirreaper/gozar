@@ -51,8 +51,53 @@ def cmd_connect(cfg, mode, port, pin, source, pretest=True,
         data, mode=mode, port=port, pin_index=pin, source=source,
         allow_no_target=allow_no_target,
         quic_block=bool(cfg.get("quic_block", False))))
-    if rc == 3:
-        log.info("the connected node was deleted from the pool (Ctrl+D) — "
-                 "reconnecting picks the next best; `gozar swap` switches "
-                 "and deletes without restarting")
+    # 2.9.15: session keys on the default path too. Ctrl+N/Ctrl+P walk the
+    # candidate list; Ctrl+D deletes the node (already gone from the fresh
+    # list, so the same index now points at the next one) and advances.
+    # Ctrl+C (rc 0) is the disconnect. Only single-node sessions produce
+    # these codes — the urltest group has no key reader and never enters.
+    _idx = pin
+    _guard = 0
+    while rc in (3, 10, 11) and _guard < 200:
+        _guard += 1
+        _st = store.load(data / "state.json")
+        _br = store.best(_st, 200, require_target=True)
+        _bids = {store.ident(r) for r in _br}
+        _kr = store.backup(_st, 200, require_target=True, exclude=_bids)
+        _gr = store.general(_st, 200, exclude=_bids
+                            | {store.ident(r) for r in _kr})
+        if source == "bak":
+            _cands = _kr or _gr
+        elif source == "gen":
+            _cands = _gr
+        elif source == "all":
+            _cands = list(_br) + list(_kr) + list(_gr)
+        else:
+            _cands = _br or _kr or (_gr if allow_no_target else [])
+        if _idx is None:
+            _idx = 0
+        if rc == 10:
+            _idx += 1
+        elif rc == 11:
+            _idx -= 1
+        if _idx < 0:
+            log.info("connect: no previous node — staying on the first one")
+            _idx = 0
+        if not _cands or _idx >= len(_cands):
+            log.info("connect: no next node in the pool — session ended. "
+                     "Ctrl+C disconnects; run `gozar discover` / `check` "
+                     "for more nodes, or `gozar swap` to switch live.")
+            rc = 0
+            break
+        _nx = _cands[_idx]
+        log.info("connect: %s \u2192 %s:%s (%s)...",
+                 "previous node" if rc == 11 else "next node",
+                 _nx.get("server"), _nx.get("server_port"), _nx.get("type"))
+        rc = asyncio.run(connect.run_connect(
+            data, mode=mode, port=port, pin_index=_idx, source=source,
+            allow_no_target=allow_no_target,
+            quic_block=bool(cfg.get("quic_block", False))))
+    if rc in (3, 10, 11):
+        log.info("connect: session ended")
+        rc = 0
     return rc

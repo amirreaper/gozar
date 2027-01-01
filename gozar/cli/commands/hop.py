@@ -260,11 +260,14 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
     _strict = bool(cfg.get("_hop_strict"))
     _load_min = (150000 if _strict
                  else int(cfg.get("load_min_bytes", 100000) or 100000))
-    _passed: list = []
-    for rec in (best + bak)[:5]:
+    def _verify_through(rec):
+        """Verify one tun2 candidate THROUGH the carrier (2.9.15: extracted
+        so the session walk re-verifies each next node with the exact same
+        proof). Returns ("pass"|"refuse", rec, res); refusals/deads are
+        persisted to the tun2 state before returning."""
         parsed = gparser.parse(rec.get("raw", ""))
         if not parsed:
-            continue
+            return ("refuse", rec, None)
         log.info("Verifying %s:%s through the carrier before hop-connect...",
                  rec.get("server"), rec.get("server_port"))
         res = asyncio.run(runner_mod.test_config(
@@ -291,7 +294,7 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
         if res is None:
             log.warning("%s:%s unparsable on verify — skipping",
                         rec.get("server"), rec.get("server_port"))
-            continue
+            return ("refuse", rec, None)
         res.setdefault("line_ip", own_ip)
         res.setdefault("line_loc", own_loc)
         res.setdefault("via_carrier", (pin or {}).get("ident"))
@@ -314,14 +317,14 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
             log.warning("REFUSED %s:%s — dead through the carrier; trying "
                         "the next tun2 node", rec.get("server"),
                         rec.get("server_port"))
-            continue
+            return ("refuse", rec, res)
         if res.get("load_ok") is False:
             log.warning("REFUSED %s:%s — handshake ok but load proof failed "
                         "(%s, %sB); trying the next tun2 node",
                         rec.get("server"), rec.get("server_port"),
                         res.get("load_reason") or "load",
                         res.get("load_bytes") or 0)
-            continue
+            return ("refuse", rec, res)
         if _strict:
             _kbps = res.get("load_kbps") or (
                 (res.get("load_bytes") or 0) / 1024.0
@@ -330,7 +333,103 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
                 log.warning("REFUSED %s:%s — strict throughput floor "
                             "(%.0fKB/s < 150KB/s); trying the next",
                             rec.get("server"), rec.get("server_port"), _kbps)
+                return ("refuse", rec, res)
+        return ("pass", rec, res)
+
+    def _hop_connect(rec):
+        """One hop session on `rec` (2.9.15 session keys): Ctrl+N -> next,
+        Ctrl+P -> previous, Ctrl+D -> delete this node then advance,
+        Ctrl+C -> disconnect. Returns ("stop", rc) to end the session or
+        ("advance"|"delete", +/-1)."""
+        rc = asyncio.run(connect_mod.run_connect(
+            data, mode=mode, port=port, pin_index=0, source="best",
+            recs=[rec], quic_block=bool(cfg.get("quic_block", False)),
+            carrier_cfg=carrier_cfgd))
+        if rc == 3:
+            log.info("hop: %s:%s deleted from the pool — advancing to the "
+                     "next node (Ctrl+C disconnects)...",
+                     rec.get("server"), rec.get("server_port"))
+            return ("delete", 1)
+        if rc == 10:
+            return ("advance", 1)
+        if rc == 11:
+            return ("advance", -1)
+        return ("stop", rc)
+
+    def _session_walk(first, extra=()):
+        """Stay in the session across nodes (2.9.15): advance verifies each
+        next candidate through the carrier before connecting; when the
+        candidate list runs out (e.g. after a Ctrl+D delete), offer a fresh
+        hunt instead of dropping the user out. Ctrl+C ends with rc 0."""
+        nonlocal tstate, meta_doc, best, bak, pin, carrier_cfgd
+        tried = {first.get("raw")}
+        queue = [r for r in extra if r.get("raw") not in tried]
+        queue += [r for r in (best + bak) if r.get("raw") not in tried]
+        hist = [first]
+        cur = first
+
+        def _next_candidate():
+            while queue:
+                cand = queue.pop(0)
+                if cand.get("raw") in tried:
+                    continue
+                tried.add(cand.get("raw"))
+                _st2, cand2, _res2 = _verify_through(cand)
+                if _st2 == "refuse":
+                    continue
+                return cand2
+            return None
+
+        while True:
+            act, arg = _hop_connect(cur)
+            if act == "stop":
+                return arg
+            if act == "delete":
+                if hist and hist[-1].get("raw") == cur.get("raw"):
+                    hist.pop()
+            elif arg < 0:
+                if len(hist) > 1:
+                    hist.pop()
+                    cur = hist[-1]
+                    log.info("hop: previous node %s:%s",
+                             cur.get("server"), cur.get("server_port"))
+                    continue
+                log.info("hop: no previous node — staying on %s:%s",
+                         cur.get("server"), cur.get("server_port"))
                 continue
+            nxt = _next_candidate()
+            if nxt is None:
+                if not _hop_ask("hop: no next tun2 node left. Search for "
+                                "one now? [Y/n] "):
+                    log.info("hop: session ended — Ctrl+C disconnects; "
+                             "`gozar hop` reconnects.")
+                    return 0
+                small = dict(cfg)
+                small["fast_n"] = int(fast_n or 9)
+                small["connected_n"] = int(conn_n or 12)
+                cmd_discover_carrier(small)
+                tstate, meta_doc, best, bak = _load()
+                pin = (meta_doc or {}).get("carrier")
+                craw = (pin or {}).get("raw")
+                if craw:
+                    _nc = gparser.parse(craw)
+                    if _nc:
+                        carrier_cfgd = _nc
+                queue.extend(r for r in (best + bak)
+                             if r.get("raw") not in tried)
+                nxt = _next_candidate()
+                if nxt is None:
+                    log.error("hop: the search found no new tun2 node. "
+                              "Run `gozar hop discover` for a bigger hunt.")
+                    return 3
+            hist.append(nxt)
+            cur = nxt
+
+    _passed: list = []
+    for rec in (best + bak)[:5]:
+        _status, rec, res = _verify_through(rec)
+        if _status == "refuse":
+            continue
         if not _strict:
             log.info("Hop-connecting THROUGH pinned carrier %s:%s to "
                      "%s:%s (%s)...",
@@ -338,10 +437,7 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
                      (pin or {}).get("server_port"),
                      rec.get("server"), rec.get("server_port"),
                      rec.get("type"))
-            return asyncio.run(connect_mod.run_connect(
-                data, mode=mode, port=port, pin_index=0, source="best",
-                recs=[rec], quic_block=bool(cfg.get("quic_block", False)),
-                carrier_cfg=carrier_cfgd))
+            return _session_walk(rec)
         # strict: collect passing candidates, connect the fastest of them
         _passed.append((res.get("latency") or 99999, rec))
         if len(_passed) >= 3:
@@ -355,10 +451,7 @@ def cmd_hop_autoconnect(cfg, mode=None, port=None, fast_n=None,
                  (pin or {}).get("server"), (pin or {}).get("server_port"),
                  rec.get("server"), rec.get("server_port"),
                  rec.get("type"))
-        return asyncio.run(connect_mod.run_connect(
-            data, mode=mode, port=port, pin_index=0, source="best",
-            recs=[rec], quic_block=bool(cfg.get("quic_block", False)),
-            carrier_cfg=carrier_cfgd))
+        return _session_walk(rec, extra=[r for _l, r in _passed[1:]])
     log.error("hop: no tun2 node verified through the carrier this time. "
               "Run `gozar hop check` to refresh the pool.")
     return 3

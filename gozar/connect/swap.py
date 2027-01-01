@@ -48,6 +48,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .. import display as _display
 from .. import output as out
 from .. import parser as parser
 from .. import runner as runner
@@ -489,7 +490,9 @@ async def run_swap(data_dir: Path, mode: str = "proxy", port: int = 2080,
     else:
         print("  TUN mode: all system traffic is routed through the tunnel")
     print(f"  Config: {cfg_path}   ·   control API: 127.0.0.1:{api_port}")
-    print("  Keys: Ctrl+N / n = next   Ctrl+P / p = previous   s = status   Ctrl+C = quit")
+    print(_display.key_hints([("Ctrl+N", "next"), ("Ctrl+P", "previous"),
+                                ("Ctrl+D", "delete this node"),
+                                ("s", "status"), ("Ctrl+C", "quit")]))
     if auto_failover:
         print(f"  Auto-failover: {fail_streak} failed probes in a row → next live node")
     print("=" * 64)

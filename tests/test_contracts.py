@@ -2061,6 +2061,7 @@ def main() -> int:
     t_release_2912()
     t_release_2913()
     t_release_2914()
+    t_release_2915()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3468,7 +3469,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.14", _gz.__version__ == "2.9.14", _gz.__version__)
+    check("version is 2.9.15", _gz.__version__ == "2.9.15", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3848,6 +3849,167 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_2915() -> None:
+    """2.9.15 display + session keys (field report: hints floating outside
+    the content, `====` framing, Ctrl+N missing in hop, Ctrl+D just stops):
+    key_hints() is the one banner format — hints render INSIDE the banner
+    (connect + swap, swap now lists Ctrl+D); single-node connect speaks
+    rc 3 (delete) / 10 (next) / 11 (previous), gated by nav_keys for
+    list-less callers (pick / run); hop autoconnect stays in the session
+    (walk verified candidates, delete advances, exhaustion offers a hunt);
+    default cmd_connect walks its candidate list the same way."""
+    import json as _json, os as _os, tempfile as _tf, time as _time
+    import gozar as _gz
+    from pathlib import Path as _P
+    from gozar.ui.display import key_hints as _kh
+    check("2915: key_hints unified format",
+          _kh([("Ctrl+N", "next"), ("Ctrl+D", "delete this node"),
+               ("Ctrl+C", "stop")])
+          == "  Keys: Ctrl+N next \u00b7 Ctrl+D delete this node \u00b7 Ctrl+C stop")
+    _csrc = (ROOT / "gozar" / "connect" / "connect.py").read_text(encoding="utf-8")
+    _ssrc = (ROOT / "gozar" / "connect" / "swap.py").read_text(encoding="utf-8")
+    _hsrc = (ROOT / "gozar" / "cli" / "commands" / "hop.py").read_text(encoding="utf-8")
+    _ccsrc = (ROOT / "gozar" / "cli" / "commands" / "connect.py").read_text(encoding="utf-8")
+    check("2915: no detached key hints anywhere (banner via key_hints)",
+          "Press Ctrl+C to stop" not in _csrc
+          and "delete this node from the pool and stop" not in _csrc
+          and "_display.key_hints" in _csrc and "_display.key_hints" in _ssrc
+          and '"Ctrl+D", "delete this node"' in _ssrc)
+    check("2915: hop session walk + cmd_connect walk wired",
+          "_verify_through" in _hsrc and "_session_walk" in _hsrc
+          and "no next tun2 node left. Search for" in _hsrc
+          and "rc in (3, 10, 11)" in _ccsrc and "nav_keys" in _csrc)
+    _saved_env = {k: _os.environ.pop(k, None)
+                  for k in ("GOZAR_DATA_DIR", "GOZAR_PROFILE")}
+    def _ss2915(ip, port):
+        return f"ss://YWVzLTI1Ni1nY206cGFzcw==@{ip}:{port}#t{port}"
+    def _rec2915(raw, ip, port, lat):
+        return {"raw": raw, "type": "shadowsocks", "server": ip,
+                "server_port": port, "tier": "fast", "alive_now": True,
+                "target_ok_now": True, "load_ok_now": True, "page_ok": True,
+                "latency": lat, "avg_latency": lat, "successes": 5,
+                "checks": 6, "consecutive_fails": 0, "score": 80,
+                "stability": 90, "first_seen": int(_time.time()),
+                "last_seen": int(_time.time()),
+                "last_check": int(_time.time()),
+                "last_ok": int(_time.time()), "tag": ""}
+    async def _fake_tc2915(*_a, **_kw):
+        return {"alive": True, "page_ok": True, "load_ok": True,
+                "load_bytes": 250000, "load_ms": 1000, "load_kbps": 300.0,
+                "latency": 150, "target_ok": True, "leak": None,
+                "exit_ip": "198.51.100.9", "exit_loc": "NL",
+                "page_ms": 300, "error": None}
+    async def _fake_ownip(_cfg):
+        return None, None
+    _carrier_raw = _ss2915("203.0.113.50", 31050)
+    _carrier_cfgd = _gz.parser.parse(_carrier_raw)
+    async def _fake_fc2915(_cfg, _pool, **_kw):
+        return dict(_carrier_cfgd), {"ident": _gz.store.ident(_carrier_cfgd)}
+    # patch targets: shim + impl (the 2.9.13 binding trap)
+    import gozar.carrier as _carr_shim
+    from gozar.connect import carrier as _carr_impl
+    import gozar.runner as _run_shim
+    from gozar.probe import tester as _tester_impl
+    import gozar.ui_pick as _up_shim
+    from gozar.ui import ui_pick as _up_impl
+    import gozar.connect as _conn_pkg
+    from gozar.connect import connect as _conn_impl
+    import gozar.cli.commands.hop as _hopmod
+    import gozar.cli.commands.connect as _ccmod
+    _saved = []
+    def _patch(_mod, _name, _val):
+        _saved.append((_mod, _name, getattr(_mod, _name, None)))
+        setattr(_mod, _name, _val)
+    _patch(_carr_shim, "find_carrier", _fake_fc2915)
+    _patch(_carr_impl, "find_carrier", _fake_fc2915)
+    _patch(_run_shim, "test_config", _fake_tc2915)
+    _patch(_tester_impl, "test_config", _fake_tc2915)
+    _patch(_up_shim, "_own_ip_for_verify", _fake_ownip)
+    _patch(_up_impl, "_own_ip_for_verify", _fake_ownip)
+    _patch(_hopmod, "_require_engine", lambda: None)
+    _patch(_ccmod, "_require_engine", lambda: None)
+    try:
+        # ---- hop: Ctrl+N then Ctrl+D (delete) then Ctrl+C stop ----
+        with _tf.TemporaryDirectory() as _td:
+            _os.environ["GOZAR_DATA_DIR"] = _td
+            _data = _P(_td)
+            (_data / "tun2-work").mkdir(parents=True)
+            _raws = [_ss2915("203.0.113.51", 31051), _ss2915("203.0.113.52", 31052),
+                     _ss2915("203.0.113.53", 31053)]
+            _ts = {}
+            for _i, _raw in enumerate(_raws):
+                _r = _rec2915(_raw, f"203.0.113.5{_i + 1}", 31051 + _i, 100 * (_i + 1))
+                _ts[_gz.store.ident(_gz.parser.parse(_raw))] = _r
+            (_data / "tun2-work" / "state-tun2.json").write_text(
+                _json.dumps(_ts), encoding="utf-8")
+            (_data / "meta-tun2.json").write_text(_json.dumps(
+                {"carrier": {"raw": _carrier_raw,
+                             "ident": _gz.store.ident(_carrier_cfgd),
+                             "server": "203.0.113.50", "server_port": 31050,
+                             "source": "pool"}}), encoding="utf-8")
+            _visited = []
+            _rcs = iter([10, 3, 0])
+            async def _fake_rc_hop(*_a, **_kw):
+                _visited.append((_kw.get("recs") or [{}])[0].get("raw"))
+                return next(_rcs)
+            _patch(_conn_pkg, "run_connect", _fake_rc_hop)
+            _patch(_conn_impl, "run_connect", _fake_rc_hop)
+            _cfg = {"data_dir": str(_data), "best_n": 30, "bak_n": 60,
+                    "carrier_max_ms": 3000}
+            _rc = _hopmod.cmd_hop_autoconnect(_cfg)
+            check("2915: hop walk Ctrl+N -> Ctrl+D(delete) -> Ctrl+C(stop) rc=0",
+                  _rc == 0 and _visited == _raws, (_rc, _visited))
+        # ---- cmd_connect: delete advances, next advances ----
+        def _seed_pool(_td):
+            _st = {}
+            for _i, _port in enumerate((31011, 31012)):
+                _raw = _ss2915(f"203.0.113.6{_i}", _port)
+                _st[_gz.store.ident(_gz.parser.parse(_raw))] = _rec2915(
+                    _raw, f"203.0.113.6{_i}", _port, 100 * (_i + 1))
+            _P(_td, "state.json").write_text(_json.dumps(_st), encoding="utf-8")
+            return list(_st)
+        with _tf.TemporaryDirectory() as _td:
+            _os.environ["GOZAR_DATA_DIR"] = _td
+            _ids = _seed_pool(_td)
+            _pins = []
+            async def _fake_rc_del(*_a, **_kw):
+                _pins.append(_kw.get("pin_index"))
+                if len(_pins) == 1:
+                    _st = _json.loads(_P(_td, "state.json").read_text(encoding="utf-8"))
+                    _st.pop(_ids[0], None)   # simulate the Ctrl+D deletion
+                    _P(_td, "state.json").write_text(_json.dumps(_st), encoding="utf-8")
+                    return 3
+                return 0
+            _patch(_conn_pkg, "run_connect", _fake_rc_del)
+            _patch(_conn_impl, "run_connect", _fake_rc_del)
+            _rc = _ccmod.cmd_connect({"data_dir": _td}, "proxy", 2080,
+                                     pin=0, source="best", pretest=False)
+            check("2915: cmd_connect Ctrl+D deletes + advances to next (rc=0)",
+                  _rc == 0 and _pins == [0, 0], (_rc, _pins))
+        with _tf.TemporaryDirectory() as _td:
+            _os.environ["GOZAR_DATA_DIR"] = _td
+            _seed_pool(_td)
+            _pins = []
+            _rcs2 = iter([10, 0])
+            async def _fake_rc_nxt(*_a, **_kw):
+                _pins.append(_kw.get("pin_index"))
+                return next(_rcs2)
+            _patch(_conn_pkg, "run_connect", _fake_rc_nxt)
+            _patch(_conn_impl, "run_connect", _fake_rc_nxt)
+            _rc = _ccmod.cmd_connect({"data_dir": _td}, "proxy", 2080,
+                                     pin=0, source="best", pretest=False)
+            check("2915: cmd_connect Ctrl+N advances pin 0->1 (rc=0)",
+                  _rc == 0 and _pins == [0, 1], (_rc, _pins))
+    finally:
+        for _mod, _name, _val in reversed(_saved):
+            setattr(_mod, _name, _val)
+        for _k, _v in _saved_env.items():
+            if _v is None:
+                _os.environ.pop(_k, None)
+            else:
+                _os.environ[_k] = _v
 
 
 def t_release_2914() -> None:
@@ -4253,6 +4415,7 @@ def t_release_2911() -> None:
         (_root / "state.json").write_text(_json.dumps({_id1: _r1}), encoding="utf-8")
         (_root / "trash" / "dead-0001.txt").write_text(_r1["raw"] + "\n", encoding="utf-8")
         _env = dict(_os.environ); _env.pop("GOZAR_PROFILE", None)
+        _env["PYTHONPATH"] = str(ROOT)
         def _run(*_a):
             return _sp.run([_sys.executable, "-m", "gozar", "-o", str(_root), *_a],
                            capture_output=True, text=True, timeout=120,
@@ -4320,6 +4483,7 @@ def t_release_2910() -> None:
             {"ts": 1, "mode": "tun2", "carrier": {"ident": _id1,
              "server": "203.0.113.42", "server_port": 442}}), encoding="utf-8")
         _env = dict(_os.environ); _env.pop("GOZAR_PROFILE", None)
+        _env["PYTHONPATH"] = str(ROOT)
         def _run(*_a):
             return _sp.run([_sys.executable, "-m", "gozar", "-o", str(_root), *_a],
                            capture_output=True, text=True, timeout=120,
@@ -4376,6 +4540,7 @@ def t_release_299() -> None:
         _seed(_root, [_rec("203.0.113.1", 443), _rec("203.0.113.2", 444)])
         _seed(_root / "profiles" / "dev", [_rec("203.0.113.3", 445)])
         _env = dict(_os.environ); _env.pop("GOZAR_PROFILE", None)
+        _env["PYTHONPATH"] = str(ROOT)
         def _run(*_a, _envx=None):
             return _sp.run([_sys.executable, "-m", "gozar", "-o", str(_root), *_a],
                            capture_output=True, text=True, timeout=120,
@@ -4411,7 +4576,7 @@ def t_release_298() -> None:
     check("TUI: Tab/Space multi-select, D batch delete, paging keys present",
           "selected" in _up and 'ord("D")' in _up and "KEY_PPAGE" in _up
           and "KEY_NPAGE" in _up and "KEY_HOME" in _up and "KEY_END" in _up
-          and "del-sel" in _up)
+          and "delete-selected" in _up)
     check("linear menu: printed-index resolver + batch delete present",
           "def _resolve(" in _up and "_resolve_many" in _up
           and "d N[,N...]" in _up)
@@ -4511,8 +4676,10 @@ def t_release_297() -> None:
           '"ctrl+d"' in _ssrc and "do_delete_current" in _ssrc
           and "delete_from_pool" in _ssrc and '"\\x0e", "n"' not in _ssrc)
     _csrc = (ROOT / "gozar" / "connect" / "connect.py").read_text(encoding="utf-8")
-    check("connect: single-node Ctrl+D deletes + stops with rc=3",
-          '"ctrl+d"' in _csrc and "return 3 if _deleted else 0" in _csrc)
+    check("connect: single-node Ctrl+D deletes (rc=3) + Ctrl+N/P nav (rc 10/11)",
+          '"ctrl+d"' in _csrc and '"ctrl+n"' in _csrc and '"ctrl+p"' in _csrc
+          and "return 3" in _csrc and "return 10 if" in _csrc
+          and "key_hints" in _csrc)
 
     # --- Ctrl+D core: delete_from_pool drops state + list membership ---
     from gozar.links.parser import parse as _parse297

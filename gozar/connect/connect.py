@@ -11,6 +11,7 @@ from pathlib import Path
 from .. import output as out
 from .. import parser as parser
 from .. import runner as runner
+from .. import display as _display
 from .. import store as store
 
 log = logging.getLogger("core.connect")
@@ -34,7 +35,8 @@ def _free_port(port: int, tries: int = 50) -> int:
 async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
                       pin_index: int | None = None, source: str = "best",
                       recs=None, allow_no_target: bool = False,
-                      quic_block: bool = False, carrier_cfg=None):
+                      quic_block: bool = False, carrier_cfg=None,
+                      nav_keys: bool = True):
     if mode != "tun":
         _want = _free_port(port)
         if _want != port:
@@ -132,6 +134,54 @@ async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
         if mode == "tun" and os.geteuid() != 0:
             log.warning("TUN mode requires root: sudo -E gozar connect --mode tun")
 
+        # 2.9.7/2.9.15: single-node sessions get live keys — Ctrl+N/P ask
+        # for navigation (rc 10/11; the CALLER owns the list: hop session
+        # loop, cmd_connect pin walk, swap), Ctrl+D deletes this node from
+        # the pool (rc 3). The reader starts BEFORE the banner so its hints
+        # render inside it (2.9.15: they used to print detached, after the
+        # closing rule, in a one-off format).
+        stop = asyncio.Event()
+        _deleted: list = []
+        _nav: list = []
+        _reader = None
+        _reader_started = False
+        _chosen_rec = locals().get("chosen")
+        if _chosen_rec is not None:
+            from ..ui.keys import KeyReader as _KeyReader
+
+            async def _do_delete():
+                from .swap import delete_from_pool as _del
+                _cfgd = parser.parse(_chosen_rec.get("raw", ""))
+                _ident = store.ident(_cfgd) if _cfgd else store.ident(_chosen_rec)
+                await asyncio.get_running_loop().run_in_executor(
+                    None, _del, data_dir, _ident, _chosen_rec.get("raw"))
+                _deleted.append(_ident)
+                print(f"  deleted {_chosen_rec.get('server')}:"
+                      f"{_chosen_rec.get('server_port')} from the pool",
+                      flush=True)
+                stop.set()
+
+            def _connect_key(k):
+                if k == "ctrl+d":
+                    asyncio.ensure_future(_do_delete())
+                elif k == "ctrl+n" and nav_keys:
+                    print("  Ctrl+N \u2014 next node", flush=True)
+                    _nav.append("next")
+                    stop.set()
+                elif k == "ctrl+p" and nav_keys:
+                    print("  Ctrl+P \u2014 previous node", flush=True)
+                    _nav.append("prev")
+                    stop.set()
+
+            _reader = _KeyReader(asyncio.get_running_loop(), _connect_key)
+            _reader_started = bool(_reader.start())
+
+        _keys = []
+        if _reader_started:
+            if nav_keys:
+                _keys += [("Ctrl+N", "next"), ("Ctrl+P", "previous")]
+            _keys.append(("Ctrl+D", "delete this node"))
+        _keys.append(("Ctrl+C", "stop"))
         print("=" * 64)
         print(f"  Connecting: {label}")
         if mode == "proxy":
@@ -139,12 +189,10 @@ async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
         else:
             print("  TUN mode: all system traffic is routed through the tunnel")
         print(f"  Config: {cfg_path}")
-        print("  Press Ctrl+C to stop")
+        print(_display.key_hints(_keys))
         print("=" * 64)
 
         proc = await runner.launch_singbox(cfg_path, merge_stderr=True)
-
-        stop = asyncio.Event()
 
         _sigint_seen = []
 
@@ -171,36 +219,6 @@ async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
             loop = asyncio.get_running_loop()
             for sig in (signal.SIGINT, signal.SIGTERM):
                 loop.add_signal_handler(sig, _signal)
-
-        # 2.9.7: Ctrl+D deletes the connected node from the pool and stops
-        # (single-node sessions only; the urltest group has no single
-        # "current" node — `gozar swap` switches/deletes live there).
-        _deleted: list = []
-        _reader = None
-        _chosen_rec = locals().get("chosen")
-        if _chosen_rec is not None:
-            from ..ui.keys import KeyReader as _KeyReader
-
-            async def _do_delete():
-                from .swap import delete_from_pool as _del
-                _cfgd = parser.parse(_chosen_rec.get("raw", ""))
-                _ident = store.ident(_cfgd) if _cfgd else store.ident(_chosen_rec)
-                await asyncio.get_running_loop().run_in_executor(
-                    None, _del, data_dir, _ident, _chosen_rec.get("raw"))
-                _deleted.append(_ident)
-                print(f"  deleted {_chosen_rec.get('server')}:"
-                      f"{_chosen_rec.get('server_port')} from the pool — stopping",
-                      flush=True)
-                stop.set()
-
-            def _connect_key(k):
-                if k == "ctrl+d":
-                    asyncio.ensure_future(_do_delete())
-
-            _reader = _KeyReader(asyncio.get_running_loop(), _connect_key)
-            if _reader.start():
-                print("  Ctrl+D: delete this node from the pool and stop",
-                      flush=True)
 
         async def pump():
             assert proc.stdout is not None
@@ -235,7 +253,11 @@ async def run_connect(data_dir: Path, mode: str = "proxy", port: int = 2080,
             pump_task.cancel()
         if _reader is not None:
             _reader.stop()
-        return 3 if _deleted else 0
+        if _deleted:
+            return 3
+        if _nav:
+            return 10 if _nav[0] == "next" else 11
+        return 0
     finally:
         for rel in relays:
             try:

@@ -401,4 +401,4 @@ def cmd_run(cfg, n, mode, port, force):
                               {"ts": int(time.time()), "mode": "run"})
     return asyncio.run(connect.run_connect(
         conn_dir, mode=mode, port=port, pin_index=None, source="best", recs=verified,
-        quic_block=bool(cfg.get("quic_block", False))))
+        quic_block=bool(cfg.get("quic_block", False)), nav_keys=False))

@@ -26,6 +26,7 @@ from .ui.display import (
     fancy_progress,
     _dur,
     card,
+    key_hints,
     list_row,
     _ANSI,
     _vislen,
