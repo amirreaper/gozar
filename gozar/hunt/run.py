@@ -592,13 +592,18 @@ async def discover(cfg, state, state_path: Path):
                               "target_deadline_heavy")},
         "own_ip": cfg.get("_own_ip"),
     }
-async def check(cfg, state, state_path: Path):
+async def check(cfg, state, state_path: Path, only_idents=None):
     """Re-check stored nodes and drop dead ones.
 
     Nodes with >= N consecutive failures are deleted (N comes from
     cfg[prune_failures] or the --drop-dead flag). Golden-pinned nodes are
     always re-checked but NEVER auto-removed — they stay until the user
-    unpins/deletes them in `bot pick`."""
+    unpins/deletes them in `bot pick`.
+
+    `only_idents` (2.9.12, used by `revive`): test ONLY these state keys
+    (the archived links just seeded) — the rest of the pool is not
+    re-tested, so reviving a handful of dead nodes stays fast instead of
+    becoming a full-pool check over thousands of corpses."""
     global INTERRUPTED
     INTERRUPTED = False
     baseline = cfg.get("baseline_ms_override")
@@ -670,6 +675,16 @@ async def check(cfg, state, state_path: Path):
         recs.extend(_unproved)
         log.info("  (including %d never-proved node(s) that failed lightly "
                  "last time — second chance)", len(_unproved))
+    if only_idents:
+        # scope the re-test (revive): keep only the requested records,
+        # matched by identity of the dict objects in `state` (state keys
+        # themselves are the parsed-config idents — rec-derived idents
+        # are NOT interchangeable, D18). Identity-pool integrity below
+        # (dup ghosts) still runs state-wide: instant dict work, no tests.
+        _keep_obj = {id(state[k]) for k in only_idents if k in state}
+        recs = [r for r in recs if id(r) in _keep_obj]
+        log.info("  (scoped re-check: %d node(s) only — the rest of the "
+                 "pool is not re-tested)", len(recs))
     _usable_in = sum(1 for r in recs
                      if not (r.get("alive_now") is False or r.get("tier") == "dead"))
     log.info("Re-checking %d stored nodes (%d usable + %d previously dead, "

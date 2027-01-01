@@ -82,7 +82,10 @@ def cmd_revive(cfg, file=None):
     """`gozar revive [FILE]`: re-test an archived dead file (2.9.1).
 
     Default target is the NEWEST trash file — after an outage you re-test
-    a handful of recent nodes instead of re-hunting thousands. Archived
+    a handful of recent nodes instead of re-hunting thousands. Only the
+    archived links are tested (like `discover -i`): since 2.9.12 the
+    re-check is scoped to them via check(only_idents=...), so revive
+    never degrades into a full-pool check over every corpse. Archived
     links enter as one-failure suspects (seeded successes=1): a pass
     clears suspicion and re-proves them; a fail demotes (and a later
     revive round sends them back to trash, deduped there). Nothing fake
@@ -121,6 +124,7 @@ def cmd_revive(cfg, file=None):
     state = store.load(sp)
     now = int(time.time())
     seeded = skipped = 0
+    seeded_ids = []
     for raw in raws:
         c = _parser.parse(raw)
         if not c:
@@ -145,12 +149,14 @@ def cmd_revive(cfg, file=None):
                 "revived_from": str(path),
             }
             state[k] = ex
+            seeded_ids.append(k)
         else:
             ex.update({"suspect": True, "suspect_since": now,
                        "consecutive_fails": 1, "alive_now": True,
                        "target_ok_now": True, "tier": "fast",
                        "revived_from": str(path)})
             ex["successes"] = max(1, int(ex.get("successes") or 0))
+            seeded_ids.append(k)
         seeded += 1
     if not seeded:
         log.info("revive: all %d link(s) in %s are already in the pool",
@@ -158,14 +164,23 @@ def cmd_revive(cfg, file=None):
         return 0
     tc = cfg_for_test(cfg)
     tc["_data_dir"] = str(data)
-    log.info("reviving %d archived node(s) from %s...", seeded, path)
+    log.info("reviving %d archived node(s) from %s (archive links "
+             "only) ...", seeded, path)
     try:
-        summary = asyncio.run(ct.check(tc, state, sp))
+        summary = asyncio.run(ct.check(tc, state, sp,
+                                       only_idents=set(seeded_ids)))
     except KeyboardInterrupt:
         store.save(sp, state)
         log.warning("Interrupted. Partial state saved.")
         summary = {"interrupted": True}
-    state = _prune_archive(cfg, state)
+    # Scope the ending too (2.9.12): only the just-tested revived records
+    # are pruned/archived back to trash; untested pool records keep their
+    # lifecycle (a scoped revive must not age-prune nodes it never tested).
+    _scope = set(seeded_ids)
+    _sub = {k: r for k, r in state.items() if k in _scope}
+    _sub = _prune_archive(cfg, _sub)
+    state = {k: r for k, r in state.items() if k not in _scope}
+    state.update(_sub)
     store.save(sp, state)
     best, bak = _write_outputs(cfg, state, {"ts": int(time.time()),
                                              "mode": "revive", **summary})

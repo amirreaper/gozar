@@ -55,10 +55,16 @@ def load_nodes(state: dict, require_target: bool = False,
     `dead` filter can show them for bulk deletion) but the default view hides
     them — the picker must show the pool the last check actually produced,
     not the pool from the last successful run.
+
+    Suspects are NEVER shown (2.9.12, user decision): a soft-failed node
+    belongs to the dead side of the pool until a re-check/`revive`
+    re-proves it — pick only ever offers proved nodes.
     """
     from ..store import is_dead
     group_g, group_a, group_b, group_gen, group_c, group_d = [], [], [], [], [], []
     for ident, r in state.items():
+        if r.get("suspect"):
+            continue
         if r.get("successes", 0) < 1 and not r.get("golden"):
             continue
         from ..store import target_now

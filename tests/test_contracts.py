@@ -2058,6 +2058,7 @@ def main() -> int:
     t_release_299()
     t_release_2910()
     t_release_2911()
+    t_release_2912()
     t_docs_document_the_flags()
     t_flag_reference_is_generated()
     t_doctor_sample_is_cfg_aware()
@@ -3465,7 +3466,7 @@ def t_release_290() -> None:
     import tempfile as _tf2, threading as _th
     import gozar as _gz
     from gozar import store as _store
-    check("version is 2.9.11", _gz.__version__ == "2.9.11", _gz.__version__)
+    check("version is 2.9.12", _gz.__version__ == "2.9.12", _gz.__version__)
     with _tf2.TemporaryDirectory() as _td:
         _sp = Path(_td) / "sub" / "state.json"
         _store.save(_sp, {"a": 1})
@@ -3685,7 +3686,7 @@ def t_release_291() -> None:
           and 'args.cmd == "revive"' in _cli and '"revive": [' in _cli)
     check("revive seeds archived links as one-failure suspects (cannot fake-proof)",
           '"suspect": True, "suspect_since": now' in _cli
-          and "consecutive_fails" in _cli.split("def cmd_revive")[1][:2600])
+          and "consecutive_fails" in _cli.split("def cmd_revive")[1][:3400])
 
 
 def t_release_292() -> None:
@@ -3845,6 +3846,79 @@ def t_release_294() -> None:
     check("the old monoliths are gone",
           "async def _probe_socks_port" not in (ROOT / "gozar" / "runner.py").read_text(encoding="utf-8")
           and "async def gather_configs_cascade" not in (ROOT / "gozar" / "discover.py").read_text(encoding="utf-8"))
+
+
+def t_release_2912() -> None:
+    """2.9.12 (user decisions): revive is scoped like discover -i — only
+    the archived links are tested (check only_idents) and only they are
+    pruned/archived afterwards; suspects are NEVER shown in pick."""
+    _hunt = _hunt_src()
+    check("2912: check() accepts only_idents scope",
+          "only_idents" in _hunt and "scoped re-check" in _hunt)
+    _cli = _cli_src()
+    check("2912: revive passes seeded scope + scoped prune ending",
+          "only_idents=set(seeded_ids)" in _cli and "_scope = set(seeded_ids)" in _cli)
+    import gozar as _gz
+    import json as _json, tempfile as _tf
+    from gozar.ui.ui_pick import load_nodes as _ln
+    def _rec(_ip, _port, **_kw):
+        _r = {"raw": f"ss://YWVzLTI1Ni1nY206cGFzcw==@{_ip}:{_port}#x",
+              "type": "shadowsocks", "server": _ip, "server_port": _port,
+              "tier": "fast", "alive_now": True, "target_ok_now": True,
+              "load_ok_now": True, "page_ok": True, "latency": 100,
+              "successes": 5, "checks": 6, "consecutive_fails": 0,
+              "score": 50, "stability": 90, "first_seen": 1700000000,
+              "last_seen": 1700000000, "last_check": 111, "tag": ""}
+        _r.update(_kw)
+        return _r
+    _norm = _rec("203.0.113.43", 443)
+    _sus = _rec("203.0.113.44", 444, suspect=True, suspect_since=1700000000)
+    _gsus = _rec("203.0.113.45", 445, suspect=True, golden=True,
+                 suspect_since=1700000000)
+    _st0 = {_gz.store.ident(_gz.parser.parse(r["raw"])): r
+            for r in (_norm, _sus, _gsus)}
+    _shown = [r["server"] for _, r in _ln(dict(_st0), require_target=False)]
+    check("2912: suspects (even golden) hidden from pick load_nodes",
+          _shown == ["203.0.113.43"], _shown)
+    # revive scoping in-process: fake check captures the requested scope;
+    # the untested pool node must keep last_check=111 and stay in state.
+    with _tf.TemporaryDirectory() as _td:
+        _root = Path(_td) / "pool"
+        (_root / "trash").mkdir(parents=True)
+        _arch = _rec("203.0.113.99", 449)
+        _aid = _gz.store.ident(_gz.parser.parse(_arch["raw"]))
+        (_root / "state.json").write_text(_json.dumps(
+            {_gz.store.ident(_gz.parser.parse(_norm["raw"])): dict(_norm)}),
+            encoding="utf-8")
+        (_root / "trash" / "dead-0001.txt").write_text(_arch["raw"] + "\n",
+                                                       encoding="utf-8")
+        from gozar.cli.commands import pool as _poolcmd
+        _cap = {}
+        async def _fake_check(_cfg, _state, _sp, only_idents=None):
+            _cap["only"] = set(only_idents or ())
+            for _k in list(_cap["only"]):
+                if _k in _state:
+                    _state[_k]["last_check"] = 999
+            return {"tested": len(_cap["only"])}
+        _orig_check = _poolcmd.ct.check
+        _orig_req = _poolcmd._require_engine
+        _poolcmd.ct.check = _fake_check
+        _poolcmd._require_engine = lambda: None
+        try:
+            _cfg = dict(_gz.config.DEFAULTS)
+            _cfg["data_dir"] = str(_root)
+            _rc = _poolcmd.cmd_revive(_cfg, None)
+        finally:
+            _poolcmd.ct.check = _orig_check
+            _poolcmd._require_engine = _orig_req
+        _after = _json.loads((_root / "state.json").read_text(encoding="utf-8"))
+        _nid = _gz.store.ident(_gz.parser.parse(_norm["raw"]))
+        check("2912: revive tests ONLY the archived link (scope captured)",
+              _rc == 0 and _cap.get("only") == {_aid}, _cap)
+        check("2912: untested pool node untouched by scoped revive",
+              _nid in _after and _after[_nid].get("last_check") == 111
+              and _aid in _after and _after[_aid].get("last_check") == 999,
+              {r["server"]: r.get("last_check") for r in _after.values()})
 
 
 def t_release_2911() -> None:

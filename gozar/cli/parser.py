@@ -656,8 +656,10 @@ def build_parser():
                     help="mask credentials (UUID/password/key) in the printed links")
     rv = sub.add_parser("revive", parents=[common, search],
                         help="Re-test the dead-node archive (trash/)",
-                        description="Re-tests the raw links in a trash archive "
-                                    "file (default: the newest) and puts back "
+                        description="Re-tests ONLY the raw links in a trash "
+                                    "archive file (default: the newest), like "
+                                    "discover -i — the rest of the pool is "
+                                    "not re-checked (2.9.12) — and puts back "
                                     "whatever lives again. Confirmed-dead nodes "
                                     "are archived to trash/dead-NNNN.txt as "
                                     "they die (2.9.1) instead of lingering in "
